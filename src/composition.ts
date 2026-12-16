@@ -9,6 +9,7 @@ import {
   type VisualEntity,
 } from './domain.ts'
 import { getEntityBounds, type Box } from './geometry.ts'
+import { getContainerHeaderReserve } from './text-layout.ts'
 
 export interface CompositionIndex {
   entityMap: Map<string, VisualEntity>
@@ -345,7 +346,9 @@ export function fitContainerToDescendants(
     maxY = Math.max(maxY, box.y + box.height)
   }
   if (!any) return null
-  const topPad = Math.max(padding, 36) // reserve header clearance inside container frame
+  const container = index.entityMap.get(containerId)
+  const headerReserve = container?.kind === 'container' ? getContainerHeaderReserve(container) : 36
+  const topPad = Math.max(padding, headerReserve) // reserve header/description clearance inside container frame
   return {
     position: { x: minX - padding, y: minY - topPad },
     size: {

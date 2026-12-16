@@ -171,7 +171,14 @@ test('entity commands enforce kind immutability, resizable checks, duplication, 
     id: 'workspace',
     size: { width: 300, height: 120 },
   })
-  assert.equal(mindmapResize.ok, false)
+  assert.equal(mindmapResize.ok, true)
+
+  const lineResize = executeCommand(state, {
+    type: 'resizeEntity',
+    id: 'line-1',
+    size: { width: 100, height: 100 },
+  })
+  assert.equal(lineResize.ok, false)
 
   // Non-mindmap entities cannot join structural hierarchy
   const badHierarchy = executeCommand(state, {

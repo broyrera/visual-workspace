@@ -1,0 +1,71 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "Patch Transaction API Contract",
+  "direction": "RIGHT",
+  "entities": [
+    {
+      "id": "req-contract",
+      "kind": "mindmap",
+      "title": "POST /api/v1/boards/:id/patches",
+      "category": "Request Contract",
+      "body": "Applies an atomic batch of domain operations guarded by `baseRevision` and `baseFingerprint`.\n\n```ts\ninterface PatchRequest {\n  baseRevision: number;\n  baseFingerprint: string;\n  ops: Array<{ op: 'entity.update' | 'entity.create'; ... }>;\n}\n```",
+      "tone": "blue",
+      "sizing": { "mode": "auto", "minWidth": 360, "maxWidth": 480 },
+      "position": { "x": 40, "y": 80 }
+    },
+    {
+      "id": "validator",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Schema & Invariant Gate",
+      "body": "- Rejects unknown keys (`.strict()`)\n- Verifies acyclic hierarchy & valid endpoints\n- Rolls back completely on any failure",
+      "sizing": { "mode": "auto", "minWidth": 250, "maxWidth": 320 },
+      "position": { "x": 580, "y": 95 }
+    },
+    {
+      "id": "res-ok",
+      "kind": "sticky",
+      "content": "200 OK — Committed",
+      "contentFormat": "markdown",
+      "body": "Returns `{ nextRevision, fingerprint, affectedIds }` as a single undoable transaction.",
+      "sizing": { "mode": "auto", "minWidth": 220, "maxWidth": 280 },
+      "position": { "x": 960, "y": 60 }
+    },
+    {
+      "id": "res-conflict",
+      "kind": "sticky",
+      "content": "409 Conflict — Stale Base",
+      "contentFormat": "markdown",
+      "body": "Document mutated concurrently; caller must re-read context before retrying.",
+      "sizing": { "mode": "auto", "minWidth": 220, "maxWidth": 280 },
+      "position": { "x": 960, "y": 210 }
+    }
+  ],
+  "relations": [
+    {
+      "id": "r1",
+      "source": "req-contract",
+      "target": "validator",
+      "title": "Validate & simulate",
+      "semantics": { "type": "flow", "direction": "forward" },
+      "style": { "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "r2",
+      "source": "validator",
+      "target": "res-ok",
+      "title": "Valid + current",
+      "semantics": { "type": "response", "direction": "forward" },
+      "style": { "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "r3",
+      "source": "validator",
+      "target": "res-conflict",
+      "title": "Revision mismatch",
+      "semantics": { "type": "response", "direction": "forward" },
+      "style": { "pattern": "dashed", "endMarker": "filled-arrow" }
+    }
+  ]
+}

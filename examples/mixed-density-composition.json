@@ -1,0 +1,54 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "Mixed-Density System Reasoning",
+  "direction": "RIGHT",
+  "entities": [
+    {
+      "id": "topic",
+      "kind": "mindmap",
+      "title": "Event-Driven Order Pipeline",
+      "tone": "blue",
+      "position": { "x": 40, "y": 140 }
+    },
+    {
+      "id": "ingest",
+      "kind": "mindmap",
+      "parent": "topic",
+      "title": "1. Idempotent Order Ingestion",
+      "category": "Ingress",
+      "body": "Deduplicates client retries using an `Idempotency-Key` header backed by a 24h Redis TTL before writing to the outbox table.",
+      "tone": "purple",
+      "sizing": { "mode": "auto", "minWidth": 240, "maxWidth": 320 },
+      "position": { "x": 280, "y": 70 }
+    },
+    {
+      "id": "outbox",
+      "kind": "mindmap",
+      "parent": "topic",
+      "title": "2. Transactional Outbox & Debezium CDC",
+      "category": "Reliability",
+      "body": "Commits domain state and event row in one ACID transaction:\n- Eliminates dual-write race conditions\n- Guarantees at-least-once Kafka delivery\n- Downstream consumers remain idempotent",
+      "tone": "green",
+      "sizing": { "mode": "auto", "minWidth": 280, "maxWidth": 380 },
+      "position": { "x": 280, "y": 230 }
+    },
+    {
+      "id": "dlq",
+      "kind": "mindmap",
+      "title": "Dead-letter queue",
+      "tone": "amber",
+      "position": { "x": 720, "y": 265 }
+    }
+  ],
+  "relations": [
+    {
+      "id": "rel-dlq",
+      "source": "outbox",
+      "target": "dlq",
+      "title": "Poison message after 5 retries",
+      "semantics": { "type": "fallback", "direction": "forward" },
+      "style": { "pattern": "dashed", "endMarker": "filled-arrow" }
+    }
+  ]
+}

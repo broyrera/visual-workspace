@@ -18,6 +18,24 @@ export const shapeKindSchema = z.enum([
 export const fontFamilySchema = z.enum(['sans', 'serif', 'mono'])
 export const fontWeightSchema = z.enum(['normal', 'medium', 'semibold', 'bold'])
 export const textAlignSchema = z.enum(['left', 'center', 'right'])
+export const sizingModeSchema = z.enum(['auto', 'fixed-width', 'manual'])
+export const presentationModeSchema = z.enum(['compact', 'standard', 'expanded'])
+export const contentFormatSchema = z.enum(['plain', 'markdown'])
+
+export const sizingSpecSchema = z.object({
+  mode: sizingModeSchema,
+  minWidth: z.number().finite().min(48).max(2000).optional(),
+  maxWidth: z.number().finite().min(80).max(2400).optional(),
+}).strict()
+
+export const nodeTypographySchema = z.object({
+  fontSize: z.number().min(10).max(48).optional(),
+  fontFamily: fontFamilySchema.optional(),
+  fontWeight: fontWeightSchema.optional(),
+  textAlign: textAlignSchema.optional(),
+  lineHeight: z.number().finite().min(1).max(2.4).optional(),
+  padding: z.number().finite().min(0).max(48).optional(),
+}).strict()
 
 export const strokePatternSchema = z.enum(['solid', 'dashed', 'dotted', 'dash-dot'])
 export const endpointMarkerSchema = z.enum([
@@ -97,6 +115,8 @@ export const shapeStyleSchema = z.object({
   fontFamily: fontFamilySchema,
   fontWeight: fontWeightSchema,
   textAlign: textAlignSchema,
+  lineHeight: z.number().finite().min(1).max(2.4).optional(),
+  padding: z.number().finite().min(0).max(48).optional(),
 }).strict()
 
 export const textStyleSchema = z.object({
@@ -105,6 +125,8 @@ export const textStyleSchema = z.object({
   fontFamily: fontFamilySchema,
   fontWeight: fontWeightSchema,
   textAlign: textAlignSchema,
+  lineHeight: z.number().finite().min(1).max(2.4).optional(),
+  padding: z.number().finite().min(0).max(48).optional(),
 }).strict()
 
 export const stickyStyleSchema = z.object({
@@ -114,6 +136,8 @@ export const stickyStyleSchema = z.object({
   fontFamily: fontFamilySchema,
   fontWeight: fontWeightSchema,
   textAlign: textAlignSchema,
+  lineHeight: z.number().finite().min(1).max(2.4).optional(),
+  padding: z.number().finite().min(0).max(48).optional(),
 }).strict()
 
 export const anchorSpecSchema = z.discriminatedUnion('mode', [
@@ -212,10 +236,16 @@ export const mindmapEntitySchema = z.object({
   id: z.string().min(1),
   kind: z.literal('mindmap'),
   position: pointSchema,
+  size: sizeSchema.optional(),
   title: z.string(),
+  body: z.string().optional(),
+  category: z.string().optional(),
   notes: z.string().optional(),
   tone: toneSchema,
   color: hexColorSchema.optional(),
+  sizing: sizingSpecSchema.optional(),
+  presentation: presentationModeSchema.optional(),
+  textStyle: nodeTypographySchema.optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -226,7 +256,11 @@ export const shapeEntitySchema = z.object({
   position: pointSchema,
   size: sizeSchema,
   text: z.string().optional(),
+  body: z.string().optional(),
+  category: z.string().optional(),
   notes: z.string().optional(),
+  sizing: sizingSpecSchema.optional(),
+  presentation: presentationModeSchema.optional(),
   style: shapeStyleSchema,
   ...compositionMemberFields,
 }).strict()
@@ -237,6 +271,9 @@ export const textEntitySchema = z.object({
   position: pointSchema,
   size: sizeSchema,
   content: z.string(),
+  contentFormat: contentFormatSchema.optional(),
+  sizing: sizingSpecSchema.optional(),
+  presentation: presentationModeSchema.optional(),
   style: textStyleSchema,
   ...compositionMemberFields,
 }).strict()
@@ -247,7 +284,12 @@ export const stickyEntitySchema = z.object({
   position: pointSchema,
   size: sizeSchema,
   content: z.string(),
+  body: z.string().optional(),
+  category: z.string().optional(),
+  contentFormat: contentFormatSchema.optional(),
   notes: z.string().optional(),
+  sizing: sizingSpecSchema.optional(),
+  presentation: presentationModeSchema.optional(),
   style: stickyStyleSchema,
   ...compositionMemberFields,
 }).strict()
@@ -294,6 +336,9 @@ export const containerEntitySchema = z.object({
   position: pointSchema,
   size: sizeSchema,
   title: z.string(),
+  body: z.string().optional(),
+  category: z.string().optional(),
+  presentation: presentationModeSchema.optional(),
   notes: z.string().optional(),
   padding: z.number().finite().min(0).max(160).optional(),
   layout: compositionLayoutPreferencesSchema.optional(),
@@ -330,6 +375,11 @@ export type ShapeKind = z.infer<typeof shapeKindSchema>
 export type FontFamily = z.infer<typeof fontFamilySchema>
 export type FontWeight = z.infer<typeof fontWeightSchema>
 export type TextAlign = z.infer<typeof textAlignSchema>
+export type SizingMode = z.infer<typeof sizingModeSchema>
+export type SizingSpec = z.infer<typeof sizingSpecSchema>
+export type PresentationMode = z.infer<typeof presentationModeSchema>
+export type ContentFormat = z.infer<typeof contentFormatSchema>
+export type NodeTypography = z.infer<typeof nodeTypographySchema>
 export type StrokePattern = z.infer<typeof strokePatternSchema>
 export type EndpointMarker = z.infer<typeof endpointMarkerSchema>
 export type RoutingKind = z.infer<typeof routingKindSchema>
@@ -375,7 +425,7 @@ export interface EntityCapabilities {
 const CAPABILITIES: Record<EntityKind, EntityCapabilities> = {
   mindmap: {
     movable: true,
-    resizable: false,
+    resizable: true,
     connectable: true,
     textEditable: true,
     styleEditable: true,
@@ -498,7 +548,8 @@ export const DEFAULT_ENTITY_SIZES: Record<'shape' | 'text' | 'sticky' | 'icon' |
   container: { width: 380, height: 240 },
 }
 
-export const MIN_ENTITY_SIZES: Record<'shape' | 'text' | 'sticky' | 'icon' | 'container', Size> = {
+export const MIN_ENTITY_SIZES: Record<'mindmap' | 'shape' | 'text' | 'sticky' | 'icon' | 'container', Size> = {
+  mindmap: { width: 120, height: 36 },
   shape: { width: 48, height: 36 },
   text: { width: 72, height: 28 },
   sticky: { width: 104, height: 76 },

@@ -4,6 +4,7 @@ import workerUrl from 'elkjs/lib/elk-worker.min.js?url'
 import { BoxIndex } from './spatial'
 import { hierarchy, isHierarchyParticipant, type Board, type Point } from './domain'
 import { getEntityBounds } from './geometry'
+import { resolveEntitySize } from './text-layout'
 
 export const cardSize = { width: 178, height: 48 }
 export type LayoutScope = 'all' | 'root' | 'subtree' | 'selection'
@@ -102,7 +103,7 @@ export async function layoutBoard(
           'elk.layered.crossingMinimization.forceNodeModelOrder': 'true',
         } : {}),
       },
-      children: ordered.map(node => ({ id: node.id, ...(dimensions.get(node.id) ?? cardSize) })),
+      children: ordered.map(node => ({ id: node.id, ...(dimensions.get(node.id) ?? resolveEntitySize(node)) })),
       edges: board.connections.filter(edge => edge.kind === 'hierarchy' && inLayout.has(edge.source) && inLayout.has(edge.target))
         .map(edge => ({ id: edge.id, sources: [edge.source], targets: [edge.target] })),
     })
@@ -134,14 +135,14 @@ export async function layoutBoard(
     const nonLineBoxes = new Map<string, ReturnType<typeof getEntityBounds>>()
     for (const entity of board.entities) {
       if (entity.kind !== 'line') {
-        nonLineBoxes.set(entity.id, getEntityBounds(entity, dimensions.get(entity.id) ?? cardSize))
+        nonLineBoxes.set(entity.id, getEntityBounds(entity, dimensions.get(entity.id) ?? resolveEntitySize(entity)))
       }
     }
     for (const entity of board.entities) {
       if (entity.kind === 'container' || entity.hidden) continue
       if (entity.kind === 'mindmap' && graph.representative(entity.id) !== entity.id) continue
       if (!positions.has(entity.id) || (anchored && entity.id === anchor)) {
-        obstacles.add(getEntityBounds(entity, dimensions.get(entity.id) ?? cardSize, id => nonLineBoxes.get(id)))
+        obstacles.add(getEntityBounds(entity, dimensions.get(entity.id) ?? resolveEntitySize(entity), id => nonLineBoxes.get(id)))
       }
     }
     const movable = nodes.filter(node => !anchored || node.id !== anchor)
@@ -159,7 +160,7 @@ export async function layoutBoard(
       return !obstacles.intersects({
         x: point.x + delta.x,
         y: point.y + delta.y,
-        ...dimensions.get(node.id) ?? cardSize,
+        ...(dimensions.get(node.id) ?? resolveEntitySize(node)),
       }, 8)
     }))
     if (!safeOffset) {

@@ -544,7 +544,7 @@ function BoardView({ initial }: { initial: Initial }) {
     add: (id: string, where: 'child' | 'above' | 'below') => quickAdd(id, where),
     reparent: connectParent,
     label: (id: string) => setDialog({ kind: 'childLabel', id }),
-    resize: (id: string, position: Point, size: Size, finish?: boolean, cancel?: boolean) => {
+    resize: (id: string, position: Point, size: Size, finish?: boolean, cancel?: boolean, sizingMode?: 'fixed-width' | 'manual') => {
       if (cancel) {
         if (endpointDragActive.current) suppressPaneClick.current = true
         setResizeDraft(null)
@@ -553,7 +553,7 @@ function BoardView({ initial }: { initial: Initial }) {
       }
       if (finish) {
         setResizeDraft(null)
-        dispatchCommand({ type: 'resizeEntity', id, position, size })
+        dispatchCommand({ type: 'resizeEntity', id, position, size, ...(sizingMode ? { sizingMode } : {}) })
         endInteraction()
         return
       }
@@ -700,7 +700,7 @@ function BoardView({ initial }: { initial: Initial }) {
       if (isEffectiveHidden(entity.id, graph.entities, connMap)) return []
       if (isHierarchyParticipant(entity) && graph.representative(entity.id) !== entity.id) return []
       return [{
-        ...getEntityBounds(entity, cardSize, id => model.boxes.get(id) ?? model.connectableBoxes.get(id)),
+        ...getEntityBounds(entity, undefined, id => model.boxes.get(id) ?? model.connectableBoxes.get(id)),
         ink: entity.kind === 'freehand' || entity.kind === 'line',
         container: entity.kind === 'container',
       }]
@@ -727,7 +727,7 @@ function BoardView({ initial }: { initial: Initial }) {
     const resolveBox = (id: string) => model.boxes.get(id) ?? model.connectableBoxes.get(id)
     const allBoxes = board.entities
       .filter(e => !isEffectiveHidden(e.id, graph.entities))
-      .map(e => getEntityBounds(e, sizes().get(e.id) ?? cardSize, resolveBox))
+      .map(e => getEntityBounds(e, sizes().get(e.id), resolveBox))
     if (!allBoxes.length) { fitBoundsBox(scene.bounds); return }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const b of allBoxes) {
@@ -741,7 +741,7 @@ function BoardView({ initial }: { initial: Initial }) {
     const boxes = selected
       .map(id => graph.entities.get(id))
       .filter((e): e is VisualEntity => !!e)
-      .map(e => getEntityBounds(e, sizes().get(e.id) ?? cardSize, resolveBox))
+      .map(e => getEntityBounds(e, sizes().get(e.id), resolveBox))
     if (!boxes.length) return
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const b of boxes) {
@@ -1867,8 +1867,24 @@ function BoardView({ initial }: { initial: Initial }) {
     </Dialog>}
     {dialog?.kind === 'name' && <Dialog title={dialog.id ? 'Edit text' : 'Add node'} close={closeDialog}>
       <form onSubmit={submitName}>
-        <label>Node title<input autoFocus required name="title" defaultValue={nameTarget ? getEntityText(nameTarget) : ''} /></label>
-        <button className="primary" type="submit">{dialog.id ? 'Save name' : 'Create node'}</button>
+        <label>Node title
+          <textarea
+            autoFocus
+            required
+            rows={3}
+            name="title"
+            defaultValue={nameTarget ? getEntityText(nameTarget) : ''}
+            onKeyDown={event => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault()
+                event.currentTarget.form?.requestSubmit()
+              }
+            }}
+          />
+        </label>
+        <div className="dialog-actions">
+          <button className="primary" type="submit">{dialog.id ? 'Save name' : 'Create node'}</button>
+        </div>
       </form>
     </Dialog>}
     {colorNode && <Dialog title="Node color" close={closeDialog}>

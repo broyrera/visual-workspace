@@ -1,5 +1,4 @@
 import {
-  MINDMAP_CARD_SIZE,
   MIN_ENTITY_SIZES,
   isConnectableEntity,
   type AnchorSpec,
@@ -9,6 +8,7 @@ import {
   type Size,
   type VisualEntity,
 } from './entities.ts'
+import { resolveEntitySize } from './text-layout.ts'
 
 export type Box = Point & Size
 
@@ -38,7 +38,7 @@ export function getEntityBounds(
   resolveEntityBox?: (entityId: string) => Box | undefined,
 ): Box {
   if (entity.kind === 'mindmap') {
-    const size = measured ?? MINDMAP_CARD_SIZE
+    const size = resolveEntitySize(entity, measured)
     return { x: entity.position.x, y: entity.position.y, width: size.width, height: size.height }
   }
   if (entity.kind === 'line') {
@@ -56,11 +56,12 @@ export function getEntityBounds(
       height: Math.max(16, maxY - minY),
     }
   }
+  const size = resolveEntitySize(entity, measured)
   return {
     x: entity.position.x,
     y: entity.position.y,
-    width: entity.size.width,
-    height: entity.size.height,
+    width: size.width,
+    height: size.height,
   }
 }
 

@@ -7,10 +7,12 @@ import {
 import { isEffectiveHidden } from './connector.ts'
 import { indexComposition, resolveEntityBoxFromMap } from './composition.ts'
 import { getEntityBounds, type Box } from './geometry.ts'
+import { getContainerHeaderReserve, measureEntityContent } from './text-layout.ts'
 
 export type VisualDiagnosticCode =
   | 'overlapping_entities'
   | 'clipped_child'
+  | 'content_overflow'
   | 'unlabeled_connector'
   | 'excessive_density'
 
@@ -92,9 +94,10 @@ export function analyzeBoardVisualQuality(
     if (entity.kind === 'line' || entity.kind === 'group') continue
     const pBox = getEntityBounds(parent, options.sizes?.get(parent.id))
     const cBox = getEntityBounds(entity, options.sizes?.get(entity.id))
+    const headerReserve = getContainerHeaderReserve(parent)
     if (
       cBox.x < pBox.x - 4 ||
-      cBox.y < pBox.y + 24 ||
+      cBox.y < pBox.y + headerReserve - 12 ||
       cBox.x + cBox.width > pBox.x + pBox.width + 4 ||
       cBox.y + cBox.height > pBox.y + pBox.height + 4
     ) {
@@ -103,6 +106,20 @@ export function analyzeBoardVisualQuality(
         severity: 'warning',
         message: `"${getEntityText(entity) || entity.id}" extends outside container "${parent.title}".`,
         entityIds: [entity.id, parent.id],
+      })
+    }
+  }
+
+  // 2b. Content overflow on manually sized nodes or restrictive shapes.
+  for (const entity of visibleEntities) {
+    if (entity.kind !== 'mindmap' && entity.kind !== 'shape' && entity.kind !== 'text' && entity.kind !== 'sticky') continue
+    const measured = measureEntityContent(entity)
+    if (measured.overflow) {
+      push({
+        code: 'content_overflow',
+        severity: 'warning',
+        message: `"${getEntityText(entity) || entity.id}" content overflows its current size.`,
+        entityIds: [entity.id],
       })
     }
   }
