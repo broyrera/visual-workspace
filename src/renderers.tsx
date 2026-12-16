@@ -1,30 +1,318 @@
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointer, type CSSProperties } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react'
 import {
-  BaseEdge, EdgeLabelRenderer, useReactFlow,
-  type Node, type NodeProps, type Edge,
+  BaseEdge,
+  EdgeLabelRenderer,
+  useReactFlow,
+  type Edge,
+  type Node,
+  type NodeProps,
 } from '@xyflow/react'
-import { getStroke } from 'perfect-freehand'
 import { Marked } from 'marked'
-import { Minus, Plus, GitFork } from 'lucide-react'
-import type { Geometry, Link, Point, Stroke } from './domain'
+import { GitFork, Minus, Plus } from 'lucide-react'
+import { getStroke } from 'perfect-freehand'
+import type {
+  ContainerEntity,
+  EndpointMarker,
+  FreehandEntity,
+  Geometry,
+  IconEntity,
+  LineEntity,
+  Link,
+  Point,
+  ShapeEntity,
+  Size,
+  StickyEntity,
+  StrokePattern,
+  TextEntity,
+} from './domain'
+import { clampResize, getEntityBounds } from './geometry'
+import { ICONS } from './icons'
 import { routeRelationship, subtract, waypointOffsets, type Box, type RouteChoice } from './routing'
 
-export type Card = Node<{
-  title: string; tone: string; color?: string; count: number; total: number; collapsed: boolean;
-  toggle: () => void; dim: boolean; focused: boolean;
-  actions?: { add: (where: 'child' | 'above' | 'below') => void; reparent: (parent?: string) => void };
+export type ResizeHandler = (pos: Point, size: Size, finish?: boolean, cancel?: boolean) => void
+export type LineAdjustHandler = (start: Point, end: Point, finish?: boolean, cancel?: boolean) => void
 
+export type Card = Node<{
+  title: string
+  tone: string
+  color?: string
+  count: number
+  total: number
+  collapsed: boolean
+  toggle: () => void
+  dim: boolean
+  focused: boolean
+  actions?: { add: (where: 'child' | 'above' | 'below') => void; reparent: (parent?: string) => void }
 }, 'card'>
-export type Ink = Node<{ stroke: Stroke; dim: boolean }, 'ink'>
-export type WorkspaceNode = Card | Ink
+
+export type Ink = Node<{ stroke: FreehandEntity; dim: boolean }, 'ink'>
+
+export type ShapeNodeData = Node<{
+  entity: ShapeEntity
+  size: Size
+  dim: boolean
+  focused: boolean
+  resize?: ResizeHandler
+}, 'shape'>
+
+export type TextNodeData = Node<{
+  entity: TextEntity
+  size: Size
+  dim: boolean
+  focused: boolean
+  resize?: ResizeHandler
+}, 'text'>
+
+export type StickyNodeData = Node<{
+  entity: StickyEntity
+  size: Size
+  dim: boolean
+  focused: boolean
+  resize?: ResizeHandler
+}, 'sticky'>
+
+export type IconNodeData = Node<{
+  entity: IconEntity
+  size: Size
+  dim: boolean
+  focused: boolean
+  resize?: ResizeHandler
+}, 'icon'>
+
+export type ContainerNodeData = Node<{
+  entity: ContainerEntity
+  size: Size
+  dim: boolean
+  focused: boolean
+  resize?: ResizeHandler
+}, 'container'>
+
+export type LineNodeData = Node<{
+  entity: LineEntity
+  dim: boolean
+  focused: boolean
+  adjust?: LineAdjustHandler
+}, 'line'>
+
+export type WorkspaceNode =
+  | Card
+  | Ink
+  | ShapeNodeData
+  | TextNodeData
+  | StickyNodeData
+  | IconNodeData
+  | ContainerNodeData
+  | LineNodeData
+
 export type WorkspaceEdge = Edge<{
-  link: Link; open: boolean; select: () => void;
-  dim: boolean; focused: boolean; proxy: boolean; editing: boolean;
-  source: Box; target: Box; lane: number; obstacles: Box[]; labels?: Box[]; choice?: RouteChoice;
-  computed: ReturnType<typeof routeRelationship>; update: (geometry: Geometry) => void;
+  link: Link
+  open: boolean
+  select: () => void
+  dim: boolean
+  focused: boolean
+  proxy: boolean
+  editing: boolean
+  source: Box
+  target: Box
+  lane: number
+  obstacles: Box[]
+  labels?: Box[]
+  choice?: RouteChoice
+  computed: ReturnType<typeof routeRelationship>
+  update: (geometry: Geometry) => void
 }, 'relationship'> & { type: 'relationship' }
 
-export type HierarchyEdge = Edge<{ title: string; path: string; label: Point; focused: boolean; edit: () => void }, 'hierarchy'> & { type: 'hierarchy' }
+export type HierarchyEdge = Edge<{
+  title: string
+  path: string
+  label: Point
+  focused: boolean
+  edit: () => void
+}, 'hierarchy'> & { type: 'hierarchy' }
+
+export function strokeDashArray(pattern: StrokePattern): string | undefined {
+  switch (pattern) {
+    case 'solid': return undefined
+    case 'dashed': return '7 6'
+    case 'dotted': return '1 6'
+    case 'dash-dot': return '10 5 2 5'
+  }
+}
+
+export function markerIdFor(prefix: string, marker: EndpointMarker, color: string, opacity: number) {
+  return `${prefix}-${marker}-${color.slice(1).toLowerCase()}-${Math.round(opacity * 100)}`
+}
+
+export function MarkerSvgDef({
+  id,
+  marker,
+  color,
+  opacity = 1,
+}: {
+  id: string
+  marker: EndpointMarker
+  color: string
+  opacity?: number
+}) {
+  if (marker === 'none') return null
+  const refX =
+    marker === 'filled-arrow' ? 10
+      : marker === 'arrow' || marker === 'triangle' ? 10.5
+        : marker === 'diamond' || marker === 'filled-diamond' || marker === 'crow-foot' ? 11
+          : marker === 'bar' ? 9
+            : 9.5
+
+  return <marker
+    id={id}
+    viewBox="0 0 12 12"
+    refX={refX}
+    refY="6"
+    markerWidth="11"
+    markerHeight="11"
+    markerUnits="userSpaceOnUse"
+    orient="auto-start-reverse"
+  >
+    {marker === 'filled-arrow' && <path d="M 1 1.5 L 10.5 6 L 1 10.5 Z" fill={color} fillOpacity={opacity} />}
+    {marker === 'arrow' && (
+      <path d="M 2 2 L 10.5 6 L 2 10" fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    )}
+    {marker === 'triangle' && (
+      <path d="M 1.5 1.5 L 10.5 6 L 1.5 10.5 Z" fill="#101216" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" strokeLinejoin="round" />
+    )}
+    {marker === 'diamond' && (
+      <path d="M 1 6 L 6 2 L 11 6 L 6 10 Z" fill="#101216" stroke={color} strokeOpacity={opacity} strokeWidth="1.5" strokeLinejoin="round" />
+    )}
+    {marker === 'filled-diamond' && (
+      <path d="M 1 6 L 6 2 L 11 6 L 6 10 Z" fill={color} fillOpacity={opacity} />
+    )}
+    {marker === 'circle' && (
+      <circle cx="6" cy="6" r="3.4" fill="#101216" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" />
+    )}
+    {marker === 'filled-circle' && (
+      <circle cx="6" cy="6" r="3.8" fill={color} fillOpacity={opacity} />
+    )}
+    {marker === 'bar' && (
+      <path d="M 8.5 1.5 L 8.5 10.5" fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="2" strokeLinecap="round" />
+    )}
+    {marker === 'crow-foot' && (
+      <path d="M 11 1.5 L 4 6 L 11 10.5 M 11 6 L 2 6" fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    )}
+  </marker>
+}
+
+function fontFamilyCss(family: 'sans' | 'serif' | 'mono') {
+  if (family === 'serif') return 'Georgia, "Times New Roman", serif'
+  if (family === 'mono') return '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+  return 'Inter, system-ui, sans-serif'
+}
+
+type Corner = 'nw' | 'ne' | 'sw' | 'se'
+
+function ResizeGrips({
+  kind,
+  position,
+  size,
+  aspectLocked,
+  resize,
+}: {
+  kind: 'shape' | 'text' | 'sticky' | 'icon' | 'container'
+  position: Point
+  size: Size
+  aspectLocked?: boolean
+  resize: ResizeHandler
+}) {
+  const flow = useReactFlow()
+  const gesture = useRef<{
+    pointer: number
+    corner: Corner
+    startMouse: Point
+    originPos: Point
+    originSize: Size
+    lastPos: Point
+    lastSize: Size
+    moved: boolean
+  } | null>(null)
+
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !gesture.current) return
+      const active = gesture.current
+      gesture.current = null
+      resize(active.originPos, active.originSize, false, true)
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    window.addEventListener('keydown', cancel, true)
+    return () => window.removeEventListener('keydown', cancel, true)
+  }, [resize])
+
+  const compute = (corner: Corner, delta: Point, originPos: Point, originSize: Size) => {
+    let rawW = originSize.width
+    let rawH = originSize.height
+    if (corner === 'se' || corner === 'ne') rawW += delta.x
+    else rawW -= delta.x
+    if (corner === 'se' || corner === 'sw') rawH += delta.y
+    else rawH -= delta.y
+
+    const clamped = clampResize(kind, { width: rawW, height: rawH }, aspectLocked)
+    const nextPos = {
+      x: corner === 'nw' || corner === 'sw' ? originPos.x + (originSize.width - clamped.width) : originPos.x,
+      y: corner === 'nw' || corner === 'ne' ? originPos.y + (originSize.height - clamped.height) : originPos.y,
+    }
+    return { nextPos, clamped }
+  }
+
+  return <>
+    {(['nw', 'ne', 'sw', 'se'] as const).map(corner => (
+      <button
+        key={corner}
+        type="button"
+        className={`resize-grip resize-grip-${corner} nodrag nopan`}
+        aria-label={`Resize ${corner.toUpperCase()}`}
+        onPointerDown={event => {
+          if (event.button !== 0 || gesture.current) return
+          event.stopPropagation()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          gesture.current = {
+            pointer: event.pointerId,
+            corner,
+            startMouse: flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+            originPos: position,
+            originSize: size,
+            lastPos: position,
+            lastSize: size,
+            moved: false,
+          }
+        }}
+        onPointerMove={event => {
+          const active = gesture.current
+          if (!active || active.pointer !== event.pointerId) return
+          const cur = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+          const delta = subtract(cur, active.startMouse)
+          if (!active.moved && Math.hypot(delta.x, delta.y) * flow.getZoom() < 2) return
+          active.moved = true
+          const { nextPos, clamped } = compute(active.corner, delta, active.originPos, active.originSize)
+          active.lastPos = nextPos
+          active.lastSize = clamped
+          resize(nextPos, clamped, false)
+        }}
+        onPointerUp={event => {
+          const active = gesture.current
+          if (!active || active.pointer !== event.pointerId) return
+          gesture.current = null
+          if (active.moved) resize(active.lastPos, active.lastSize, true)
+          else resize(active.originPos, active.originSize, false, true)
+        }}
+        onPointerCancel={event => {
+          const active = gesture.current
+          if (!active || active.pointer !== event.pointerId) return
+          gesture.current = null
+          resize(active.originPos, active.originSize, false, true)
+        }}
+      />
+    ))}
+  </>
+}
 
 function ParentGrip({ title, connect }: { title: string; connect: (id?: string) => void }) {
   const flow = useReactFlow()
@@ -45,7 +333,6 @@ function ParentGrip({ title, connect }: { title: string; connect: (id?: string) 
     title="Drag to a new parent, or click to choose one"
     onClick={event => {
       event.stopPropagation()
-      // Pointer drags can emit click on the captured button. Only activation clicks open the picker.
       if (event.detail === 0) connect()
     }}
     onPointerDown={event => {
@@ -108,6 +395,336 @@ export function CardNode({ data, selected }: NodeProps<Card>) {
   </div>
 }
 
+export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
+  const { entity, size, dim, focused, resize } = data
+  const { style } = entity
+  const { width, height } = size
+  const strokeW = style.borderWidth
+  const pad = Math.max(1, strokeW / 2)
+  const innerW = Math.max(2, width - pad * 2)
+  const innerH = Math.max(2, height - pad * 2)
+  const dash = strokeDashArray(style.borderPattern)
+  const radius = Math.min(style.cornerRadius ?? (entity.shape === 'rounded-rectangle' ? 18 : 4), innerW / 2, innerH / 2)
+  const capRy = Math.min(height * 0.22, 16)
+
+  return <div
+    className={`entity-box shape-node ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    style={{ width, height }}
+  >
+    <svg className="shape-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+      {(entity.shape === 'rectangle' || entity.shape === 'rounded-rectangle') && (
+        <rect
+          x={pad}
+          y={pad}
+          width={innerW}
+          height={innerH}
+          rx={entity.shape === 'rounded-rectangle' ? radius : Math.min(4, radius)}
+          fill={style.fill}
+          stroke={style.borderColor}
+          strokeWidth={strokeW}
+          strokeDasharray={dash}
+        />
+      )}
+      {entity.shape === 'ellipse' && (
+        <ellipse
+          cx={width / 2}
+          cy={height / 2}
+          rx={innerW / 2}
+          ry={innerH / 2}
+          fill={style.fill}
+          stroke={style.borderColor}
+          strokeWidth={strokeW}
+          strokeDasharray={dash}
+        />
+      )}
+      {entity.shape === 'diamond' && (
+        <polygon
+          points={`${width / 2},${pad} ${width - pad},${height / 2} ${width / 2},${height - pad} ${pad},${height / 2}`}
+          fill={style.fill}
+          stroke={style.borderColor}
+          strokeWidth={strokeW}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {entity.shape === 'cylinder' && <>
+        <path
+          d={`M ${pad} ${pad + capRy} L ${pad} ${height - pad - capRy} A ${innerW / 2} ${capRy} 0 0 0 ${width - pad} ${height - pad - capRy} L ${width - pad} ${pad + capRy} Z`}
+          fill={style.fill}
+          stroke={style.borderColor}
+          strokeWidth={strokeW}
+          strokeDasharray={dash}
+        />
+        <ellipse
+          cx={width / 2}
+          cy={pad + capRy}
+          rx={innerW / 2}
+          ry={capRy}
+          fill={style.fill}
+          stroke={style.borderColor}
+          strokeWidth={strokeW}
+          strokeDasharray={dash}
+        />
+      </>}
+    </svg>
+    {entity.text && (
+      <div
+        className="entity-text shape-text"
+        style={{
+          color: style.textColor,
+          fontSize: style.fontSize,
+          fontFamily: fontFamilyCss(style.fontFamily),
+          fontWeight: style.fontWeight,
+          textAlign: style.textAlign,
+          justifyContent: style.textAlign === 'left' ? 'flex-start' : style.textAlign === 'right' ? 'flex-end' : 'center',
+          paddingTop: entity.shape === 'cylinder' ? capRy + 6 : undefined,
+        }}
+      >
+        <span>{entity.text}</span>
+      </div>
+    )}
+    {selected && resize && (
+      <ResizeGrips kind="shape" position={entity.position} size={size} resize={resize} />
+    )}
+  </div>
+}
+
+export function TextNode({ data, selected }: NodeProps<TextNodeData>) {
+  const { entity, size, dim, focused, resize } = data
+  const { style } = entity
+  return <div
+    className={`entity-box text-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    style={{
+      width: size.width,
+      height: size.height,
+      color: style.textColor,
+      fontSize: style.fontSize,
+      fontFamily: fontFamilyCss(style.fontFamily),
+      fontWeight: style.fontWeight,
+      textAlign: style.textAlign,
+    }}
+  >
+    <span className="entity-multiline">{entity.content}</span>
+    {selected && resize && (
+      <ResizeGrips kind="text" position={entity.position} size={size} resize={resize} />
+    )}
+  </div>
+}
+
+export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
+  const { entity, size, dim, focused, resize } = data
+  const { style } = entity
+  return <div
+    className={`entity-box sticky-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    style={{
+      width: size.width,
+      height: size.height,
+      backgroundColor: style.backgroundColor,
+      color: style.textColor,
+      fontSize: style.fontSize,
+      fontFamily: fontFamilyCss(style.fontFamily),
+      fontWeight: style.fontWeight,
+      textAlign: style.textAlign,
+    }}
+  >
+    <span className="entity-multiline">{entity.content}</span>
+    {selected && resize && (
+      <ResizeGrips kind="sticky" position={entity.position} size={size} resize={resize} />
+    )}
+  </div>
+}
+
+export function IconNode({ data, selected }: NodeProps<IconNodeData>) {
+  const { entity, size, dim, focused, resize } = data
+  const Icon = ICONS[entity.icon]
+  const glyphSize = Math.max(18, Math.round(Math.min(size.width, size.height) * 0.64))
+  return <div
+    className={`entity-box icon-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    style={{ width: size.width, height: size.height }}
+  >
+    <div className="icon-glyph" style={{ color: entity.color }}>
+      <Icon size={glyphSize} color={entity.color} strokeWidth={1.75} />
+    </div>
+    {entity.label && <span className="icon-caption">{entity.label}</span>}
+    {selected && resize && (
+      <ResizeGrips kind="icon" position={entity.position} size={size} aspectLocked resize={resize} />
+    )}
+  </div>
+}
+
+export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) {
+  const { entity, size, dim, focused, resize } = data
+  const { style } = entity
+  const dash = strokeDashArray(style.borderPattern)
+  return <div
+    className={`entity-box container-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    style={{ width: size.width, height: size.height }}
+  >
+    <svg className="shape-svg" width={size.width} height={size.height} aria-hidden="true">
+      <rect
+        x={style.borderWidth / 2}
+        y={style.borderWidth / 2}
+        width={Math.max(4, size.width - style.borderWidth)}
+        height={Math.max(4, size.height - style.borderWidth)}
+        rx={style.cornerRadius}
+        fill={style.fill}
+        fillOpacity={0.62}
+        stroke={style.borderColor}
+        strokeWidth={style.borderWidth}
+        strokeDasharray={dash}
+      />
+    </svg>
+    <div className="container-header" style={{ color: style.titleColor }}>
+      {entity.title}
+    </div>
+    {selected && resize && (
+      <ResizeGrips kind="container" position={entity.position} size={size} resize={resize} />
+    )}
+  </div>
+}
+
+export function LineNode({ id, data, selected }: NodeProps<LineNodeData>) {
+  const { entity, dim, focused, adjust } = data
+  const flow = useReactFlow()
+  const gesture = useRef<{
+    pointer: number
+    handle: 'start' | 'end'
+    startMouse: Point
+    originStart: Point
+    originEnd: Point
+    lastStart: Point
+    lastEnd: Point
+    moved: boolean
+  } | null>(null)
+
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !gesture.current) return
+      const active = gesture.current
+      gesture.current = null
+      adjust?.(active.originStart, active.originEnd, false, true)
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    window.addEventListener('keydown', cancel, true)
+    return () => window.removeEventListener('keydown', cancel, true)
+  }, [adjust])
+
+  const bounds = getEntityBounds(entity)
+  const localStart = { x: entity.position.x - bounds.x, y: entity.position.y - bounds.y }
+  const localEnd = { x: entity.end.x - bounds.x, y: entity.end.y - bounds.y }
+  const mid = { x: (localStart.x + localEnd.x) / 2, y: (localStart.y + localEnd.y) / 2 }
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_')
+  const startMarkerId = `line-${safeId}-start`
+  const endMarkerId = `line-${safeId}-end`
+  const dash = strokeDashArray(entity.style.pattern)
+
+  const handlePointer = (handle: 'start' | 'end') => ({
+    onPointerDown: (event: ReactPointer) => {
+      if (event.button !== 0 || !adjust || gesture.current) return
+      event.stopPropagation()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      gesture.current = {
+        pointer: event.pointerId,
+        handle,
+        startMouse: flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+        originStart: entity.position,
+        originEnd: entity.end,
+        lastStart: entity.position,
+        lastEnd: entity.end,
+        moved: false,
+      }
+    },
+    onPointerMove: (event: ReactPointer) => {
+      const active = gesture.current
+      if (!active || active.pointer !== event.pointerId || !adjust) return
+      const cur = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+      const delta = subtract(cur, active.startMouse)
+      if (!active.moved && Math.hypot(delta.x, delta.y) * flow.getZoom() < 2) return
+      active.moved = true
+      const nextStart = active.handle === 'start'
+        ? { x: active.originStart.x + delta.x, y: active.originStart.y + delta.y }
+        : active.originStart
+      const nextEnd = active.handle === 'end'
+        ? { x: active.originEnd.x + delta.x, y: active.originEnd.y + delta.y }
+        : active.originEnd
+      active.lastStart = nextStart
+      active.lastEnd = nextEnd
+      adjust(nextStart, nextEnd, false)
+    },
+    onPointerUp: (event: ReactPointer) => {
+      const active = gesture.current
+      if (!active || active.pointer !== event.pointerId || !adjust) return
+      gesture.current = null
+      if (active.moved) adjust(active.lastStart, active.lastEnd, true)
+      else adjust(active.originStart, active.originEnd, false, true)
+    },
+    onPointerCancel: (event: ReactPointer) => {
+      const active = gesture.current
+      if (!active || active.pointer !== event.pointerId || !adjust) return
+      gesture.current = null
+      adjust(active.originStart, active.originEnd, false, true)
+    },
+  })
+
+  return <div
+    className={`line-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    style={{ width: bounds.width, height: bounds.height }}
+  >
+    <svg width={bounds.width} height={bounds.height} viewBox={`0 0 ${bounds.width} ${bounds.height}`} className="line-svg">
+      <defs>
+        <MarkerSvgDef id={startMarkerId} marker={entity.style.startMarker} color={entity.style.color} opacity={entity.style.opacity} />
+        <MarkerSvgDef id={endMarkerId} marker={entity.style.endMarker} color={entity.style.color} opacity={entity.style.opacity} />
+      </defs>
+      <line
+        x1={localStart.x}
+        y1={localStart.y}
+        x2={localEnd.x}
+        y2={localEnd.y}
+        stroke="transparent"
+        strokeWidth={Math.max(14, entity.style.width + 10)}
+      />
+      <line
+        x1={localStart.x}
+        y1={localStart.y}
+        x2={localEnd.x}
+        y2={localEnd.y}
+        stroke={entity.style.color}
+        strokeWidth={entity.style.width + (selected || focused ? 1 : 0)}
+        strokeDasharray={dash}
+        strokeLinecap="round"
+        strokeOpacity={entity.style.opacity}
+        markerStart={entity.style.startMarker !== 'none' ? `url(#${startMarkerId})` : undefined}
+        markerEnd={entity.style.endMarker !== 'none' ? `url(#${endMarkerId})` : undefined}
+      />
+    </svg>
+    {entity.label && (
+      <span
+        className="line-label"
+        style={{ transform: `translate(${mid.x}px, ${mid.y}px) translate(-50%, -50%)` }}
+      >
+        {entity.label}
+      </span>
+    )}
+    {selected && adjust && <>
+      <button
+        type="button"
+        className="line-grip nodrag nopan"
+        style={{ transform: `translate(${localStart.x}px, ${localStart.y}px) translate(-50%, -50%)` }}
+        aria-label="Move line start"
+        {...handlePointer('start')}
+      />
+      <button
+        type="button"
+        className="line-grip nodrag nopan"
+        style={{ transform: `translate(${localEnd.x}px, ${localEnd.y}px) translate(-50%, -50%)` }}
+        aria-label="Move line end"
+        {...handlePointer('end')}
+      />
+    </>}
+  </div>
+}
+
 export const HierarchyLine = memo(function HierarchyLine({ edge, showLabel }: { edge: HierarchyEdge; showLabel: boolean }) {
   const data = edge.data!
   const { x, y } = data.label
@@ -128,7 +745,7 @@ export function inkPath(points: Point[]) {
 
 export function InkNode({ data, selected }: NodeProps<Ink>) {
   return <svg className={`ink ${selected ? 'selected-ink' : ''} ${data.dim ? 'dim' : ''}`}
-    width={data.stroke.width} height={data.stroke.height} aria-label="Freehand stroke">
+    width={data.stroke.size.width} height={data.stroke.size.height} aria-label="Freehand stroke">
     <path d={inkPath(data.stroke.points)} />
   </svg>
 }
@@ -152,7 +769,6 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
         event.stopPropagation()
       }
     }
-    // Register only while a route grip is moving; idle edges do not need global listeners.
     if (!draft) return
     window.addEventListener('blur', cancel)
     window.addEventListener('keydown', cancel, true)
@@ -165,8 +781,11 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
   const { link, dim, focused } = data
   const original = data.computed
   const grip = drag.current?.grip
-  const route = draft ? routeRelationship({ ...data, link: { ...link, geometry: draft },
-    choice: grip === 'label' || grip === 'note' ? original.choice : data.choice }) : original
+  const route = draft ? routeRelationship({
+    ...data,
+    link: { ...link, geometry: draft },
+    choice: grip === 'label' || grip === 'note' ? original.choice : data.choice,
+  }) : original
   const screen = (event: ReactPointer) => flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
   const begin = (event: ReactPointer, grip: Grip, origin: Point) => {
     if (event.button !== 0 || data.proxy || drag.current) return
@@ -209,11 +828,15 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
     onLostPointerCapture: (event: ReactPointer) => end(event, true),
   })
   const transform = (point: Point, y = '-50%') => ({ transform: `translate(${point.x}px,${point.y}px) translate(-50%, ${y})` })
-  const dash = { solid: undefined, dashed: '7 6', dotted: '1 6' }[link.style.pattern]
+  const dash = strokeDashArray(link.style.pattern)
+  const opacity = (dim ? 0.27 : 1) * (link.style.opacity ?? 1)
   return <>
     <BaseEdge id={id} path={route.path} markerStart={markerStart} markerEnd={markerEnd} style={{
-      stroke: link.style.color, strokeWidth: link.style.width + (focused ? 1 : 0),
-      strokeDasharray: dash, strokeLinecap: 'round', opacity: dim ? 0.27 : 1,
+      stroke: link.style.color,
+      strokeWidth: link.style.width + (focused ? 1 : 0),
+      strokeDasharray: dash,
+      strokeLinecap: 'round',
+      opacity,
     }} />
     <EdgeLabelRenderer>
       {(showLabel || drag.current?.grip === 'label') && <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(route.label)}>
@@ -227,6 +850,16 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
           {link.title || 'Relationship'}{data.proxy ? ' · proxy' : ''}
         </button>
       </div>}
+      {(showLabel || data.editing) && route.extraLabels.map(({ label, position }) => (
+        <div
+          key={label.id}
+          data-relation={id}
+          className={`conn-extra-label conn-role-${label.role} nodrag nopan nowheel ${dim ? 'dim' : ''}`}
+          style={transform(position)}
+        >
+          <span>{label.text}</span>
+        </div>
+      ))}
       {data.open && <div data-relation={id} className={`edge-note anchored-note nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(route.note, '0%')}>
         <button className="note-grip" title="Drag notes" aria-label="Drag notes" {...handlers('note', original.note)}>Notes</button>
         <div dangerouslySetInnerHTML={{ __html: renderNotes(link.notes) }} />
@@ -248,12 +881,22 @@ const notesMarkdown = new Marked({
   async: false,
   renderer: {
     html: token => escapeHtml(token.text),
-    link: token => escapeHtml(token.text),
-    image: token => escapeHtml(token.text),
+    link: ({ href, text }) => text === href ? href : `${text} (${href})`,
+    image: ({ href, text }) => text ? `[${text}] (${href})` : href,
   },
 })
-export function renderNotes(text: string) {
-  return notesMarkdown.parse(text || 'No notes yet.', { async: false })
+
+export function renderNotes(source: string) {
+  return notesMarkdown.parse(escapeHtml(source), { async: false }) as string
 }
 
-export const nodeTypes = { card: memo(CardNode), ink: memo(InkNode) }
+export const nodeTypes = {
+  card: CardNode,
+  ink: InkNode,
+  shape: ShapeNode,
+  text: TextNode,
+  sticky: StickyNode,
+  icon: IconNode,
+  container: ContainerNode,
+  line: LineNode,
+}

@@ -43,7 +43,7 @@ function DiffPreview({ diff }: { diff: TransactionDiff }) {
   }
   return <div className="exchange-preview" aria-label="Patch preview">
     <p>
-      <strong>Changes ready</strong> · +{diff.addedNodes.length} / ~{diff.modifiedNodes.length} / -{diff.deletedNodes.length} nodes ·
+      <strong>Changes ready</strong> · +{diff.addedEntities.length} / ~{diff.modifiedEntities.length} / -{diff.deletedEntities.length} items ·
       {' '}+{diff.addedConnections.length} / ~{diff.modifiedConnections.length} / -{diff.deletedConnections.length} links
     </p>
     {diff.metadataChanges && <p className="diff-line">
@@ -53,8 +53,8 @@ function DiffPreview({ diff }: { diff: TransactionDiff }) {
     {diff.reparentedNodes.map(item => <p key={`rep-${item.id}`} className="diff-line">
       Reparent <strong>{item.title}</strong>: {item.fromParent ?? 'root'} → {item.toParent ?? 'root'}
     </p>)}
-    {diff.modifiedNodes.map(item => <p key={`mod-n-${item.id}`} className="diff-line">
-      Update <strong>{item.title}</strong> ({item.changedFields.join(', ')})
+    {diff.modifiedEntities.map(item => <p key={`mod-e-${item.id}`} className="diff-line">
+      Update {item.kind} <strong>{item.title || item.id}</strong> ({item.changedFields.join(', ')})
     </p>)}
     {diff.modifiedConnections.map(item => <p key={`mod-c-${item.id}`} className="diff-line">
       Update {item.kind} <strong>{item.title || item.id}</strong> ({item.changedFields.join(', ')})
@@ -326,7 +326,7 @@ export function ExchangeDialog({
         <div><dt>Document ID</dt><dd className="mono">{meta.id}</dd></div>
         <div><dt>Revision</dt><dd className="mono">{editorRevision}</dd></div>
         <div><dt>Fingerprint</dt><dd className="mono" title={fingerprint}>{fingerprint ? `${fingerprint.slice(0, 16)}…` : 'Computing…'}</dd></div>
-        <div><dt>Content</dt><dd>{board.nodes.length} nodes · {board.connections.length} links · {board.strokes.length} strokes</dd></div>
+        <div><dt>Content</dt><dd>{board.entities.filter(e => e.kind !== 'freehand').length} items · {board.connections.length} links · {board.entities.filter(e => e.kind === 'freehand').length} strokes</dd></div>
       </dl>
       <div className="dialog-actions">
         <button type="button" className="primary" onClick={() => void handleExportFull()}>

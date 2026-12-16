@@ -13,7 +13,7 @@ function preserveAspect(box: Box): Box {
   return { x: pad.x + (pad.width - width) / 2, y: pad.y + (pad.height - height) / 2, width, height }
 }
 
-export type MinimapItem = Box & { ink: boolean }
+export type MinimapItem = Box & { ink?: boolean; container?: boolean }
 export const BoardMinimap = memo(function BoardMinimap({ items }: { items: MinimapItem[] }) {
   const flow = useReactFlow<WorkspaceNode>()
   const [transform, width, height] = useStore(useShallow(state => [state.transform, state.width, state.height] as const))
@@ -21,13 +21,14 @@ export const BoardMinimap = memo(function BoardMinimap({ items }: { items: Minim
   const viewport = worldView({ x, y, zoom }, width, height)
   const map = useMemo(() => preserveAspect(enclosing(items) ?? { x: 0, y: 0, width: 400, height: 250 }), [items])
   const paths = useMemo(() => {
-    const cards: string[] = [], ink: string[] = []
+    const cards: string[] = [], ink: string[] = [], containers: string[] = []
     for (const item of items) {
       const path = `M ${item.x} ${item.y} h ${item.width} v ${item.height} h ${-item.width} Z`
-      if (item.ink) ink.push(path)
+      if (item.container) containers.push(path)
+      else if (item.ink) ink.push(path)
       else cards.push(path)
     }
-    return { cards: cards.join(' '), ink: ink.join(' ') }
+    return { cards: cards.join(' '), ink: ink.join(' '), containers: containers.join(' ') }
   }, [items])
   const navigate = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
@@ -52,6 +53,7 @@ export const BoardMinimap = memo(function BoardMinimap({ items }: { items: Minim
         event.preventDefault()
         void flow.setCenter(viewport.x + viewport.width * (.5 + .25 * step[0]), viewport.y + viewport.height * (.5 + .25 * step[1]), { zoom })
       }}>
+      {paths.containers && <path d={paths.containers} fill="#3c445240" stroke="#5b6370" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
       <path data-testid="minimap-nodes" d={paths.cards} fill="#8993a3" />
       <path d={paths.ink} fill="#b4a0ce" />
       <rect {...viewport} fill="#8db4e31f" stroke="#9cb9df" strokeWidth={1.25} vectorEffect="non-scaling-stroke" />

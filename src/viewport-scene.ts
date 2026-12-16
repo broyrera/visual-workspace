@@ -7,7 +7,7 @@ import type { Box } from './routing'
 import { contains, detailAt, enclosing, padBox, pathBounds, visibilityPolicy, worldView, VisibilityGrid, type Detail } from './viewport'
 
 type NodeBounds = { position: WorkspaceNode['position']; width: number; height: number; box: Box }
-type EdgeBounds = { path: string; points: Box[]; label?: Box; note?: Box; boxes: Box[] }
+type EdgeBounds = { path: string; points: Box[]; label?: Box; note?: Box; extrasKey: string; boxes: Box[] }
 const sameBox = (a?: Box, b?: Box) => a === b ||
   (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
 
@@ -40,13 +40,18 @@ class SceneIndex {
       const labelBox = { x: label.x - 84, y: label.y - 15, width: 168, height: 30 }
       const note = edge.type === 'relationship' && edge.data.open ? edge.data.computed.note : undefined
       const noteBox = note && { x: note.x - 119, y: note.y - 2, width: 238, height: 184 }
-      if (previous && previous.path === path && sameBox(previous.label, labelBox) && sameBox(previous.note, noteBox)) {
+      const extraBoxes = edge.type === 'relationship'
+        ? edge.data.computed.extraLabels.map(item => ({ x: item.position.x - 64, y: item.position.y - 12, width: 128, height: 24 }))
+        : []
+      const extrasKey = extraBoxes.map(b => `${b.x},${b.y}`).join(';')
+      if (previous && previous.path === path && sameBox(previous.label, labelBox) &&
+          sameBox(previous.note, noteBox) && previous.extrasKey === extrasKey) {
         nextEdges.set(edge.id, previous)
         continue
       }
       const points = previous && previous.path === path ? previous.points : pathBounds(path)
-      const boxes = [...points, labelBox, ...(noteBox ? [noteBox] : [])]
-      nextEdges.set(edge.id, { path, points, label: labelBox, note: noteBox, boxes })
+      const boxes = [...points, labelBox, ...extraBoxes, ...(noteBox ? [noteBox] : [])]
+      nextEdges.set(edge.id, { path, points, label: labelBox, note: noteBox, extrasKey, boxes })
       this.edgeGrid.set(edge.id, boxes)
     }
     for (const id of this.nodes.keys()) if (!nextNodes.has(id)) this.nodeGrid.delete(id)
@@ -58,9 +63,12 @@ class SceneIndex {
 type Window = { rect: Box; guard: Box; zoom: number; detail: Detail }
 function makeWindow(viewport: Viewport, width: number, height: number, previous: Detail): Window {
   const box = worldView(viewport, width, height)
-  return { rect: padBox(box, visibilityPolicy.overscan / viewport.zoom),
-    guard: padBox(box, visibilityPolicy.hysteresis / viewport.zoom), zoom: viewport.zoom,
-    detail: detailAt(viewport.zoom, previous) }
+  return {
+    rect: padBox(box, visibilityPolicy.overscan / viewport.zoom),
+    guard: padBox(box, visibilityPolicy.hysteresis / viewport.zoom),
+    zoom: viewport.zoom,
+    detail: detailAt(viewport.zoom, previous),
+  }
 }
 
 function useRetainedWindow(initial: Viewport) {

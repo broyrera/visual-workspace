@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import {
-  record, undo, redo, validateBoard,
-  type Board, type DocumentMetadata, type History, type Viewport,
+  isConnectableEntity, record, undo, redo, validateBoard,
+  type Board, type DocumentMetadata, type EntityKind, type History, type ShapeKind, type Viewport,
 } from './domain.ts'
 import { executeCommand } from './commands.ts'
 import {
@@ -12,7 +12,18 @@ import {
 } from './command-types.ts'
 import { canonicalDeepEqual } from './transactions.ts'
 
-export type Tool = 'select' | 'pan' | 'connect' | 'draw'
+export type Tool =
+  | 'select'
+  | 'pan'
+  | 'connect'
+  | 'draw'
+  | 'shape'
+  | 'text'
+  | 'sticky'
+  | 'line'
+  | 'icon'
+  | 'container'
+export type CreateKind = Exclude<EntityKind, 'mindmap' | 'freehand'>
 export type Focus = { kind: 'node' | 'edge'; id: string }
 export type Target = { kind: 'reparent' | 'source' | 'target'; id: string }
 export type DocumentState = { board: Board; metadata: DocumentMetadata }
@@ -23,6 +34,7 @@ type Editor = {
   activeInteraction: InteractionKind | null
   viewport: Viewport
   tool: Tool
+  shapeKind: ShapeKind
   focus: Focus | null
   selected: string[]
   source: string | null
@@ -65,27 +77,24 @@ function reconcileTransientState(
       inspector: false,
     }
   }
-  const entityIds = new Set([
-    ...next.board.nodes.map(node => node.id),
-    ...next.board.strokes.map(stroke => stroke.id),
-  ])
-  const nodeIds = new Set(next.board.nodes.map(node => node.id))
+  const entityIds = new Set(next.board.entities.map(entity => entity.id))
+  const connectableIds = new Set(next.board.entities.filter(isConnectableEntity).map(entity => entity.id))
   const linkIds = new Set(next.board.connections.map(link => link.id))
 
   const focus = state.focus
     ? (state.focus.kind === 'node'
-        ? (nodeIds.has(state.focus.id) ? state.focus : null)
+        ? (entityIds.has(state.focus.id) ? state.focus : null)
         : (linkIds.has(state.focus.id) ? state.focus : null))
     : null
   const selected = state.selected.filter(id => entityIds.has(id))
-  const source = state.source && nodeIds.has(state.source) ? state.source : null
+  const source = state.source && connectableIds.has(state.source) ? state.source : null
   const target = state.target
     ? (state.target.kind === 'reparent'
-        ? (nodeIds.has(state.target.id) ? state.target : null)
+        ? (entityIds.has(state.target.id) ? state.target : null)
         : (linkIds.has(state.target.id) ? state.target : null))
     : null
   const routing = state.routing && linkIds.has(state.routing) ? state.routing : null
-  const inspector = state.inspector && focus?.kind === 'edge'
+  const inspector = state.inspector && (focus?.kind === 'edge' || (selected.length === 1 && entityIds.has(selected[0])))
 
   return { focus, selected, source, target, routing, inspector }
 }
@@ -100,6 +109,7 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
     activeInteraction: null,
     viewport,
     tool: 'select',
+    shapeKind: 'rectangle',
     focus: null,
     selected: [],
     source: null,

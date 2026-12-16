@@ -3,22 +3,56 @@ import { BoardMinimap } from './board-minimap'
 import { useViewportScene } from './viewport-scene'
 import { createSaveQueue } from './save-queue'
 import { NotesDialog } from './notes'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointer } from 'react'
 import { useStore } from 'zustand'
 import {
-  Background, BackgroundVariant, Panel, ReactFlow, ReactFlowProvider, useReactFlow, getViewportForBounds,
-  type Edge, type OnNodeDrag,
+  Background,
+  BackgroundVariant,
+  Panel,
+  ReactFlow,
+  ReactFlowProvider,
+  ViewportPortal,
+  getViewportForBounds,
+  useReactFlow,
+  type Edge,
+  type OnNodeDrag,
 } from '@xyflow/react'
 import {
-  AudioLines, CircleHelp, GitFork, Maximize, Minus,
-  Network, Pencil, Plus, Redo2, Undo2, X,
+  AudioLines,
+  CircleHelp,
+  GitFork,
+  Maximize,
+  Minus,
+  Network,
+  Pencil,
+  Plus,
+  Redo2,
+  Undo2,
+  X,
 } from 'lucide-react'
-import { DEFAULT_BOARD_TITLE, createMetadata, toggle, type Board, type Link, type Point } from './domain'
+import {
+  DEFAULT_BOARD_TITLE,
+  DEFAULT_ENTITY_SIZES,
+  boardMindmapNodes,
+  createDefaultEntity,
+  createMetadata,
+  getEntityText,
+  isConnectableEntity,
+  isHierarchyParticipant,
+  toggle,
+  type Board,
+  type Link,
+  type Point,
+  type ShapeKind,
+  type Size,
+  type VisualEntity,
+} from './domain'
 import { canReparent, fragment } from './commands'
-import type { DocumentCommand } from './command-types'
+import type { DocumentCommand, EntityPatch } from './command-types'
+import { clampResize, getEntityBounds } from './geometry'
 import { seed } from './seed'
 import { nodeTypes, type WorkspaceNode } from './renderers'
-import { createEditor, type Tool } from './editor-state'
+import { createEditor, type CreateKind, type Tool } from './editor-state'
 import { initialViewport, openBoard, saveBoard, saveRecoveryBackup, exportRecovery } from './storage'
 import { hint, useShortcuts, type Shortcut } from './shortcuts'
 import { cardSize, layoutBoard, type LayoutScope } from './layout'
@@ -26,27 +60,167 @@ import { routeRelationship, waypointOffsets } from './routing'
 import { createCanvasProjection } from './canvas-model'
 import { CanvasMenu, Dialog, LayoutDialog, type LayoutOptions, type MenuAction } from './editor-ui'
 import { ExchangeDialog, type ExchangeTab } from './exchange-ui'
-import { Inspector } from './inspector'
+import { EntityInspector, Inspector, type ConnectionUpdatePatch } from './inspector'
 import { Drawing } from './drawing'
-
 import { Toolbar } from './toolbar'
 
 type Initial = Awaited<ReturnType<typeof openBoard>>
 type MenuTarget = { point: Point; node?: string; edge?: string; waypoint?: number }
-type EditorDialog = { kind: 'name'; id?: string; parent?: string; point?: Point; sibling?: { id: string; before: boolean } } |
-  { kind: 'color' | 'childLabel'; id: string } | { kind: 'notes'; item: 'node' | 'edge'; id: string } |
-  { kind: 'delete'; ids: string[] } | { kind: 'layout'; scope: LayoutScope; ids: string[] } |
-  { kind: 'exchange'; tab: ExchangeTab; contextIds?: string[] } | { kind: 'boardTitle' }
+type EditorDialog =
+  | { kind: 'name'; id?: string; parent?: string; point?: Point; sibling?: { id: string; before: boolean } }
+  | { kind: 'color' | 'childLabel'; id: string }
+  | { kind: 'notes'; item: 'node' | 'edge'; id: string }
+  | { kind: 'delete'; ids: string[] }
+  | { kind: 'layout'; scope: LayoutScope; ids: string[] }
+  | { kind: 'exchange'; tab: ExchangeTab; contextIds?: string[] }
+  | { kind: 'boardTitle' }
+
+const CREATION_TOOLS = new Set<Tool>(['shape', 'text', 'sticky', 'line', 'icon', 'container'])
+
+function PrimitiveCreator({
+  active,
+  kind,
+  shapeKind,
+  commit,
+  cancel,
+}: {
+  active: boolean
+  kind: CreateKind
+  shapeKind: ShapeKind
+  commit: (entity: VisualEntity) => void
+  cancel: () => void
+}) {
+  const flow = useReactFlow()
+  const [draft, setDraft] = useState<{ start: Point; end: Point } | null>(null)
+  const gesture = useRef<{ pointer: number; start: Point; end: Point } | null>(null)
+
+  useEffect(() => {
+    const abort = () => {
+      gesture.current = null
+      setDraft(null)
+    }
+    if (!active) { abort(); return }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      abort()
+      cancel()
+    }
+    window.addEventListener('blur', abort)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('blur', abort)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [active, cancel])
+
+  if (!active) return null
+
+  const position = (event: ReactPointer) => flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+
+  const end = (event: ReactPointer, cancelled = false) => {
+    const current = gesture.current
+    if (current?.pointer !== event.pointerId) return
+    gesture.current = null
+    setDraft(null)
+    if (cancelled) return
+
+    const dx = current.end.x - current.start.x
+    const dy = current.end.y - current.start.y
+    const dist = Math.hypot(dx, dy)
+    const id = crypto.randomUUID()
+
+    if (kind === 'line') {
+      const entity = createDefaultEntity('line', id, current.start, {
+        end: dist >= 12 ? current.end : { x: current.start.x + 180, y: current.start.y },
+      })
+      commit(entity)
+      return
+    }
+
+    const base = createDefaultEntity(kind, id, current.start, { shape: shapeKind })
+    if (dist < 12) {
+      const defaultSize = DEFAULT_ENTITY_SIZES[kind]
+      commit({
+        ...base,
+        position: { x: current.start.x - defaultSize.width / 2, y: current.start.y - defaultSize.height / 2 },
+      })
+      return
+    }
+
+    const clamped = clampResize(kind, { width: Math.abs(dx), height: Math.abs(dy) }, kind === 'icon')
+    const topLeft = {
+      x: Math.min(current.start.x, current.end.x),
+      y: Math.min(current.start.y, current.end.y),
+    }
+    commit({ ...base, position: topLeft, size: clamped } as VisualEntity)
+  }
+
+  return <>
+    <ViewportPortal>
+      {draft && (
+        <svg className="draft-primitive" width="1" height="1" aria-hidden="true">
+          {kind === 'line' ? (
+            <line
+              x1={draft.start.x}
+              y1={draft.start.y}
+              x2={draft.end.x}
+              y2={draft.end.y}
+              stroke="#8ab8be"
+              strokeWidth={2}
+              strokeDasharray="6 4"
+            />
+          ) : (
+            <rect
+              x={Math.min(draft.start.x, draft.end.x)}
+              y={Math.min(draft.start.y, draft.end.y)}
+              width={Math.max(4, Math.abs(draft.end.x - draft.start.x))}
+              height={Math.max(4, Math.abs(draft.end.y - draft.start.y))}
+              rx={4}
+              fill="#7da5d41a"
+              stroke="#7da5d4"
+              strokeWidth={1.5}
+              strokeDasharray="6 4"
+            />
+          )}
+        </svg>
+      )}
+    </ViewportPortal>
+    <div
+      className="draw-overlay"
+      aria-label={`Create ${kind} area`}
+      onPointerDown={event => {
+        if (event.button !== 0 || gesture.current) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        const p = position(event)
+        gesture.current = { pointer: event.pointerId, start: p, end: p }
+        setDraft({ start: p, end: p })
+      }}
+      onPointerMove={event => {
+        if (gesture.current?.pointer !== event.pointerId) return
+        const p = position(event)
+        gesture.current.end = p
+        setDraft({ start: gesture.current.start, end: p })
+      }}
+      onPointerUp={event => end(event)}
+      onPointerCancel={event => end(event, true)}
+      onLostPointerCapture={event => end(event, true)}
+    />
+  </>
+}
 
 export function Workspace() {
   const [initial, setInitial] = useState<Initial | null>(null)
   useEffect(() => {
     let mounted = true
     openBoard().then(result => { if (mounted) setInitial(result) }).catch(() => {
-      if (mounted) setInitial({
-        metadata: createMetadata(DEFAULT_BOARD_TITLE),
-        board: seed, viewport: initialViewport, revision: 0, restored: false, error: true,
-      })
+      if (mounted) {
+        setInitial({
+          metadata: createMetadata(DEFAULT_BOARD_TITLE),
+          board: seed, viewport: initialViewport, revision: 0, restored: false, error: true,
+        })
+      }
     })
     return () => { mounted = false }
   }, [])
@@ -57,7 +231,7 @@ function BoardView({ initial }: { initial: Initial }) {
   const [canvasModel] = useState(createCanvasProjection)
   const [editor] = useState(() => createEditor(initial.board, initial.metadata, initial.viewport))
   const {
-    history, editorRevision, viewport, tool, focus, selected, source, target, routing, inspector,
+    history, editorRevision, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector,
     beginInteraction, endInteraction, dispatchCommand, dispatchTransaction, commitPreparedTransaction, back, forward,
   } = useStore(editor)
   const set = editor.setState
@@ -95,6 +269,8 @@ function BoardView({ initial }: { initial: Initial }) {
   const pan = tool === 'pan' || temporaryPan
   const [drag, setDrag] = useState<Record<string, Point>>({})
   const [dragging, setDragging] = useState(false)
+  const [resizeDraft, setResizeDraft] = useState<{ id: string; position: Point; size: Size } | null>(null)
+  const [lineDraft, setLineDraft] = useState<{ id: string; position: Point; end: Point } | null>(null)
 
   useEffect(() => {
     if (initial.error || (previousSave.current.present === history.present && previousSave.current.viewport === viewport)) return
@@ -102,6 +278,7 @@ function BoardView({ initial }: { initial: Initial }) {
     setSaveStatus('Saving…')
     saveQueue.schedule({ board, metadata, viewport })
   }, [board, metadata, history.present, viewport, initial.error, saveQueue])
+
   useEffect(() => {
     const flush = () => { void saveQueue.flush() }
     const hidden = () => { if (document.visibilityState === 'hidden') flush() }
@@ -144,12 +321,13 @@ function BoardView({ initial }: { initial: Initial }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  const clear = () => { set({ focus: null, selected: [], source: null, target: null, routing: null }); setNotice('') }
+  const clear = () => { set({ focus: null, selected: [], source: null, target: null, routing: null, inspector: false }); setNotice('') }
   const choose = (next: Tool) => { clear(); set({ tool: next }) }
   const selectEdge = (id: string) => {
     set({ focus: { kind: 'edge', id }, selected: [], inspector: true, routing: routing === id ? id : null, target: null })
   }
-  const editLink = (id: string, patch: Partial<Link>) => {
+
+  const editLink = (id: string, patch: ConnectionUpdatePatch | { geometry?: Link['geometry']; source?: string; target?: string }) => {
     if ('geometry' in patch) {
       dispatchCommand({ type: 'setConnectionGeometry', id, geometry: patch.geometry ?? null })
       return
@@ -158,18 +336,22 @@ function BoardView({ initial }: { initial: Initial }) {
       dispatchCommand({ type: 'reconnectConnection', id, source: patch.source, target: patch.target })
       return
     }
+    const changes = patch as ConnectionUpdatePatch
     dispatchCommand({
       type: 'updateConnection',
       id,
       changes: {
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-        ...(patch.category !== undefined ? { category: patch.category } : {}),
-        ...(patch.style !== undefined ? { style: patch.style } : {}),
+        ...(changes.title !== undefined ? { title: changes.title } : {}),
+        ...(changes.notes !== undefined ? { notes: changes.notes } : {}),
+        ...(changes.category !== undefined ? { category: changes.category } : {}),
+        ...(changes.semantics !== undefined ? { semantics: changes.semantics } : {}),
+        ...(changes.style !== undefined ? { style: changes.style } : {}),
+        ...(changes.labels !== undefined ? { labels: changes.labels } : {}),
       },
     })
   }
-  function editText(id: string, patch: Partial<Link>, finish?: boolean) {
+
+  function editLinkText(id: string, patch: ConnectionUpdatePatch, finish?: boolean) {
     if (finish) {
       textEditing.current = false
       endInteraction()
@@ -183,15 +365,34 @@ function BoardView({ initial }: { initial: Initial }) {
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
         ...(patch.category !== undefined ? { category: patch.category } : {}),
+        ...(patch.semantics !== undefined ? { semantics: patch.semantics } : {}),
         ...(patch.style !== undefined ? { style: patch.style } : {}),
+        ...(patch.labels !== undefined ? { labels: patch.labels } : {}),
       },
     }, { coalesce: textEditing.current })
     textEditing.current = true
   }
+
+  function editEntity(id: string, changes: EntityPatch) {
+    dispatchCommand({ type: 'updateEntity', id, changes })
+  }
+
+  function editEntityText(id: string, changes: EntityPatch, finish?: boolean) {
+    if (finish) {
+      textEditing.current = false
+      endInteraction()
+      return
+    }
+    if (!textEditing.current) beginInteraction('text')
+    dispatchCommand({ type: 'updateEntity', id, changes }, { coalesce: textEditing.current })
+    textEditing.current = true
+  }
+
   const toggleBranch = (id: string) => {
     const current = editor.getState().history.present.board
     dispatchCommand({ type: 'setCollapsed', id, collapsed: !current.collapsed.includes(id) })
   }
+
   const sizes = () => {
     const dimensions = new Map<string, typeof cardSize>()
     for (const node of flow.getNodes()) {
@@ -202,30 +403,82 @@ function BoardView({ initial }: { initial: Initial }) {
     }
     return dimensions
   }
+
   const handlers = {
-    collapse: toggleBranch, select: selectEdge, geometry: (id: string, geometry: Link['geometry']) => editLink(id, { geometry }),
-    add: (id: string, where: 'child' | 'above' | 'below') => quickAdd(id, where), reparent: connectParent,
+    collapse: toggleBranch,
+    select: selectEdge,
+    geometry: (id: string, geometry: Link['geometry']) => editLink(id, { geometry }),
+    add: (id: string, where: 'child' | 'above' | 'below') => quickAdd(id, where),
+    reparent: connectParent,
     label: (id: string) => setDialog({ kind: 'childLabel', id }),
+    resize: (id: string, position: Point, size: Size, finish?: boolean, cancel?: boolean) => {
+      if (cancel) {
+        setResizeDraft(null)
+        endInteraction()
+        return
+      }
+      if (finish) {
+        setResizeDraft(null)
+        dispatchCommand({ type: 'resizeEntity', id, position, size })
+        endInteraction()
+        return
+      }
+      beginInteraction('resize')
+      setResizeDraft({ id, position, size })
+    },
+    adjustLine: (id: string, position: Point, end: Point, finish?: boolean, cancel?: boolean) => {
+      if (cancel) {
+        setLineDraft(null)
+        endInteraction()
+        return
+      }
+      if (finish) {
+        setLineDraft(null)
+        dispatchCommand({ type: 'updateEntity', id, changes: { kind: 'line', position, end } })
+        endInteraction()
+        return
+      }
+      beginInteraction('route')
+      setLineDraft({ id, position, end })
+    },
   }
   const latest = useRef(handlers)
   latest.current = handlers
   const [events] = useState<typeof handlers>(() => ({
-    collapse: id => latest.current.collapse(id), select: id => latest.current.select(id),
+    collapse: id => latest.current.collapse(id),
+    select: id => latest.current.select(id),
     geometry: (id, geometry) => latest.current.geometry(id, geometry),
-    add: (id, where) => latest.current.add(id, where), reparent: (id, parent) => latest.current.reparent(id, parent),
+    add: (id, where) => latest.current.add(id, where),
+    reparent: (id, parent) => latest.current.reparent(id, parent),
     label: id => latest.current.label(id),
+    resize: (id, position, size, finish, cancel) => latest.current.resize(id, position, size, finish, cancel),
+    adjustLine: (id, position, end, finish, cancel) => latest.current.adjustLine(id, position, end, finish, cancel),
   }))
-  const model = useMemo(() => canvasModel(board, { selected, focus, source: target?.id ?? source, routing, drag, dragging,
-    editingNodes: tool === 'select' && !pan && !target, sizes: sizes() }, events),
-  [board, selected, focus, target, source, routing, drag, dragging, tool, pan, events])
+
+  const model = useMemo(() => canvasModel(board, {
+    selected, focus, source: target?.id ?? source, routing, drag, dragging, resizeDraft, lineDraft,
+    editingNodes: tool === 'select' && !pan && !target, sizes: sizes(),
+  }, events), [board, selected, focus, target, source, routing, drag, dragging, resizeDraft, lineDraft, tool, pan, events])
+
   const { graph, active } = model
-  const selectedNodes = selected.filter(id => model.nodes.some(node => node.type === 'card' && node.id === id))
-  const single = selected.length === 1 ? board.nodes.find(node => node.id === selectedNodes[0]) : undefined
-  const notesTarget = active ? { item: 'edge' as const, id: active.id } : single ? { item: 'node' as const, id: single.id } : undefined
+  const mindmapNodes = useMemo(() => boardMindmapNodes(board), [board])
+  const selectedMindmapIds = selected.filter(id => graph.nodes.has(id))
+  const singleMindmap = selected.length === 1 ? graph.nodes.get(selectedMindmapIds[0]) : undefined
+  const singleEntity = selected.length === 1 ? graph.entities.get(selected[0]) : undefined
+  const singleTextEditable = singleEntity && singleEntity.kind !== 'freehand' ? singleEntity : undefined
+  const activePrimitive = singleEntity && singleEntity.kind !== 'mindmap' && singleEntity.kind !== 'freehand' ? singleEntity : undefined
+  const notesCapable = singleEntity &&
+    (singleEntity.kind === 'mindmap' || singleEntity.kind === 'shape' || singleEntity.kind === 'sticky' ||
+      singleEntity.kind === 'icon' || singleEntity.kind === 'container')
+    ? singleEntity : undefined
+  const notesTarget = active
+    ? { item: 'edge' as const, id: active.id }
+    : notesCapable ? { item: 'node' as const, id: notesCapable.id } : undefined
   const openNotes = (item: 'node' | 'edge', id: string) => setDialog({ kind: 'notes', item, id })
-  const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null })
+  const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null, inspector: false })
   const [held, setHeld] = useState<string>()
   const [showMinimap, setShowMinimap] = useState(true)
+
   useEffect(() => {
     let releaseFrame = 0
     const release = () => {
@@ -244,16 +497,22 @@ function BoardView({ initial }: { initial: Initial }) {
       window.removeEventListener('blur', release)
     }
   }, [])
-  const pinned = useMemo(() => new Set([held, active?.id, target?.id, source, routing, ...Object.keys(drag)]
-    .filter((id): id is string => id !== undefined)), [held, active?.id, target?.id, source, routing, drag])
+
+  const pinned = useMemo(() => new Set([
+    held, active?.id, target?.id, source, routing, resizeDraft?.id, lineDraft?.id, ...Object.keys(drag),
+  ].filter((id): id is string => id !== undefined)), [held, active?.id, target?.id, source, routing, resizeDraft?.id, lineDraft?.id, drag])
+
   const scene = useViewportScene(model.nodes, model.edges, initial.viewport, pinned)
-  // The complete logical board drives the minimap. Drag previews never rebuild its paths.
-  const mapItems = useMemo(() => [
-    ...board.nodes.filter(node => graph.representative(node.id) === node.id).map(node => ({
-      ...node.position, ...cardSize, ink: false,
-    })),
-    ...board.strokes.map(stroke => ({ ...stroke.position, width: stroke.width, height: stroke.height, ink: true })),
-  ], [board.nodes, board.strokes, graph])
+
+  const mapItems = useMemo(() => board.entities.flatMap(entity => {
+    if (isHierarchyParticipant(entity) && graph.representative(entity.id) !== entity.id) return []
+    return [{
+      ...getEntityBounds(entity, cardSize),
+      ink: entity.kind === 'freehand' || entity.kind === 'line',
+      container: entity.kind === 'container',
+    }]
+  }), [board.entities, graph])
+
   const fit = () => {
     const size = section.current?.getBoundingClientRect()
     if (scene.bounds && size && size.width && size.height) {
@@ -266,28 +525,35 @@ function BoardView({ initial }: { initial: Initial }) {
   })
 
   function newNode(at?: Point, relative?: string, sibling = false) {
-    const reference = board.nodes.find(node => node.id === relative)
+    const reference = relative ? graph.nodes.get(relative) : undefined
     const parent = reference && (sibling ? graph.parents.get(reference.id) : reference.id)
     const siblings = parent ? graph.children.get(parent) ?? [] : []
-    const owner = board.nodes.find(node => node.id === parent)
-    const following = board.nodes.filter(node => siblings.includes(node.id))
-    const point = at ?? (reference ? { x: sibling ? reference.position.x : reference.position.x + 260,
-      y: Math.max(owner?.position.y ?? reference.position.y, ...following.map(node => node.position.y)) + (sibling || siblings.length ? 75 : 0) }
+    const owner = parent ? graph.nodes.get(parent) : undefined
+    const following = mindmapNodes.filter(node => siblings.includes(node.id))
+    const point = at ?? (reference
+      ? {
+          x: sibling ? reference.position.x : reference.position.x + 260,
+          y: Math.max(owner?.position.y ?? reference.position.y, ...following.map(node => node.position.y)) + (sibling || siblings.length ? 75 : 0),
+        }
       : cursor.current ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }))
     setDialog({ kind: 'name', point, parent: parent || undefined })
   }
 
   function quickAdd(id: string, where: 'child' | 'above' | 'below') {
     if (where === 'child') { newNode(undefined, id); return }
-    const reference = board.nodes.find(node => node.id === id)
+    const reference = graph.nodes.get(id)
     if (!reference) return
     const { x, y } = reference.position
     const step = where === 'above' ? -75 : 75
     let nextY = y + step
-    while (board.nodes.some(node => Math.abs(node.position.x - x) < cardSize.width + 8 &&
+    while (mindmapNodes.some(node => Math.abs(node.position.x - x) < cardSize.width + 8 &&
       Math.abs(node.position.y - nextY) < cardSize.height + 8)) nextY += step
-    setDialog({ kind: 'name', point: { x, y: nextY }, parent: graph.parents.get(id),
-      sibling: { id, before: where === 'above' } })
+    setDialog({
+      kind: 'name',
+      point: { x, y: nextY },
+      parent: graph.parents.get(id),
+      sibling: { id, before: where === 'above' },
+    })
   }
 
   function connectParent(id: string, parent?: string) {
@@ -307,7 +573,20 @@ function BoardView({ initial }: { initial: Initial }) {
     if (!title) return
     const id = dialog.id ?? crypto.randomUUID()
     if (dialog.id) {
-      dispatchCommand({ type: 'updateNode', id: dialog.id, changes: { title } })
+      const targetEntity = graph.entities.get(dialog.id)
+      if (!targetEntity || targetEntity.kind === 'mindmap') {
+        dispatchCommand({ type: 'updateNode', id: dialog.id, changes: { title } })
+      } else if (targetEntity.kind === 'shape') {
+        dispatchCommand({ type: 'updateEntity', id: dialog.id, changes: { kind: 'shape', text: title } })
+      } else if (targetEntity.kind === 'text' || targetEntity.kind === 'sticky') {
+        dispatchCommand({ type: 'updateEntity', id: dialog.id, changes: { kind: targetEntity.kind, content: title } })
+      } else if (targetEntity.kind === 'line') {
+        dispatchCommand({ type: 'updateEntity', id: dialog.id, changes: { kind: 'line', label: title } })
+      } else if (targetEntity.kind === 'icon') {
+        dispatchCommand({ type: 'updateEntity', id: dialog.id, changes: { kind: 'icon', label: title } })
+      } else if (targetEntity.kind === 'container') {
+        dispatchCommand({ type: 'updateEntity', id: dialog.id, changes: { kind: 'container', title } })
+      }
     } else {
       dispatchCommand({
         type: 'createNode',
@@ -324,38 +603,38 @@ function BoardView({ initial }: { initial: Initial }) {
   }
 
   function duplicate(ids: string[], subtree = false) {
-    const result = dispatchCommand({ type: 'pasteFragment', fragment: fragment(board, ids, subtree, true) })
+    const result = dispatchCommand({ type: 'duplicateEntities', ids, subtree })
     if (!result.ok || !result.createdIds.length) return
     const current = editor.getState().history.present.board
-    const entitySet = new Set([...current.nodes.map(n => n.id), ...current.strokes.map(s => s.id)])
+    const entitySet = new Set(current.entities.map(e => e.id))
     set({ selected: result.createdIds.filter(id => entitySet.has(id)), focus: null })
   }
+
   function pasteNodes(at?: Point) {
     if (!clipboard.current) return
     const result = dispatchCommand({ type: 'pasteFragment', fragment: clipboard.current, at })
     if (result.ok && result.createdIds.length) {
       const current = editor.getState().history.present.board
-      const entitySet = new Set([...current.nodes.map(n => n.id), ...current.strokes.map(s => s.id)])
+      const entitySet = new Set(current.entities.map(e => e.id))
       set({ selected: result.createdIds.filter(id => entitySet.has(id)), focus: null, tool: 'select' })
     }
   }
+
   function deleteItems(ids: string[], mode: 'keep-children' | 'subtree') {
     const current = editor.getState().history.present.board
-    const nodeSet = new Set(current.nodes.map(node => node.id))
+    const entitySet = new Set(current.entities.map(entity => entity.id))
     const linkSet = new Set(current.connections.map(edge => edge.id))
-    const strokeSet = new Set(current.strokes.map(stroke => stroke.id))
-    const nodeIds = ids.filter(id => nodeSet.has(id))
+    const entityIds = ids.filter(id => entitySet.has(id))
     const linkIds = ids.filter(id => linkSet.has(id))
-    const strokeIds = ids.filter(id => strokeSet.has(id))
     const commands: DocumentCommand[] = [
-      ...(nodeIds.length ? [{ type: 'deleteNodes' as const, ids: nodeIds, mode }] : []),
+      ...(entityIds.length ? [{ type: 'deleteEntities' as const, ids: entityIds, mode }] : []),
       ...(linkIds.length ? [{ type: 'deleteConnections' as const, ids: linkIds }] : []),
-      ...(strokeIds.length ? [{ type: 'deleteStrokes' as const, ids: strokeIds }] : []),
     ]
     if (commands.length) dispatchTransaction(commands)
     clear()
     setDialog(null)
   }
+
   function requestDelete(ids: string[]) {
     if (ids.some(id => graph.children.get(id)?.length)) setDialog({ kind: 'delete', ids })
     else deleteItems(ids, 'keep-children')
@@ -363,9 +642,11 @@ function BoardView({ initial }: { initial: Initial }) {
 
   function startTarget(kind: 'reparent' | 'source' | 'target', id: string) {
     set({ target: { kind, id }, tool: 'select', source: null, routing: null })
-    setNotice(kind === 'reparent' ? 'Click a new parent or drag the subtree root onto it · Esc to cancel'
-      : 'Click a node to reconnect · Esc to cancel')
+    setNotice(kind === 'reparent'
+      ? 'Click a new parent or drag the subtree root onto it · Esc to cancel'
+      : 'Click a connectable entity to reconnect · Esc to cancel')
   }
+
   function finishTarget(id: string) {
     const mode = editor.getState().target
     if (!mode) return
@@ -391,6 +672,7 @@ function BoardView({ initial }: { initial: Initial }) {
     setDragging(false)
     endInteraction()
   }
+
   useEffect(() => {
     const interrupt = () => { if (dragActive.current) resetDrag() }
     const unsubscribe = editor.subscribe((state, previous) => {
@@ -408,14 +690,18 @@ function BoardView({ initial }: { initial: Initial }) {
       window.removeEventListener('pointercancel', interrupt)
     }
   }, [editor])
+
   const trackDrag: OnNodeDrag<WorkspaceNode> = (_event, node, dragged) => {
     if (!dragActive.current) return
     pendingDrag.current = Object.fromEntries((dragged.length ? dragged : [node]).map(item => [item.id, item.position]))
-    if (frame.current === undefined) frame.current = requestAnimationFrame(() => {
-      frame.current = undefined
-      setDrag(pendingDrag.current)
-    })
+    if (frame.current === undefined) {
+      frame.current = requestAnimationFrame(() => {
+        frame.current = undefined
+        setDrag(pendingDrag.current)
+      })
+    }
   }
+
   const finishDrag: OnNodeDrag<WorkspaceNode> = (event, node, dragged) => {
     const active = dragActive.current
     resetDrag()
@@ -431,26 +717,32 @@ function BoardView({ initial }: { initial: Initial }) {
     if (target) return
     const positions = new Map((dragged.length ? dragged : [node]).map(item => [item.id, item.position]))
     const current = editor.getState().history.present.board
-    const nodeMoves = current.nodes
-      .flatMap(item => {
-        const next = positions.get(item.id)
-        return next && (next.x !== item.position.x || next.y !== item.position.y) ? [{ id: item.id, position: next }] : []
-      })
-    const strokeMoves = current.strokes
-      .flatMap(item => {
-        const next = positions.get(item.id)
-        return next && (next.x !== item.position.x || next.y !== item.position.y) ? [{ id: item.id, position: next }] : []
-      })
-    const commands: DocumentCommand[] = [
-      ...(nodeMoves.length ? [{ type: 'moveNodes' as const, moves: nodeMoves }] : []),
-      ...(strokeMoves.length ? [{ type: 'moveStrokes' as const, moves: strokeMoves }] : []),
-    ]
-    if (commands.length) dispatchTransaction(commands)
+    const moves: Array<{ id: string; position: Point; end?: Point }> = []
+    for (const entity of current.entities) {
+      const next = positions.get(entity.id)
+      if (!next) continue
+      if (entity.kind === 'line') {
+        const box = getEntityBounds(entity)
+        const dx = next.x - box.x
+        const dy = next.y - box.y
+        if (dx || dy) {
+          moves.push({
+            id: entity.id,
+            position: { x: entity.position.x + dx, y: entity.position.y + dy },
+            end: { x: entity.end.x + dx, y: entity.end.y + dy },
+          })
+        }
+      } else if (next.x !== entity.position.x || next.y !== entity.position.y) {
+        moves.push({ id: entity.id, position: next })
+      }
+    }
+    if (moves.length) dispatchCommand({ type: 'moveEntities', moves })
   }
 
-  function openLayout(scope?: LayoutScope, ids = selectedNodes) {
+  function openLayout(scope?: LayoutScope, ids = selectedMindmapIds) {
     setDialog({ kind: 'layout', scope: scope ?? (ids.length === 1 ? 'subtree' : ids.length ? 'selection' : 'all'), ids })
   }
+
   async function runLayout(options: LayoutOptions) {
     if (dialog?.kind !== 'layout') return
     const serial = ++layoutSerial.current
@@ -472,25 +764,31 @@ function BoardView({ initial }: { initial: Initial }) {
       dispatchCommand({ type: 'applyLayoutPositions', positions: layoutMoves })
       setNotice(positions.size ? 'Layout applied' : 'No visible nodes in this scope')
     } catch (error) {
-      if (serial === layoutSerial.current) setNotice(controller.signal.aborted ? 'Layout cancelled because the board or interaction changed'
-        : error instanceof Error && error.name === 'LayoutCollision' ? error.message : 'Could not calculate layout')
+      if (serial === layoutSerial.current) {
+        setNotice(controller.signal.aborted
+          ? 'Layout cancelled because the board or interaction changed'
+          : error instanceof Error && error.name === 'LayoutCollision' ? error.message : 'Could not calculate layout')
+      }
     } finally {
       if (layoutTask.current === controller) layoutTask.current = null
     }
   }
+
   function align(ids: string[]) {
-    const x = board.nodes.find(node => node.id === ids[0])?.position.x
-    if (x === undefined) return
-    const moves = board.nodes
-      .filter(node => ids.includes(node.id) && node.position.x !== x)
-      .map(node => ({ id: node.id, position: { x, y: node.position.y } }))
-    if (moves.length) dispatchCommand({ type: 'moveNodes', moves })
+    const first = graph.entities.get(ids[0])
+    if (!first) return
+    const x = first.position.x
+    const moves = board.entities
+      .filter(entity => ids.includes(entity.id) && entity.position.x !== x)
+      .map(entity => ({ id: entity.id, position: { x, y: entity.position.y } }))
+    if (moves.length) dispatchCommand({ type: 'moveEntities', moves })
   }
 
   function editPath(id: string) {
     selectEdge(id)
     set({ routing: routing === id ? null : id, inspector: false })
   }
+
   function waypoint(id: string, action: 'add' | number, location?: Point) {
     const input = model.routes.get(id)
     if (!input || input.proxy) return
@@ -499,7 +797,6 @@ function BoardView({ initial }: { initial: Initial }) {
     if (action === 'add') {
       const sample = location ?? route.labelBase
       const stops = [route.samples[0], ...points, route.samples.at(-1)!]
-      // Insert near the clicked segment while preserving existing waypoint order.
       let distance = Infinity, index = points.length
       for (let i = 0; i < stops.length - 1; i++) {
         const a = stops[i], b = stops[i + 1]
@@ -513,6 +810,7 @@ function BoardView({ initial }: { initial: Initial }) {
     editLink(id, { geometry: { ...input.link.geometry, waypoints: waypointOffsets(points, input.source, input.target) } })
     set({ routing: id, focus: { kind: 'edge', id }, inspector: false, selected: [] })
   }
+
   function reverse(id: string) {
     dispatchCommand({ type: 'reverseConnection', id })
   }
@@ -522,10 +820,16 @@ function BoardView({ initial }: { initial: Initial }) {
     const edge = element.closest('[data-relation]')?.getAttribute('data-relation') ??
       element.closest('.react-flow__edge')?.getAttribute('data-id')
     const grip = element.closest('[data-waypoint]')?.getAttribute('data-waypoint')
-    setMenu({ point: flow.screenToFlowPosition({ x, y }), node: rfNode ?? undefined,
-      edge: edge ?? undefined, waypoint: grip == null ? undefined : Number(grip) })
+    setMenu({
+      point: flow.screenToFlowPosition({ x, y }),
+      node: rfNode ?? undefined,
+      edge: edge ?? undefined,
+      waypoint: grip == null ? undefined : Number(grip),
+    })
   }
-  function selectAll() { set({ selected: model.nodes.map(node => node.id), focus: null }) }
+
+  function selectAll() { set({ selected: model.nodes.map(node => node.id), focus: null, inspector: false }) }
+
   function menuActions(): MenuAction[] {
     const link = menu.edge && board.connections.find(edge => edge.id === menu.edge && edge.kind === 'relation')
     const childLink = menu.edge && board.connections.find(edge => edge.id === menu.edge && edge.kind === 'hierarchy')
@@ -563,16 +867,19 @@ function BoardView({ initial }: { initial: Initial }) {
       { label: 'Rename board', run: () => setDialog({ kind: 'boardTitle' }) },
     ]
     const ids = selected.includes(id) && selected.length > 1 ? selected : [id]
-    const node = ids.length === 1 && board.nodes.find(node => node.id === id)
+    const entity = ids.length === 1 ? graph.entities.get(id) : undefined
+    const mindmap = entity?.kind === 'mindmap' ? entity : undefined
     const ordered = graph.children.get(graph.parents.get(id) ?? '') ?? []
+    const canAlign = ids.filter(item => graph.entities.has(item)).length > 1
+    const alignLayoutIds = ids.filter(item => graph.nodes.has(item))
     return [
-      ...(node ? [
+      ...(mindmap ? [
         { label: 'Add child', shortcut: 'child' as const, run: () => newNode(undefined, id) },
         { label: 'Add sibling', shortcut: 'sibling' as const, run: () => newNode(undefined, id, true) },
         { label: 'Rename', shortcut: 'rename' as const, run: () => setDialog({ kind: 'name', id }) },
         { label: 'Notes', shortcut: 'notes' as const, run: () => openNotes('node', id) },
         { label: 'Change node color', run: () => setDialog({ kind: 'color', id }) },
-        ...(board.nodes.some(node => canReparent(board, id, node.id)) ? [{ label: 'Move to parent', run: () => startTarget('reparent', id) }] : []),
+        ...(mindmapNodes.some(node => canReparent(board, id, node.id)) ? [{ label: 'Move to parent', run: () => startTarget('reparent', id) }] : []),
         ...(graph.parents.has(id) ? [{ label: 'Detach subtree', run: () => { dispatchCommand({ type: 'reparentNode', id, parent: null }) } }] : []),
         ...(graph.children.get(id)?.length ? [
           { label: board.collapsed.includes(id) ? 'Expand subtree' : 'Collapse subtree', run: () => toggleBranch(id) },
@@ -582,14 +889,19 @@ function BoardView({ initial }: { initial: Initial }) {
         ...(ordered.indexOf(id) >= 0 && ordered.indexOf(id) < ordered.length - 1 ? [{ label: 'Move later among siblings', run: () => { dispatchCommand({ type: 'reorderChild', id, direction: 1 }) } }] : []),
         { label: 'Focus neighbors', shortcut: 'focus' as const, run: () => focusNode(id) },
         { label: 'Auto layout subtree', shortcut: 'layout' as const, run: () => openLayout('subtree', [id]) },
+      ] : entity && entity.kind !== 'freehand' ? [
+        { label: 'Inspect properties', run: () => set({ selected: [id], focus: null, inspector: true }) },
+        { label: 'Edit text', shortcut: 'rename' as const, run: () => setDialog({ kind: 'name', id }) },
+        ...(entity.kind !== 'text' && entity.kind !== 'line' ? [
+          { label: 'Notes', shortcut: 'notes' as const, run: () => openNotes('node', id) },
+        ] : []),
+        { label: 'Focus neighbors', shortcut: 'focus' as const, run: () => focusNode(id) },
       ] : []),
       { label: 'Copy', shortcut: 'copy', run: () => { clipboard.current = fragment(board, ids) } },
       { label: 'Copy context JSON', run: () => setDialog({ kind: 'exchange', tab: 'context', contextIds: ids }) },
       { label: 'Duplicate', shortcut: 'duplicate', run: () => duplicate(ids) },
-      ...(ids.filter(id => board.nodes.some(node => node.id === id)).length > 1 ? [
-        { label: 'Align left', run: () => align(ids.filter(id => board.nodes.some(node => node.id === id))) },
-        { label: 'Auto layout selection', shortcut: 'layout' as const, run: () => openLayout('selection', ids) },
-      ] : []),
+      ...(canAlign ? [{ label: 'Align left', run: () => align(ids) }] : []),
+      ...(alignLayoutIds.length > 1 ? [{ label: 'Auto layout selection', shortcut: 'layout' as const, run: () => openLayout('selection', alignLayoutIds) }] : []),
       { label: 'Delete', shortcut: 'delete', run: () => requestDelete(ids) },
     ]
   }
@@ -597,7 +909,9 @@ function BoardView({ initial }: { initial: Initial }) {
   function shortcut(action: Shortcut) {
     if (dialog) return false
     switch (action) {
-      case 'select': case 'pan': case 'connect': case 'draw': choose(action); return true
+      case 'select': case 'pan': case 'connect': case 'draw':
+      case 'shape': case 'text': case 'sticky': case 'line':
+        choose(action); return true
       case 'notes': if (!notesTarget) return false; openNotes(notesTarget.item, notesTarget.id); return true
       case 'create': newNode(); return true
       case 'menu': {
@@ -607,46 +921,58 @@ function BoardView({ initial }: { initial: Initial }) {
         const element = keyboardNode ?? section.current?.querySelector(selector)
         if (!element) return false
         const box = element.getBoundingClientRect()
-        element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2,
-          clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }))
+        element.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true, button: 2,
+          clientX: box.x + box.width / 2, clientY: box.y + box.height / 2,
+        }))
         return true
       }
       case 'layout': openLayout(); return true
       case 'temporaryPan': setTemporaryPan(true); return true
       case 'undo': if (!history.past.length) return false; back(); return true
       case 'redo': if (!history.future.length) return false; forward(); return true
-      case 'focus': if (!single) return false; focusNode(single.id); return true
+      case 'focus': if (!singleEntity) return false; focusNode(singleEntity.id); return true
       case 'child': case 'sibling':
-        if (!single) return false
-        newNode(undefined, single.id, action === 'sibling'); return true
-      case 'rename': if (!single) return false; setDialog({ kind: 'name', id: single.id }); return true
+        if (!singleMindmap) return false
+        newNode(undefined, singleMindmap.id, action === 'sibling'); return true
+      case 'rename': if (!singleTextEditable) return false; setDialog({ kind: 'name', id: singleTextEditable.id }); return true
       case 'delete': if (active || selected.length) { requestDelete(active ? [active.id] : selected); return true }; return false
-      case 'duplicate': if (!selected.length) return false; duplicate(selected, !!single); return true
+      case 'duplicate': if (!selected.length) return false; duplicate(selected, !!singleMindmap); return true
       case 'copy': if (!selected.length) return false; clipboard.current = fragment(board, selected); return true
       case 'paste': if (!clipboard.current) return false; pasteNodes(cursor.current ?? undefined); return true
       case 'selectAll': if (!model.nodes.length) return false; selectAll(); return true
       case 'cancel':
         if (dragActive.current) { resetDrag(); clear(); return true }
         if (layoutTask.current) { layoutTask.current.abort(); return true }
-        if (!focus && !source && !target && !routing && !selected.length && !help && tool !== 'draw') return false
-        clear(); setHelp(false); if (tool === 'draw') set({ tool: 'select' }); return true
+        if (!focus && !source && !target && !routing && !selected.length && !help && !inspector && tool === 'select') return false
+        clear(); setHelp(false); if (tool !== 'select') set({ tool: 'select' }); return true
     }
   }
   useShortcuts(shortcut, () => setTemporaryPan(false))
 
   const activeLink = board.connections.find(link => link.id === active?.id && link.kind === 'relation')
-  const noteItem = dialog?.kind === 'notes'
-    ? (dialog.item === 'node' ? board.nodes : board.connections).find(item => item.id === dialog.id) : undefined
+  const noteEntity = dialog?.kind === 'notes' && dialog.item === 'node' ? graph.entities.get(dialog.id) : undefined
+  const noteLink = dialog?.kind === 'notes' && dialog.item === 'edge' ? board.connections.find(c => c.id === dialog.id) : undefined
+  const noteItem = noteEntity ?? noteLink
+  const noteValue = noteLink
+    ? noteLink.notes
+    : noteEntity && 'notes' in noteEntity ? (noteEntity.notes ?? '') : ''
+
   function saveNote(value: string) {
     if (dialog?.kind !== 'notes' || !noteItem) return
-    if (value !== (noteItem.notes ?? '')) {
-      if (dialog.item === 'edge') dispatchCommand({ type: 'updateConnection', id: dialog.id, changes: { notes: value } })
-      else dispatchCommand({ type: 'updateNode', id: dialog.id, changes: { notes: value } })
+    if (value !== noteValue) {
+      if (noteLink) dispatchCommand({ type: 'updateConnection', id: dialog.id, changes: { notes: value } })
+      else if (noteEntity && (noteEntity.kind === 'mindmap' || noteEntity.kind === 'shape' ||
+        noteEntity.kind === 'sticky' || noteEntity.kind === 'icon' || noteEntity.kind === 'container')) {
+        dispatchCommand({ type: 'updateEntity', id: dialog.id, changes: { kind: noteEntity.kind, notes: value } })
+      }
     }
     closeDialog()
   }
-  const colorNode = dialog?.kind === 'color' ? board.nodes.find(node => node.id === dialog.id) : undefined
+
+  const colorNode = dialog?.kind === 'color' ? graph.nodes.get(dialog.id) : undefined
   const childLabel = dialog?.kind === 'childLabel' ? board.connections.find(link => link.id === dialog.id) : undefined
+  const nameTarget = dialog?.kind === 'name' && dialog.id ? graph.entities.get(dialog.id) : undefined
   const closeDialog = () => { setDialog(null); section.current?.focus() }
 
   return <main className="workspace">
@@ -693,11 +1019,27 @@ function BoardView({ initial }: { initial: Initial }) {
         }}
         onNodeDrag={trackDrag} onNodeDragStop={finishDrag}
         onPaneClick={() => { section.current?.focus(); clear() }}
+        onNodeDoubleClick={(_event, node) => {
+          section.current?.focus()
+          if (pan || tool !== 'select') return
+          const entity = graph.entities.get(node.id)
+          if (!entity || entity.kind === 'freehand') return
+          set({ selected: [node.id], focus: null, inspector: entity.kind !== 'mindmap' })
+          if (entity.kind === 'mindmap') setDialog({ kind: 'name', id: node.id })
+        }}
         onNodeClick={(event, node) => {
           section.current?.focus()
           if (pan) return
-          if (target && node.type === 'card') { finishTarget(node.id); return }
-          if (tool === 'connect' && node.type === 'card') {
+          const clickedEntity = graph.entities.get(node.id)
+          if (target) {
+            if (target.kind === 'reparent') {
+              if (clickedEntity && isHierarchyParticipant(clickedEntity)) finishTarget(node.id)
+              return
+            }
+            if (clickedEntity && isConnectableEntity(clickedEntity)) finishTarget(node.id)
+            return
+          }
+          if (tool === 'connect' && clickedEntity && isConnectableEntity(clickedEntity)) {
             if (source) {
               const linkId = crypto.randomUUID()
               dispatchCommand({ type: 'createConnection', id: linkId, kind: 'relation', source, target: node.id })
@@ -706,19 +1048,32 @@ function BoardView({ initial }: { initial: Initial }) {
             return
           }
           if (tool !== 'select') return
-          if ((event.metaKey || event.ctrlKey) && node.type === 'card') focusNode(node.id)
-          else set({ focus: null, routing: null, selected: event.shiftKey ? toggle(selected, node.id) : [node.id] })
+          if (event.metaKey || event.ctrlKey) {
+            focusNode(node.id)
+          } else {
+            const nextSel = event.shiftKey ? toggle(selected, node.id) : [node.id]
+            const openInspector = nextSel.length === 1 && !!clickedEntity &&
+              clickedEntity.kind !== 'mindmap' && clickedEntity.kind !== 'freehand'
+            set({ focus: null, routing: null, selected: nextSel, inspector: openInspector })
+          }
         }}>
         <EdgeLayer edges={scene.edges} select={pickEdge} detail={scene.detail} active={held ?? active?.id}
           sparse={model.nodes.length < 40} />
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="#333845" />
         <Panel position="top-left" className="board-info">
           <span className="board-icon"><GitFork size={17} /></span>
-          <div><strong>{metadata.title}</strong><div className="subtle">{board.nodes.length} nodes · {model.routes.size} visible {model.routes.size === 1 ? 'link' : 'links'}</div></div>
+          <div><strong>{metadata.title}</strong><div className="subtle">{board.entities.length} items · {model.routes.size} visible {model.routes.size === 1 ? 'link' : 'links'}</div></div>
         </Panel>
-        <Toolbar active={pan ? 'pan' : tool} choose={choose} create={() => newNode()} layout={() => openLayout()}
-          focus={single ? () => focusNode(single.id) : undefined}
-          notes={notesTarget ? () => openNotes(notesTarget.item, notesTarget.id) : undefined} />
+        <Toolbar
+          active={pan ? 'pan' : tool}
+          shapeKind={shapeKind}
+          choose={choose}
+          chooseShape={nextShape => set({ shapeKind: nextShape })}
+          create={() => newNode()}
+          layout={() => openLayout()}
+          focus={singleEntity ? () => focusNode(singleEntity.id) : undefined}
+          notes={notesTarget ? () => openNotes(notesTarget.item, notesTarget.id) : undefined}
+        />
         <Panel position="bottom-left" className="zoom-bar">
           <button aria-label="Zoom out" onClick={() => void flow.zoomOut()}><Minus size={16} /></button>
           <span>{Math.round(viewport.zoom * 100)}%</span>
@@ -731,32 +1086,53 @@ function BoardView({ initial }: { initial: Initial }) {
           <button aria-label="Undo" title={hint('undo')} disabled={!history.past.length} onClick={back}><Undo2 size={16} /></button>
           <button aria-label="Redo" title={hint('redo')} disabled={!history.future.length} onClick={forward}><Redo2 size={16} /></button>
         </Panel>
-        <Drawing active={tool === 'draw' && !pan} commit={stroke => { dispatchCommand({ type: 'createStroke', stroke }) }} />
+        <Drawing active={tool === 'draw' && !pan} commit={stroke => { dispatchCommand({ type: 'createEntity', entity: stroke }) }} />
+        <PrimitiveCreator
+          active={CREATION_TOOLS.has(tool) && !pan}
+          kind={(CREATION_TOOLS.has(tool) ? tool : 'shape') as CreateKind}
+          shapeKind={shapeKind}
+          commit={entity => {
+            dispatchCommand({ type: 'createEntity', entity })
+            set({ selected: [entity.id], focus: null, tool: 'select', inspector: true })
+          }}
+          cancel={() => set({ tool: 'select' })}
+        />
       </ReactFlow>
       </CanvasMenu>
       {activeLink && inspector && <Inspector key={activeLink.id} link={activeLink} update={patch => editLink(activeLink.id, patch)}
-        text={(patch, finish) => editText(activeLink.id, patch, finish)} close={() => set({ inspector: false })}
+        text={(patch, finish) => editLinkText(activeLink.id, patch, finish)} close={() => set({ inspector: false })}
         routing={active?.proxy ? undefined : {
           active: routing === activeLink.id, toggle: () => editPath(activeLink.id),
           add: () => waypoint(activeLink.id, 'add'), reset: () => editLink(activeLink.id, { geometry: undefined }),
         }} />}
+      {!activeLink && activePrimitive && inspector && (
+        <EntityInspector
+          key={activePrimitive.id}
+          entity={activePrimitive}
+          update={changes => editEntity(activePrimitive.id, changes)}
+          text={(changes, finish) => editEntityText(activePrimitive.id, changes, finish)}
+          close={() => set({ inspector: false })}
+        />
+      )}
       {help && <aside className="help"><button className="icon" aria-label="Close help" onClick={() => setHelp(false)}><X size={16} /></button>
-        <strong>Canvas shortcuts</strong><p>V Select · H Pan · C Connect · P Draw · N Node · L Layout · F Focus · M Notes</p>
+        <strong>Canvas shortcuts</strong><p>V Select · H Pan · C Connect · P Draw · R Shape · T Text · S Sticky · A Line · N Node · L Layout · F Focus · M Notes</p>
         <p>Right-click to edit. Hold Space to pan. Ctrl / ⌘ + click focuses one hop.</p><button onClick={() => void downloadRecovery()}>Download board and recovery copies</button></aside>}
     </section>
     <footer><span role="status"><AudioLines size={14} />{notice || (routing ? 'Drag the path handles · right-click to edit waypoints' :
-      focus ? 'Focus active · Esc to clear' : source ? 'Choose a target node' : tool === 'draw' ? 'Drag to draw a stroke' : 'Right-click for canvas actions')}</span>
+      focus ? 'Focus active · Esc to clear' : source ? 'Choose a target entity' : tool === 'draw' ? 'Drag to draw a stroke' :
+        CREATION_TOOLS.has(tool) ? `Click or drag to place ${tool} · Esc to cancel` : 'Right-click for canvas actions')}</span>
       <span><i className="legend blue-dot" /> Hierarchy <i className="legend purple-dot" /> Relationship</span></footer>
-    {dialog?.kind === 'notes' && noteItem && <NotesDialog title={noteItem.title || ('kind' in noteItem && noteItem.kind === 'hierarchy' ? 'Child' : 'Relationship')}
-      value={noteItem.notes ?? ''} save={saveNote} close={closeDialog}
-      preview={'kind' in noteItem && noteItem.kind === 'relation' ? {
-        shown: board.openNotes.includes(noteItem.id),
+    {dialog?.kind === 'notes' && noteItem && <NotesDialog
+      title={noteLink ? (noteLink.title || (noteLink.kind === 'hierarchy' ? 'Child' : 'Relationship')) : getEntityText(noteEntity!)}
+      value={noteValue} save={saveNote} close={closeDialog}
+      preview={noteLink?.kind === 'relation' ? {
+        shown: board.openNotes.includes(noteLink.id),
         toggle: value => {
           const cmds: DocumentCommand[] = [
-            ...(value !== (noteItem.notes ?? '')
-              ? [{ type: 'updateConnection' as const, id: noteItem.id, changes: { notes: value } }]
+            ...(value !== noteLink.notes
+              ? [{ type: 'updateConnection' as const, id: noteLink.id, changes: { notes: value } }]
               : []),
-            { type: 'setNoteOpen', id: noteItem.id, open: !board.openNotes.includes(noteItem.id) },
+            { type: 'setNoteOpen', id: noteLink.id, open: !board.openNotes.includes(noteLink.id) },
           ]
           dispatchTransaction(cmds)
           closeDialog()
@@ -766,7 +1142,7 @@ function BoardView({ initial }: { initial: Initial }) {
       initialTab={dialog.tab}
       snapshot={{ board, metadata, viewport }}
       editorRevision={editorRevision}
-      selectedNodeIds={dialog.contextIds ?? selectedNodes}
+      selectedNodeIds={dialog.contextIds ?? (selected.length ? selected : selectedMindmapIds)}
       getCurrent={() => {
         const current = editor.getState()
         return {
@@ -798,9 +1174,9 @@ function BoardView({ initial }: { initial: Initial }) {
         <button className="primary" type="submit">Save title</button>
       </form>
     </Dialog>}
-    {dialog?.kind === 'name' && <Dialog title={dialog.id ? 'Rename node' : 'Add node'} close={closeDialog}>
+    {dialog?.kind === 'name' && <Dialog title={dialog.id ? 'Edit text' : 'Add node'} close={closeDialog}>
       <form onSubmit={submitName}>
-        <label>Node title<input autoFocus required name="title" defaultValue={board.nodes.find(node => node.id === dialog.id)?.title ?? ''} /></label>
+        <label>Node title<input autoFocus required name="title" defaultValue={nameTarget ? getEntityText(nameTarget) : ''} /></label>
         <button className="primary" type="submit">{dialog.id ? 'Save name' : 'Create node'}</button>
       </form>
     </Dialog>}

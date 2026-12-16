@@ -28,8 +28,8 @@ export function Drawing({ commit, active }: { commit: (stroke: Stroke) => void; 
       right: Math.max(box.right, point.x), bottom: Math.max(box.bottom, point.y),
     }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity })
     const origin = { x: bounds.left - 4, y: bounds.top - 4 }
-    commit({ id: crypto.randomUUID(), position: origin, width: bounds.right - bounds.left + 8,
-      height: bounds.bottom - bounds.top + 8,
+    commit({ id: crypto.randomUUID(), kind: 'freehand', position: origin,
+      size: { width: bounds.right - bounds.left + 8, height: bounds.bottom - bounds.top + 8 },
       points: current.points.map(point => ({ x: point.x - origin.x, y: point.y - origin.y })) })
   }
   return active && <>
