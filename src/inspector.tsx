@@ -337,7 +337,7 @@ export function Inspector({
         </summary>
         <div className="fields">
           <label>Pattern
-            <select value={link.style.pattern} onChange={event => style({ pattern: event.target.value as StrokePattern })}>
+            <select aria-label="Pattern" value={link.style.pattern} onChange={event => style({ pattern: event.target.value as StrokePattern })}>
               {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
           </label>
@@ -426,7 +426,7 @@ export function Inspector({
             </>
           )}
           {openNotes && (
-            <button type="button" onClick={openNotes}><StickyNote size={13} /> Notes</button>
+            <button type="button" onClick={openNotes}><StickyNote size={13} /> Edit notes</button>
           )}
         </div>
       )}
@@ -736,7 +736,7 @@ export function EntityInspector({
 
       {openNotes && entity.kind !== 'text' && entity.kind !== 'line' && (
         <div className="inspector-actions">
-          <button type="button" onClick={openNotes}><StickyNote size={13} /> Notes</button>
+          <button type="button" onClick={openNotes}><StickyNote size={13} /> Edit notes</button>
         </div>
       )}
     </aside>

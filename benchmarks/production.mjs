@@ -114,6 +114,7 @@ for (const count of sizes) for (let trial = 1; trial <= (count === 5000 ? 1 : tr
     }))
     if (available >= 0) {
       await click('relationship', visibleRelation.nth(available))
+      await page.getByRole('button', { name: 'Inspect properties' }).click()
       const title = page.getByLabel('Title', { exact: true })
       const start = performance.now()
       await title.fill('Benchmark relationship')

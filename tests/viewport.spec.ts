@@ -45,6 +45,7 @@ for (const routing of ['curve', 'elbow', 'self-loop', 'proxy'] as const) {
     expect(crosses).toBe(true)
     const title = page.getByRole('button', { name: proxy ? 'Crosses screen · proxy' : 'Crosses screen', exact: true })
     await title.click()
+    await page.getByRole('button', { name: 'Inspect properties' }).click()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Crosses screen')
     expect((await savedBoard(page)).board.connections.at(-1)?.geometry).toEqual(geometry)
   })

@@ -218,7 +218,7 @@ export function ContextBar({
           <button
             type="button"
             className={`ctx-action ${popover === 'pattern' ? 'chosen' : ''}`}
-            aria-label="Stroke pattern"
+            aria-label="Quick stroke pattern"
             title="Stroke pattern"
             aria-expanded={popover === 'pattern'}
             onClick={() => toggle('pattern')}

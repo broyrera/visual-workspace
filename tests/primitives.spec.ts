@@ -23,6 +23,10 @@ test('creates shapes, resizes via corner grip as one undo step, and survives rel
   await page.getByRole('menuitem', { name: 'Diamond' }).click()
   await createByDrag(page, 'shape', 160, 120, 320, 230)
 
+  // Section 9: creation keeps large inspector closed and opens contextual selection bar
+  await expect(page.getByLabel('Entity inspector')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
+
   const shapeText = page.getByLabel('Shape text')
   await shapeText.fill('Gateway')
   await shapeText.blur()
@@ -72,12 +76,14 @@ test('creates sticky, text, icon, frame, and line primitives and persists across
   // Sticky
   await page.getByRole('button', { name: 'Sticky', exact: true }).click()
   await createByClick(page, 'sticky', 140, 140)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
   await page.getByLabel('Sticky content').fill('Check throughput limit')
   await page.getByLabel('Sticky content').blur()
 
   // Text
   await page.getByRole('button', { name: 'Text', exact: true }).click()
   await createByClick(page, 'text', 140, 340)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
   await page.getByLabel('Text content').fill('Architecture Overview')
   await page.getByLabel('Text content').blur()
 
@@ -85,6 +91,7 @@ test('creates sticky, text, icon, frame, and line primitives and persists across
   await page.getByRole('button', { name: 'Choose shape kind' }).click()
   await page.getByRole('menuitem', { name: 'Icon' }).click()
   await createByClick(page, 'icon', 360, 140)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
   await page.getByLabel('Icon choice').selectOption('shield')
   await page.getByLabel('Icon label').fill('WAF')
   await page.getByLabel('Icon label').blur()
@@ -92,12 +99,14 @@ test('creates sticky, text, icon, frame, and line primitives and persists across
   // Container (Frame)
   await page.getByRole('button', { name: 'Frame', exact: true }).click()
   await createByDrag(page, 'container', 300, 260, 560, 420)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
   await page.getByLabel('Container title').fill('DMZ Zone')
   await page.getByLabel('Container title').blur()
 
   // Line + endpoint grip move
   await page.getByRole('button', { name: 'Line', exact: true }).click()
   await createByDrag(page, 'line', 180, 460, 380, 460)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
   await page.getByLabel('Line label').fill('Ingress path')
   await page.getByLabel('Line label').blur()
 
@@ -119,11 +128,13 @@ test('connects shapes with presets, independent markers, dash-dot pattern, and m
 
   await page.getByRole('button', { name: 'Shape tool (Rectangle)' }).click()
   await createByClick(page, 'shape', 140, 140)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
   await page.getByLabel('Shape text').fill('Client App')
   await page.getByLabel('Shape text').blur()
 
   await page.getByRole('button', { name: 'Shape tool (Rectangle)' }).click()
   await createByClick(page, 'shape', 520, 140)
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
   await page.getByLabel('Shape text').fill('API Server')
   await page.getByLabel('Shape text').blur()
 
@@ -132,10 +143,12 @@ test('connects shapes with presets, independent markers, dash-dot pattern, and m
   await page.getByText('API Server', { exact: true }).click()
 
   await expect(page.getByLabel('Relationship inspector')).toBeVisible()
-  await page.getByLabel('Connection preset').selectOption('composition')
+  await page.getByRole('button', { name: 'Choose connection preset' }).click()
+  await page.getByRole('option', { name: /Composition/ }).click()
   await page.getByLabel('Start marker').selectOption('diamond')
   await page.getByLabel('End marker').selectOption('crow-foot')
-  await page.getByLabel('Pattern').selectOption('dash-dot')
+  await page.getByText(/Stroke & routing/).click()
+  await page.getByLabel('Pattern', { exact: true }).selectOption('dash-dot')
   await page.getByLabel('Opacity').fill('0.8')
 
   await page.getByText(/Labels \(/).click()

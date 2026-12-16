@@ -1144,7 +1144,10 @@ function BoardView({ initial }: { initial: Initial }) {
         activeLink={activeLink}
         edgePoint={activeLink ? (() => {
           const r = model.routes.get(activeLink.id)
-          return r ? routeRelationship(r).label : undefined
+          if (!r) return undefined
+          const routed = routeRelationship(r)
+          const minY = Math.min(routed.label.y, ...routed.extraLabels.map(item => item.box.y))
+          return { x: routed.label.x, y: minY }
         })() : undefined}
         viewport={viewport}
         canvasSize={canvasSize}
