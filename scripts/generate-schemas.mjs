@@ -7,6 +7,7 @@ import {
   contextExportSchema,
   fullDocumentExportSchema,
 } from '../src/exchange.ts'
+import { patchSchema } from '../src/patch.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const checkOnly = process.argv.includes('--check')
@@ -29,6 +30,12 @@ const targets = [
     title: 'Visual Workspace Scoped Context Export',
     description: 'Scoped context export with boundary relationship metadata and zero dangling internal links.',
     schema: contextExportSchema,
+  },
+  {
+    file: path.join(root, 'schemas', 'patch.schema.json'),
+    title: 'Visual Workspace Incremental Patch',
+    description: 'Versioned domain-level patch protocol for atomic incremental document edits.',
+    schema: patchSchema,
   },
 ]
 

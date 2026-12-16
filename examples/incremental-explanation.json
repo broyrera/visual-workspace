@@ -1,0 +1,33 @@
+{
+  "format": "visual-workspace-patch",
+  "version": 1,
+  "documentId": "00000000-0000-4000-8000-000000000101",
+  "baseFingerprint": "a476f03408d3020181ed277ed6c9c1653a4908a0ef230aa20f089bee602e7139",
+  "baseMetadata": {
+    "title": "How HTTP Caching Works"
+  },
+  "operations": [
+    {
+      "op": "node.create",
+      "id": "swr",
+      "parent": "cache-control",
+      "title": "stale-while-revalidate",
+      "tone": "green",
+      "notes": "Serves stale content immediately while refreshing asynchronously in the background."
+    },
+    {
+      "op": "connection.create",
+      "id": "swr-async-revalidation",
+      "kind": "relation",
+      "source": "swr",
+      "target": "revalidation",
+      "title": "Background refresh",
+      "category": "triggers"
+    },
+    {
+      "op": "note.setOpen",
+      "id": "stale-triggers-revalidation",
+      "open": true
+    }
+  ]
+}

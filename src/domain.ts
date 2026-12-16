@@ -107,6 +107,36 @@ export function createMetadata(
   return { id, title, createdAt: now, updatedAt: now }
 }
 
+/**
+ * Deterministic canonical JSON serialization for SHA-256 content fingerprinting:
+ * - Object keys are sorted lexicographically and `undefined` properties are omitted.
+ * - Array order is preserved (including node and structural sibling connection order).
+ * - Negative zero (`-0`) is normalized to `0`.
+ */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return JSON.stringify(value)
+  }
+  if (typeof value === 'number') {
+    return Object.is(value, -0) ? '0' : JSON.stringify(value)
+  }
+  if (Array.isArray(value)) {
+    return '[' + value.map(item => (item === undefined ? 'null' : canonicalJson(item))).join(',') + ']'
+  }
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    const keys = Object.keys(obj).filter(key => obj[key] !== undefined).sort()
+    return '{' + keys.map(key => `${JSON.stringify(key)}:${canonicalJson(obj[key])}`).join(',') + '}'
+  }
+  throw new TypeError(`Cannot canonicalize value of type ${typeof value}`)
+}
+
+export async function computeBoardFingerprint(board: Board): Promise<string> {
+  const bytes = new TextEncoder().encode(canonicalJson(board))
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+}
+
 export function hierarchy(board: Board) {
   const nodes = new Map(board.nodes.map(node => [node.id, node]))
   const parents = new Map<string, string>()
