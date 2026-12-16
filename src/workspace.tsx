@@ -466,7 +466,7 @@ function BoardView({ initial }: { initial: Initial }) {
   const singleMindmap = selected.length === 1 ? graph.nodes.get(selectedMindmapIds[0]) : undefined
   const singleEntity = selected.length === 1 ? graph.entities.get(selected[0]) : undefined
   const singleTextEditable = singleEntity && singleEntity.kind !== 'freehand' ? singleEntity : undefined
-  const activePrimitive = singleEntity && singleEntity.kind !== 'mindmap' && singleEntity.kind !== 'freehand' ? singleEntity : undefined
+  const activePrimitive = singleEntity && singleEntity.kind !== 'freehand' ? singleEntity : undefined
   const notesCapable = singleEntity &&
     (singleEntity.kind === 'mindmap' || singleEntity.kind === 'shape' || singleEntity.kind === 'sticky' ||
       singleEntity.kind === 'icon' || singleEntity.kind === 'container')
@@ -1169,19 +1169,37 @@ function BoardView({ initial }: { initial: Initial }) {
         }}
         onEditPath={activeLink && !active?.proxy ? id => editPath(id) : undefined}
       />
-      {activeLink && inspector && <Inspector key={activeLink.id} link={activeLink} update={patch => editLink(activeLink.id, patch)}
-        text={(patch, finish) => editLinkText(activeLink.id, patch, finish)} close={() => set({ inspector: false })}
-        routing={active?.proxy ? undefined : {
-          active: routing === activeLink.id, toggle: () => editPath(activeLink.id),
-          add: () => waypoint(activeLink.id, 'add'), reset: () => editLink(activeLink.id, { geometry: undefined }),
-        }} />}
+      {activeLink && inspector && (
+        <Inspector
+          key={activeLink.id}
+          link={activeLink}
+          update={patch => editLink(activeLink.id, patch)}
+          text={(patch, finish) => editLinkText(activeLink.id, patch, finish)}
+          close={() => set({ inspector: false, inspectorPinned: false })}
+          pinned={inspectorPinned}
+          togglePin={() => set({ inspectorPinned: !inspectorPinned })}
+          reverse={() => dispatchCommand({ type: 'reverseConnection', id: activeLink.id })}
+          openNotes={() => openNotes('edge', activeLink.id)}
+          routing={active?.proxy ? undefined : {
+            active: routing === activeLink.id,
+            toggle: () => editPath(activeLink.id),
+            add: () => waypoint(activeLink.id, 'add'),
+            reset: () => editLink(activeLink.id, { geometry: undefined }),
+          }}
+        />
+      )}
       {!activeLink && activePrimitive && inspector && (
         <EntityInspector
           key={activePrimitive.id}
           entity={activePrimitive}
           update={changes => editEntity(activePrimitive.id, changes)}
           text={(changes, finish) => editEntityText(activePrimitive.id, changes, finish)}
-          close={() => set({ inspector: false })}
+          close={() => set({ inspector: false, inspectorPinned: false })}
+          pinned={inspectorPinned}
+          togglePin={() => set({ inspectorPinned: !inspectorPinned })}
+          move={position => dispatchCommand({ type: 'moveEntities', moves: [{ id: activePrimitive.id, position }] })}
+          resize={size => dispatchCommand({ type: 'resizeEntity', id: activePrimitive.id, size })}
+          openNotes={() => openNotes('node', activePrimitive.id)}
         />
       )}
       {help && <aside className="help"><button className="icon" aria-label="Close help" onClick={() => setHelp(false)}><X size={16} /></button>
