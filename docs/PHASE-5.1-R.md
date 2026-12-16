@@ -27,7 +27,7 @@ Phase 5.1-R transforms the Visual Workspace chrome from a mindmap-centered toolb
 | `src/tokens.css` | Semantic UI design tokens (`--bg-canvas`, `--surface-*`, `--border-*`, `--text-*`, `--accent-*`, typography, spacing, radii) separated from diagram fills |
 | `src/style.css` | Decoupled shell layout, vertical creation rail, visual palettes, contextual selection bar, progressive inspector, nav dock (`span:not(.divider)` fix), and native `28×28 px` color swatch styling |
 | `src/toolbar.tsx` | Left vertical creation rail (`Select`, `Pan`, `Primitives`, `Mindmap`, `Line`, `Connect`, `Draw`) + categorized SVG primitive palette popover |
-| `src/context-bar.tsx` | Compact capability-driven contextual selection bar (`≤ 6` primary actions + `···` overflow) with viewport clamping & gesture auto-hide |
+| `src/context-bar.tsx` | Compact capability-driven contextual selection bar (`≤ 6` primary actions + `···` overflow), measured viewport/popover clamping & upward flip, and separated visual-only quick markers vs. canonical `getConnectionPreset()` semantic presets |
 | `src/inspector.tsx` | Progressive right inspector with live SVG connection preview, categorized `CONNECTION_PRESETS` visual picker, `Pin inspector` toggle, collapsible advanced semantics, geometry fields, and `Edit notes` trigger |
 | `src/workspace.tsx` | Coordinates shell regions, interaction gesture hiding (`activeInteraction`, `movingViewport`), `ResizeObserver` `canvasSize`, safe-inset `fit()`/`fitSelection()`, section-grouped context menus, empty board guide, and non-auto-opening selection |
 | `src/renderers.tsx`, `src/edge-layer.tsx` | Suppresses untitled `"Child"`/`"Relationship"` edge pills at rest while preserving hover/focus label creation affordances; consumes resolved local multi-label offsets |
@@ -41,15 +41,23 @@ Phase 5.1-R transforms the Visual Workspace chrome from a mindmap-centered toolb
 
 ## 3. Correctness Fixes & Regression Coverage
 
-### `reverseConnection` Contract (`src/commands.ts`, `src/command-types.ts`, `src/patch.ts`)
+### `reverseConnection` Contract (`src/commands.ts`, `src/command-types.ts`, `src/patch.ts`, `src/workspace.tsx`)
 - **Default user action (`representationOnly` omitted/`false`)**: Performs a logical **and** visual reversal on semantic relationships by swapping `source` and `target`, keeping `startMarker`/`endMarker` and `semantics.direction` in `source → target` orientation, reversing `waypoints`, negating manual label `offset` (since the curve tangent flips), and keeping world-space `control` coordinates anchored. For **self-loops** (`source === target`) or when **`representationOnly: true`** is requested (e.g., representation normalization), `startMarker`↔`endMarker`, `forward`↔`reverse` direction, `source`↔`target` label roles, and path parameter `t → 1 - t` swap so world appearance stays equivalent.
-- **Structural invariants**: Reversing a `hierarchy` edge continues to reject cleanly without side effects, and world-space curvature does not accidentally mirror.
+- **Structural `hierarchy` reversal contract**:
+  - **Command & patch boundary (`reverseConnection` / `connection.reverse`)**: Structural `hierarchy` edges always orient from parent (`source`) to child (`target`), so `representationOnly: true` is rejected (`schema_error`). Logical reversal on a `hierarchy` edge is supported **only when `source` is currently a root** (no existing parent), inverting `parent → child` into `child → parent` while retaining `semantics.direction: 'forward'` and single-parent acyclicity. Reversing a non-root `hierarchy` edge rejects cleanly with `multiple_parents` without mutating state.
+  - **Editor UI**: `ContextBar`, `Inspector`, and the `hierarchy` link context menu intentionally expose `Reverse relationship` exclusively for semantic `relation` connections; structural tree restructuring in the UI uses `Move to parent` (`reparentNode`) and `Detach subtree`.
+
+### Connection Semantic Consistency (`src/context-bar.tsx`)
+- Split the contextual quick marker popover (`Endpoint markers`) into two explicit groups: **Markers (visual only)** (`No markers`, `End filled arrow`, `End open arrow`, `Both filled arrows`, `Start filled diamond`), which update only `style.startMarker`/`style.endMarker` while preserving `semantics.type`, `semantics.direction`, and advanced styling; and **Apply semantic preset** (`Directed flow`, `Bidirectional`, `Composition`) backed directly by canonical `getConnectionPreset()` so both `semantics` and `style` stay consistent.
+
+### Contextual Toolbar & Popover Bounds (`src/context-bar.tsx`, `src/style.css`)
+- Replaced fixed width/height estimates with `useLayoutEffect` measurement of the rendered `.context-bar` and active `.ctx-popover` when mounted/changed (zero per-frame measurement during drags/pans, when the bar is hidden), clamping horizontally clear of the left creation rail (`74 px`) and open inspector (`306 px`), clamping vertically clear of `.nav-dock` and the minimap, and automatically flipping `.ctx-popover.pop-up` upward when space below is insufficient.
 
 ### Multi-Label Local Collision Resolution (`src/routing.ts`)
 - Added deterministic bounded placement in `routeRelationship` that expands primary, sequence, condition, source/target endpoint, cardinality, and secondary label boxes against conservative line-wrapped widths (`estimateEdgeLabelSize`), resolving local collisions along alternating perpendicular lanes without mutating canonical document data during render.
 
-### Geometry-Aware Culling Bounds (`src/viewport.ts`, `src/viewport-scene.ts`)
-- Added `estimateEdgeLabelSize` (line wrapping + badge padding) and `estimateMarkerOverhang` (`markerOverhang` parameterized by stroke width and marker type) and folded them into `SceneIndex.update` connection hulls so edge labels and directional arrowheads near viewport edges stay rendered even when both connected entities sit outside the viewport.
+### Geometry-Aware Culling & Label Bounds (`src/viewport.ts`, `src/viewport-scene.ts`, `src/style.css`)
+- Added `estimateEdgeLabelSize` (handling explicit `\r?\n` multiline breaks, wide Unicode / CJK / emoji glyph widths, wrapped `.conn-extra-label` CSS bounds at `max-width: 216px` / `white-space: pre-wrap`, and `· proxy` suffixes without synchronous DOM measurements) plus `estimateMarkerOverhang` (`markerOverhang` parameterized by stroke width and marker type), folding both into `SceneIndex.update` connection hulls so arrowheads and wrapped/multiline labels stay visible even when endpoints sit offscreen.
 
 ---
 
@@ -94,9 +102,9 @@ Executed after the final code/style/doc edits:
 | TypeScript | `npm run typecheck` | Passed (`tsc --noEmit`, 0 errors) |
 | ESLint | `npm run lint` | Passed (`eslint src tests playwright.config.ts`, 0 errors) |
 | Schema sync | `npm run schemas:check` | Passed (`schemas/*.json` match Zod runtime schemas) |
-| Unit tests | `npm test` | **51 / 51 passed** (0 failed, 0 skipped; includes 3 new unit tests covering `reverseConnection`, local label collision resolution, and marker/label culling bounds) |
+| Unit tests | `npm test` | **51 / 51 passed** (0 failed, 0 skipped; covers `reverseConnection` root/non-root hierarchy & representation-only contracts, local label collision resolution, and marker/multiline/Unicode/wrapped label culling bounds) |
 | Production build | `npm run build` | Passed (`vite build`) |
-| Browser E2E | `npm run test:browser` | **42 / 42 passed** in Chromium (0 failed; includes 5 new tests in `tests/ui-refinement.spec.ts` covering `1280×720`, `1440×900`, `1920×1080` shell bounds, palette Escape dismissal, hidden default edge badges, contextual bar density & hide-on-drag, inspector non-auto-open/pinning/viewport preservation, color swatch dimensions, and empty-board onboarding) |
+| Browser E2E | `npm run test:browser` | **43 / 43 passed** in Chromium (0 failed; includes 6 tests in `tests/ui-refinement.spec.ts` covering `1280×720`, `1440×900`, `1920×1080` shell bounds, palette Escape dismissal, hidden default edge badges, mindmap card/branch/edge-label/nav-divider CSS regressions, contextual bar density & hide-on-drag, visual vs. preset marker semantic consistency, popover/toolbar bounds clamping, SVG contour highlight on focused non-rectangular shapes, inspector non-auto-open/pinning/viewport preservation, color swatch dimensions, and empty-board onboarding) |
 
 ---
 
@@ -137,4 +145,6 @@ DOM node counts dropped cleanly (`~8.5%` on large hierarchies) because untitled 
 4. `eba5717` — `feat(ui): add capability-driven contextual selection toolbar`
 5. `809830c` — `feat(ui): redesign progressive inspector with visual connection preset picker and pinning`
 6. `3b7a2be` — `feat(ui): improve canvas readability, grouped menus, empty state, and safe-inset viewport fit`
-7. *Final commit (following)* — `test,bench,docs: finalize Phase 5.1-R polish, UI regression tests, screenshots, and documentation`
+7. `321d126` — `test,bench,docs: finalize Phase 5.1-R polish, UI regression tests, screenshots, and documentation`
+8. `e6b01bb` — `fix(ui): highlight shape contour on connection focus and tidy inspector labels`
+9. *Final review commit (following)* — `fix: reconcile hierarchy reversal, semantic markers, toolbar/label bounds, and merge-readiness tests`

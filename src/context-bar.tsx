@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   Copy,
@@ -25,7 +25,7 @@ import type {
   Viewport,
   VisualEntity,
 } from './domain'
-import { ICON_NAMES, getEntityCapabilities } from './domain'
+import { ICON_NAMES, getConnectionPreset, getEntityCapabilities } from './domain'
 import type { EntityPatch } from './command-types'
 import { getEntityBounds } from './geometry'
 import { ICONS } from './icons'
@@ -56,13 +56,15 @@ const PATTERNS: Array<{ pattern: StrokePattern; label: string }> = [
   { pattern: 'dash-dot', label: 'Dash-dot' },
 ]
 
-const QUICK_MARKERS: Array<{ id: string; label: string; startMarker: EndpointMarker; endMarker: EndpointMarker }> = [
+const APPEARANCE_MARKERS: Array<{ id: string; label: string; startMarker: EndpointMarker; endMarker: EndpointMarker }> = [
   { id: 'none', label: 'No markers', startMarker: 'none', endMarker: 'none' },
-  { id: 'forward', label: 'End arrow', startMarker: 'none', endMarker: 'filled-arrow' },
-  { id: 'both', label: 'Bidirectional', startMarker: 'filled-arrow', endMarker: 'filled-arrow' },
-  { id: 'open', label: 'Open arrow', startMarker: 'none', endMarker: 'arrow' },
-  { id: 'comp', label: 'Composition', startMarker: 'filled-diamond', endMarker: 'none' },
+  { id: 'forward', label: 'End filled arrow', startMarker: 'none', endMarker: 'filled-arrow' },
+  { id: 'open', label: 'End open arrow', startMarker: 'none', endMarker: 'arrow' },
+  { id: 'both', label: 'Both filled arrows', startMarker: 'filled-arrow', endMarker: 'filled-arrow' },
+  { id: 'start-diamond', label: 'Start filled diamond', startMarker: 'filled-diamond', endMarker: 'none' },
 ]
+
+const QUICK_SEMANTIC_PRESETS = ['directed-flow', 'bidirectional', 'composition'] as const
 
 type PopoverKind = 'color' | 'shape' | 'icon' | 'pattern' | 'markers' | 'more' | null
 
@@ -129,7 +131,10 @@ export function ContextBar({
   onEditPath?: (id: string) => void
 }) {
   const [popover, setPopover] = useState<PopoverKind>(null)
+  const [barDims, setBarDims] = useState({ width: 240, height: 38 })
+  const [popDims, setPopDims] = useState({ width: 176, height: 180 })
   const barRef = useRef<HTMLDivElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
 
   const selectionKey = activeLink
     ? `edge:${activeLink.id}`
@@ -138,6 +143,41 @@ export function ContextBar({
   useEffect(() => {
     setPopover(null)
   }, [selectionKey, hidden])
+
+  useLayoutEffect(() => {
+    if (hidden || (!activeLink && !selectedEntities.length)) return
+    const barEl = barRef.current
+    if (barEl) {
+      const rect = barEl.getBoundingClientRect()
+      const nextW = Math.max(120, Math.ceil(rect.width))
+      const nextH = Math.max(32, Math.ceil(rect.height))
+      setBarDims(prev =>
+        Math.abs(prev.width - nextW) >= 1 || Math.abs(prev.height - nextH) >= 1
+          ? { width: nextW, height: nextH }
+          : prev,
+      )
+    }
+    const popEl = popoverRef.current
+    if (popover && popEl) {
+      const pRect = popEl.getBoundingClientRect()
+      const nextPW = Math.max(120, Math.ceil(pRect.width))
+      const nextPH = Math.max(60, Math.ceil(pRect.height))
+      setPopDims(prev =>
+        Math.abs(prev.width - nextPW) >= 1 || Math.abs(prev.height - nextPH) >= 1
+          ? { width: nextPW, height: nextPH }
+          : prev,
+      )
+    }
+  }, [
+    hidden,
+    selectionKey,
+    popover,
+    inspectorOpen,
+    canvasSize.width,
+    canvasSize.height,
+    activeLink,
+    selectedEntities.length,
+  ])
 
   useEffect(() => {
     if (!popover) return
@@ -174,20 +214,35 @@ export function ContextBar({
   const sw = worldTarget.width * viewport.zoom
   const sh = worldTarget.height * viewport.zoom
 
-  const estimatedWidth = 264
-  const barHeight = 38
-  const rightMargin = inspectorOpen ? 306 : 16
   const leftMin = 74
-  const maxCenter = Math.max(leftMin + estimatedWidth / 2, canvasSize.width - rightMargin - estimatedWidth / 2)
-  const centerX = Math.max(leftMin + estimatedWidth / 2, Math.min(maxCenter, sx + sw / 2))
+  const rightMargin = inspectorOpen ? 306 : 16
+  const safeMaxRight = Math.max(leftMin + barDims.width, canvasSize.width - rightMargin)
+  const minCenter = leftMin + barDims.width / 2
+  const maxCenter = Math.max(minCenter, safeMaxRight - barDims.width / 2)
+  const centerX = Math.max(minCenter, Math.min(maxCenter, sx + sw / 2))
 
   // Place above selection with grip clearance; flip below if near top header.
-  let top = sy - barHeight - 16
-  if (top < 12) {
+  const minTop = 12
+  const bottomSafe = canvasSize.height - 62
+  const maxTop = Math.max(minTop, bottomSafe - barDims.height)
+  let top = sy - barDims.height - 16
+  if (top < minTop) {
     top = sy + sh + 16
   }
-  const maxTop = Math.max(12, canvasSize.height - barHeight - 62)
-  top = Math.max(12, Math.min(maxTop, top))
+  top = Math.max(minTop, Math.min(maxTop, top))
+
+  const spaceBelow = bottomSafe - (top + barDims.height + 6)
+  const spaceAbove = top - 6 - minTop
+  const popUp = spaceBelow < popDims.height && spaceAbove > spaceBelow
+  const popMaxLeft = Math.max(leftMin, safeMaxRight - popDims.width)
+  const idealPopLeft = centerX - popDims.width / 2
+  const clampedPopLeft = Math.max(leftMin, Math.min(popMaxLeft, idealPopLeft))
+  const popShiftX = Math.round(clampedPopLeft - idealPopLeft)
+  const popoverStyle = {
+    transform: `translateX(calc(-50% + ${popShiftX}px))`,
+    maxHeight: `${Math.max(120, Math.floor(popUp ? spaceAbove : spaceBelow))}px`,
+  }
+  const popoverClass = `ctx-popover ${popUp ? 'pop-up' : ''}`
 
   const toggle = (kind: Exclude<PopoverKind, null>) => setPopover(curr => (curr === kind ? null : kind))
 
@@ -265,7 +320,7 @@ export function ContextBar({
           </button>
 
           {popover === 'pattern' && (
-            <div className="ctx-popover" role="menu" aria-label="Stroke pattern options">
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Stroke pattern options">
               {PATTERNS.map(p => (
                 <button
                   key={p.pattern}
@@ -284,8 +339,9 @@ export function ContextBar({
           )}
 
           {popover === 'markers' && (
-            <div className="ctx-popover" role="menu" aria-label="Quick marker options">
-              {QUICK_MARKERS.map(m => (
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Quick marker options">
+              <div className="ctx-section-label">Markers (visual only)</div>
+              {APPEARANCE_MARKERS.map(m => (
                 <button
                   key={m.id}
                   type="button"
@@ -294,13 +350,6 @@ export function ContextBar({
                   onClick={() => {
                     onUpdateLink(activeLink.id, {
                       style: { startMarker: m.startMarker, endMarker: m.endMarker },
-                      semantics: {
-                        direction: m.startMarker !== 'none' && m.endMarker !== 'none'
-                          ? 'bidirectional'
-                          : m.startMarker === 'none' && m.endMarker === 'none'
-                            ? 'undirected'
-                            : 'forward',
-                      },
                     })
                     setPopover(null)
                   }}
@@ -308,11 +357,39 @@ export function ContextBar({
                   {m.label}
                 </button>
               ))}
+              <div className="context-sep" role="separator" />
+              <div className="ctx-section-label">Apply semantic preset</div>
+              {QUICK_SEMANTIC_PRESETS.map(id => {
+                const preset = getConnectionPreset(id)
+                if (!preset) return null
+                const isSelected =
+                  activeLink.semantics.type === preset.semantics.type &&
+                  activeLink.semantics.direction === preset.semantics.direction &&
+                  activeLink.style.startMarker === preset.style.startMarker &&
+                  activeLink.style.endMarker === preset.style.endMarker
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="menuitem"
+                    className={isSelected ? 'chosen' : ''}
+                    onClick={() => {
+                      onUpdateLink(activeLink.id, {
+                        semantics: { ...preset.semantics },
+                        style: { ...preset.style },
+                      })
+                      setPopover(null)
+                    }}
+                  >
+                    {preset.name}
+                  </button>
+                )
+              })}
             </div>
           )}
 
           {popover === 'more' && (
-            <div className="ctx-popover" role="menu" aria-label="Connection actions">
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Connection actions">
               {onEditPath && (
                 <button type="button" role="menuitem" onClick={() => { onEditPath(activeLink.id); setPopover(null) }}>
                   <Route size={13} /> Edit path
@@ -380,7 +457,7 @@ export function ContextBar({
           </button>
 
           {popover === 'color' && (
-            <div className="ctx-popover" role="menu" aria-label="Node tones">
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Node tones">
               {TONES.map(t => (
                 <button
                   key={t.tone}
@@ -396,7 +473,7 @@ export function ContextBar({
           )}
 
           {popover === 'more' && (
-            <div className="ctx-popover" role="menu" aria-label="Node actions">
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Node actions">
               <button type="button" role="menuitem" onClick={() => { onStartConnect(single.id); setPopover(null) }}>
                 <Link2 size={13} /> Connect
               </button>
@@ -512,7 +589,7 @@ export function ContextBar({
           </button>
 
           {popover === 'shape' && single.kind === 'shape' && (
-            <div className="ctx-popover" role="menu" aria-label="Shape options">
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Shape options">
               {SHAPE_OPTIONS.map(opt => (
                 <button
                   key={opt.kind}
@@ -531,7 +608,7 @@ export function ContextBar({
           )}
 
           {popover === 'icon' && single.kind === 'icon' && (
-            <div className="ctx-popover ctx-icon-grid" role="menu" aria-label="Quick icon options">
+            <div ref={popoverRef} className={`${popoverClass} ctx-icon-grid`} style={popoverStyle} role="menu" aria-label="Quick icon options">
               {ICON_NAMES.slice(0, 12).map((name: IconName) => {
                 const IconComp = ICONS[name]
                 return (
@@ -554,7 +631,7 @@ export function ContextBar({
           )}
 
           {popover === 'color' && (
-            <div className="ctx-popover ctx-swatches" role="menu" aria-label="Quick color options">
+            <div ref={popoverRef} className={`${popoverClass} ctx-swatches`} style={popoverStyle} role="menu" aria-label="Quick color options">
               {(single.kind === 'shape' || single.kind === 'container' || single.kind === 'sticky') && (
                 <div className="swatch-row">
                   {QUICK_PALETTE.map(hex => (
@@ -609,7 +686,7 @@ export function ContextBar({
           )}
 
           {popover === 'pattern' && single.kind === 'line' && (
-            <div className="ctx-popover" role="menu" aria-label="Line pattern options">
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Line pattern options">
               {PATTERNS.map(p => (
                 <button
                   key={p.pattern}
@@ -628,7 +705,7 @@ export function ContextBar({
           )}
 
           {popover === 'more' && (
-            <div className="ctx-popover" role="menu" aria-label="Selection secondary actions">
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Selection secondary actions">
               {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'icon' || single.kind === 'container') && (
                 <button type="button" role="menuitem" onClick={() => { onOpenNotes('node', single.id); setPopover(null) }}>
                   <StickyNote size={13} /> Notes

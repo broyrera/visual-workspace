@@ -496,12 +496,36 @@ test('reverseConnection distinguishes logical relationship flip vs representatio
   assert.equal(loopEdge.labels?.[0]?.placement.t, 0.75)
 
   // 4. Reject representationOnly on hierarchy edges
+  const rootHierEdge = seed.connections.find(c => c.kind === 'hierarchy' && c.source === 'workspace')!
+  const nonRootHierEdge = seed.connections.find(c => c.kind === 'hierarchy' && c.source === 'canvas')!
   const hierBad = executeCommand({ board: seed, metadata }, {
     type: 'reverseConnection',
-    id: seed.connections.find(c => c.kind === 'hierarchy')!.id,
+    id: rootHierEdge.id,
     representationOnly: true,
   })
   assert.equal(hierBad.ok, false)
+  if (!hierBad.ok) assert.equal(hierBad.issues[0]?.code, 'schema_error')
+
+  // 5. Structural hierarchy reversal succeeds only for root parent->child edges and rejects non-root edges
+  const hierNonRoot = executeCommand({ board: seed, metadata }, {
+    type: 'reverseConnection',
+    id: nonRootHierEdge.id,
+  })
+  assert.equal(hierNonRoot.ok, false)
+  if (!hierNonRoot.ok) assert.equal(hierNonRoot.issues[0]?.code, 'multiple_parents')
+
+  const hierRoot = executeCommand({ board: seed, metadata }, {
+    type: 'reverseConnection',
+    id: rootHierEdge.id,
+  })
+  assert.equal(hierRoot.ok, true)
+  if (hierRoot.ok) {
+    const flippedHier = hierRoot.nextState.board.connections.find(c => c.id === rootHierEdge.id)!
+    assert.equal(flippedHier.source, rootHierEdge.target)
+    assert.equal(flippedHier.target, rootHierEdge.source)
+    assert.equal(flippedHier.semantics.direction, 'forward')
+    assert.equal(validateBoard(hierRoot.nextState.board).ok, true)
+  }
 })
 
 test('local multi-label collision handling separates overlapping labels while keeping non-colliding offsets exact', () => {

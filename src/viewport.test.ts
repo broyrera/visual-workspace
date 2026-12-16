@@ -53,4 +53,16 @@ test('conservative edge label and marker bounds keep offscreen-endpoint attachme
     padBox({ x: ends.end.x, y: ends.end.y, width: 0, height: 0 }, overhang.endPad),
   ])
   assert.deepEqual(grid.query(viewport), new Set(['marker-edge']))
+
+  // Explicit multiline text, wide Unicode, and long endpoint extra labels produce conservative non-DOM bounds
+  const multiline = estimateEdgeLabelSize('Line 1\nLine 2\nLine 3', 'primary')
+  const singleLine = estimateEdgeLabelSize('Line 1', 'primary')
+  assert.ok(multiline.height >= singleLine.height + 24)
+
+  const wideUnicode = estimateEdgeLabelSize('認証トークン検証フロー', 'extra')
+  const latinShort = estimateEdgeLabelSize('auth', 'extra')
+  assert.ok(wideUnicode.width > latinShort.width * 2)
+
+  const longExtra = estimateEdgeLabelSize('Authenticated Service Endpoint With Long Description', 'extra')
+  assert.ok(longExtra.width <= 228 && longExtra.height >= 40)
 })

@@ -39,8 +39,12 @@ class SceneIndex {
       const previous = this.edges.get(edge.id)
       const path = edge.type === 'relationship' ? edge.data.computed.path : edge.data.path
       const label = edge.type === 'relationship' ? edge.data.computed.label : edge.data.label
-      const primaryText = edge.type === 'relationship' ? edge.data.link.title : edge.data.title
-      const primarySize = estimateEdgeLabelSize(primaryText || (edge.type === 'relationship' ? 'Relationship' : 'Child'), 'primary')
+      const primaryText = edge.type === 'relationship'
+        ? (edge.data.link.title
+            ? (edge.data.proxy ? `${edge.data.link.title} · proxy` : edge.data.link.title)
+            : (edge.data.proxy ? 'Add label · proxy' : 'Relationship'))
+        : (edge.data.title || 'Child')
+      const primarySize = estimateEdgeLabelSize(primaryText, 'primary')
       const labelBox = {
         x: label.x - primarySize.width / 2,
         y: label.y - primarySize.height / 2,

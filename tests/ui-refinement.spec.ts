@@ -59,6 +59,24 @@ test('visual primitive palette, contextual bar density, hiding during drag, and 
   // Untitled hierarchy edges do not clutter the canvas with "Child" badges at rest
   await expect(page.locator('.hierarchy-label')).toHaveCount(0)
 
+  // Regression protection: mindmap cards, collapse counter offset, centered relation label, and crisp nav divider
+  const rootCard = page.locator('.card', { hasText: 'Visual workspace' })
+  const rootCardBox = await mustBox(rootCard)
+  expect(rootCardBox.width).toBeGreaterThanOrEqual(140)
+  expect(rootCardBox.height).toBeGreaterThanOrEqual(36)
+  const branchBox = await mustBox(rootCard.locator('.branch'))
+  expect(branchBox.x).toBeGreaterThanOrEqual(rootCardBox.x + rootCardBox.width)
+
+  const modelCardBox = await mustBox(page.locator('.card', { hasText: 'Knowledge model' }))
+  const schemaCardBox = await mustBox(page.locator('.card', { hasText: 'Board schema' }))
+  const edgeLabelBox = await mustBox(page.getByRole('button', { name: 'Persists to', exact: true }))
+  const expectedEdgeMidX = (modelCardBox.x + schemaCardBox.x) / 2
+  expect(Math.abs(edgeLabelBox.x + edgeLabelBox.width / 2 - expectedEdgeMidX)).toBeLessThan(95)
+
+  const dividerBox = await mustBox(page.locator('.nav-dock .divider'))
+  expect(dividerBox.width).toBeLessThanOrEqual(3)
+  expect(dividerBox.height).toBeGreaterThanOrEqual(12)
+
   // Selecting a mindmap node shows compact contextual bar (<= 6 actions) and hides while dragging
   const node = page.getByText('Visual workspace', { exact: true })
   await node.click()
@@ -76,15 +94,76 @@ test('visual primitive palette, contextual bar density, hiding during drag, and 
 
   // Inspector stays closed until requested, preserves viewport on open, and pinning carries across selections
   await expect(page.getByLabel('Entity inspector')).toHaveCount(0)
-  const beforeVp = await page.locator('.nav-dock span').nth(0).textContent()
+  const beforeVp = await page.locator('.nav-dock span:not(.divider)').nth(0).textContent()
   await page.keyboard.press('i')
   await expect(page.getByLabel('Entity inspector')).toBeVisible()
-  expect(await page.locator('.nav-dock span').nth(0).textContent()).toBe(beforeVp)
+  expect(await page.locator('.nav-dock span:not(.divider)').nth(0).textContent()).toBe(beforeVp)
 
   await page.getByRole('button', { name: 'Pin inspector' }).click()
   await page.getByText('Canvas engine', { exact: true }).click()
   await expect(page.getByLabel('Entity inspector')).toBeVisible()
   await expect(page.getByLabel('Mindmap title')).toHaveValue('Canvas engine')
+})
+
+test('quick marker changes preserve semantics, semantic presets apply cleanly, and SVG contour/popover clamping hold', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+
+  // Visual-only marker customization keeps existing semantic type ("depends_on") & direction ("forward") intact
+  await page.getByRole('button', { name: 'Persists to', exact: true }).click()
+  await page.getByRole('button', { name: 'Endpoint markers' }).click()
+  await page.getByRole('menuitem', { name: 'Both filled arrows' }).click()
+
+  await page.getByRole('button', { name: 'Inspect properties' }).click()
+  await expect(page.getByLabel('Semantic type')).toHaveValue('depends_on')
+  await expect(page.getByLabel('Directionality')).toHaveValue('forward')
+  await expect(page.getByLabel('Start marker')).toHaveValue('filled-arrow')
+  await expect(page.getByLabel('End marker')).toHaveValue('filled-arrow')
+
+  // Semantic preset option ("Composition") updates both semantic metadata and markers consistently
+  await page.getByRole('button', { name: 'Endpoint markers' }).click()
+  await page.getByRole('menuitem', { name: 'Composition' }).click()
+  await expect(page.getByLabel('Semantic type')).toHaveValue('composition')
+  await expect(page.getByLabel('Start marker')).toHaveValue('filled-diamond')
+  await expect(page.getByLabel('End marker')).toHaveValue('none')
+
+  // Popover and toolbar remain inside canvas & clear of the open inspector and nav dock
+  await page.getByRole('button', { name: 'Endpoint markers' }).click()
+  const markerMenuBox = await mustBox(page.getByRole('menu', { name: 'Quick marker options' }))
+  const inspectorBox = await mustBox(page.getByLabel('Relationship inspector'))
+  const railBox = await mustBox(page.locator('.creation-rail'))
+  const navBox = await mustBox(page.locator('.nav-dock'))
+  expect(rectsOverlap(markerMenuBox, inspectorBox)).toBe(false)
+  expect(rectsOverlap(markerMenuBox, railBox)).toBe(false)
+  expect(rectsOverlap(markerMenuBox, navBox)).toBe(false)
+
+  // Non-rectangular focused shape uses SVG stroke highlight rather than a square CSS outline
+  const flowJson = readFileSync('examples/decision-process-flow.json', 'utf8')
+  await page.getByRole('button', { name: 'Import / Export' }).click()
+  await page.getByRole('tab', { name: 'Import' }).click()
+  await page.getByLabel('Import mode').selectOption('replace')
+  await page.getByLabel(/JSON payload/).fill(flowJson)
+  await page.getByRole('button', { name: 'Preview import' }).click()
+  await page.getByRole('button', { name: 'Backup & replace board' }).click()
+
+  await page.getByRole('button', { name: 'Classify', exact: true }).click()
+  const diamondNode = page.locator('.react-flow__node', { hasText: 'Customer Impact?' }).locator('.shape-node')
+  await expect(diamondNode).toHaveClass(/is-focused/)
+  await expect(diamondNode).not.toHaveClass(/\bactive\b/)
+  await expect(diamondNode.locator('polygon')).toHaveAttribute('stroke', '#7da5d4')
+
+  // Edge clamping when entity sits near bottom edge with open inspector: bar & popover stay inside bounds
+  await page.getByText('Schedule Fix', { exact: true }).click()
+  await page.keyboard.press('i')
+  await expect(page.getByLabel('Entity inspector')).toBeVisible()
+  const inspBox = await mustBox(page.getByLabel('Entity inspector'))
+  const ctxBox = await mustBox(page.getByRole('toolbar', { name: 'Selection actions' }))
+  expect(rectsOverlap(ctxBox, inspBox)).toBe(false)
+  await page.getByRole('button', { name: 'Quick style' }).click()
+  const swatchBox = await mustBox(page.getByRole('menu', { name: 'Quick color options' }))
+  expect(rectsOverlap(swatchBox, inspBox)).toBe(false)
+  expect(swatchBox.y + swatchBox.height).toBeLessThanOrEqual(720 - 26)
 })
 
 test('color swatches render cleanly, empty board shows quick-start guide, and untitled relations hide placeholder badges', async ({ page }) => {
