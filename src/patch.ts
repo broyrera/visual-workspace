@@ -181,6 +181,7 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('connection.reverse'),
     id: z.string().min(1),
+    representationOnly: z.boolean().optional(),
   }).strict(),
   z.object({
     op: z.literal('connection.geometry'),
@@ -319,7 +320,11 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         ...(operation.target !== undefined ? { target: operation.target } : {}),
       }
     case 'connection.reverse':
-      return { type: 'reverseConnection', id: operation.id }
+      return {
+        type: 'reverseConnection',
+        id: operation.id,
+        ...(operation.representationOnly !== undefined ? { representationOnly: operation.representationOnly } : {}),
+      }
     case 'connection.geometry':
       return { type: 'setConnectionGeometry', id: operation.id, geometry: operation.geometry }
     case 'connection.delete':

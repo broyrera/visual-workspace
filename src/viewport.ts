@@ -121,3 +121,53 @@ export class VisibilityGrid {
     return result
   }
 }
+
+/**
+ * Conservative edge-label bounds derived from CSS max-width wrapping, padding, font metrics
+ * (Inter 10–12px + focus ring margin), avoiding DOM reflow inside spatial indexing.
+ */
+export function estimateEdgeLabelSize(text: string, variant: 'primary' | 'extra' = 'primary'): { width: number; height: number } {
+  const charWidth = variant === 'primary' ? 7.6 : 6.9
+  const padX = variant === 'primary' ? 28 : 20
+  const maxInnerWidth = 196
+  const maxWidth = 228
+  const rawInner = Math.max(24, text.length * charWidth)
+  const lines = Math.max(1, Math.ceil(rawInner / maxInnerWidth))
+  const width = Math.min(maxWidth, Math.max(variant === 'primary' ? 48 : 36, Math.ceil(rawInner + padX)))
+  const lineHeight = variant === 'primary' ? 16 : 14
+  const padY = variant === 'primary' ? 14 : 12
+  return { width, height: lines * lineHeight + padY }
+}
+
+/**
+ * Conservative overhang radius for SVG endpoint markers (`viewBox 0 0 12 12`, `markerUnits="userSpaceOnUse"`,
+ * `orient="auto-start-reverse"`, stroke width 1–5 px) centered around the path endpoint.
+ */
+export function estimateMarkerOverhang(style?: {
+  width?: number
+  startMarker?: string
+  endMarker?: string
+}): { startPad: number; endPad: number } {
+  const stroke = style?.width ?? 2
+  const baseCap = Math.ceil(stroke / 2 + 4)
+  const markerRadius = Math.ceil(12 + stroke / 2 + 2)
+  return {
+    startPad: style?.startMarker && style.startMarker !== 'none' ? markerRadius : baseCap,
+    endPad: style?.endMarker && style.endMarker !== 'none' ? markerRadius : baseCap,
+  }
+}
+
+export function pathEndpoints(path: string): { start?: Point; end?: Point } {
+  const matches = [...path.matchAll(/([MLQC])([^MLQC]+)/g)]
+  if (!matches.length) return {}
+  const parseCoords = (segment: string) => {
+    const nums = [...segment.matchAll(/[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?/gi)].map(m => Number(m[0]))
+    return Array.from({ length: Math.floor(nums.length / 2) }, (_, i) => ({ x: nums[i * 2], y: nums[i * 2 + 1] }))
+  }
+  const firstPts = parseCoords(matches[0][2])
+  const lastPts = parseCoords(matches[matches.length - 1][2])
+  return {
+    start: firstPts[0],
+    end: lastPts.at(-1),
+  }
+}

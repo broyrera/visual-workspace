@@ -922,25 +922,65 @@ export function executeCommand(
         return { ok: false, issues: [issue('missing_entity', 'id', `Connection "${command.id}" does not exist`, command.id)] }
       }
       const existing = board.connections[index]
-      if (existing.source === existing.target && !existing.geometry?.waypoints?.length) {
-        return commitState(state, board, undefined, context, [])
-      }
+      const representationOnly = command.representationOnly === true
       if (existing.kind === 'hierarchy') {
+        if (representationOnly) {
+          return {
+            ok: false,
+            issues: [issue('schema_error', 'representationOnly', 'Hierarchy connections always orient from parent to child', existing.id)],
+          }
+        }
         const remainingHierarchy = board.connections.filter(edge => edge.kind === 'hierarchy' && edge.id !== existing.id)
         if (remainingHierarchy.some(edge => edge.target === existing.source)) {
           return { ok: false, issues: [issue('multiple_parents', 'id', `Reversing "${existing.id}" would give "${existing.source}" multiple parents`, existing.source)] }
         }
       }
-      const connections = [...board.connections]
-      connections[index] = {
+
+      const isSelf = existing.source === existing.target
+      // On distinct endpoints, logical reversal swaps source/target while keeping markers/direction in source->target space.
+      // On self-loops (source === target), swapping IDs is an identity, so logical reversal flips markers/direction/t in place.
+      const flipMarkersAndDirection = representationOnly || isSelf
+
+      const nextDirection = (() => {
+        if (!flipMarkersAndDirection) return existing.semantics.direction
+        if (existing.semantics.direction === 'forward') return 'reverse' as const
+        if (existing.semantics.direction === 'reverse') return 'forward' as const
+        return existing.semantics.direction
+      })()
+
+      const nextStyle = flipMarkersAndDirection
+        ? {
+            ...existing.style,
+            startMarker: existing.style.endMarker,
+            endMarker: existing.style.startMarker,
+          }
+        : { ...existing.style }
+
+      const nextLabels = existing.labels?.map(label => {
+        const nextRole = flipMarkersAndDirection
+          ? label.role === 'source'
+            ? 'target' as const
+            : label.role === 'target'
+              ? 'source' as const
+              : label.role
+          : label.role
+        const nextT = flipMarkersAndDirection ? Number((1 - label.placement.t).toFixed(4)) : label.placement.t
+        // Negating normal offset keeps world-space lateral placement consistent when path direction flips.
+        const nextOffset = label.placement.offset === 0 ? 0 : -label.placement.offset
+        return {
+          ...label,
+          role: nextRole,
+          placement: { t: nextT, offset: nextOffset },
+        }
+      })
+
+      const reversedEdge: Link = {
         ...existing,
         source: existing.target,
         target: existing.source,
-        style: {
-          ...existing.style,
-          startMarker: existing.style.endMarker,
-          endMarker: existing.style.startMarker,
-        },
+        semantics: { ...existing.semantics, direction: nextDirection },
+        style: nextStyle,
+        ...(nextLabels ? { labels: nextLabels } : {}),
         ...(existing.geometry ? {
           geometry: {
             ...existing.geometry,
@@ -948,6 +988,20 @@ export function executeCommand(
           },
         } : {}),
       }
+
+      const noEffectOnSelf =
+        isSelf &&
+        reversedEdge.style.startMarker === existing.style.startMarker &&
+        reversedEdge.style.endMarker === existing.style.endMarker &&
+        reversedEdge.semantics.direction === existing.semantics.direction &&
+        !existing.geometry?.waypoints?.length &&
+        !(existing.labels?.some(l => l.placement.offset !== 0 || l.placement.t !== 0.5 || l.role === 'source' || l.role === 'target'))
+      if (noEffectOnSelf) {
+        return commitState(state, board, undefined, context, [])
+      }
+
+      const connections = [...board.connections]
+      connections[index] = reversedEdge
       return commitState(
         state,
         { ...board, connections },

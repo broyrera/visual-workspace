@@ -13,6 +13,7 @@ import {
   migrateBoard,
   validateBoard,
   type Board,
+  type Link,
 } from './domain.ts'
 import { executeCommand } from './commands.ts'
 import { createEditor } from './editor-state.ts'
@@ -212,7 +213,7 @@ test('entity commands enforce kind immutability, resizable checks, duplication, 
   if (!linked.ok) return
   state = linked.nextState
 
-  // Reverse swaps startMarker <-> endMarker and direction forward <-> reverse
+  // Reverse swaps source<->target while keeping markers attached to source/target (A -> B becomes B -> A)
   const reversed = executeCommand(state, { type: 'reverseConnection', id: 'svc-sticky' })
   assert.equal(reversed.ok, true)
   if (!reversed.ok) return
@@ -220,9 +221,12 @@ test('entity commands enforce kind immutability, resizable checks, duplication, 
   assert.ok(revConn)
   assert.equal(revConn.source, 'note-1')
   assert.equal(revConn.target, 'svc')
-  assert.equal(revConn.style.startMarker, preset.style.endMarker)
-  assert.equal(revConn.style.endMarker, preset.style.startMarker)
+  assert.equal(revConn.style.startMarker, preset.style.startMarker)
+  assert.equal(revConn.style.endMarker, preset.style.endMarker)
   assert.equal(revConn.semantics.direction, 'forward')
+  assert.equal(revConn.labels?.[0]?.role, 'sequence')
+  assert.equal(revConn.labels?.[0]?.placement.t, 0.2)
+  assert.equal(revConn.labels?.[0]?.placement.offset, 12)
 
   // Duplicate arbitrary primitives translates & preserves internal connection
   let seq = 0
@@ -401,3 +405,144 @@ test('compact exchange v2, patch compiler, and context export support general vi
   assert.ok(box && box.kind === 'container')
   assert.equal(box.size.width, 640)
 })
+
+test('reverseConnection distinguishes logical relationship flip vs representation-only reversal and preserves world route', () => {
+  const metadata = createMetadata('Reverse Contract', undefined, '2026-01-01T00:00:00.000Z')
+  const a = createDefaultEntity('shape', 'a', { x: 0, y: 0 })
+  const b = createDefaultEntity('shape', 'b', { x: 400, y: 0 })
+  const baseBoard: Board = {
+    version: 3,
+    entities: [a, b],
+    connections: [
+      {
+        id: 'forward-edge',
+        kind: 'relation',
+        source: 'a',
+        target: 'b',
+        title: 'Calls',
+        notes: '',
+        category: '',
+        semantics: { type: 'request', direction: 'forward' },
+        style: { ...defaultRelationStyle, startMarker: 'none', endMarker: 'filled-arrow' },
+        labels: [
+          { id: 'ls', role: 'source', text: '1', placement: { t: 0.15, offset: -14 } },
+          { id: 'lt', role: 'target', text: '0..*', placement: { t: 0.85, offset: 14 } },
+        ],
+        geometry: {
+          control: { x: 0, y: -45 },
+          waypoints: [{ x: -50, y: -30 }, { x: 60, y: -30 }],
+        },
+      },
+      {
+        id: 'self-loop',
+        kind: 'relation',
+        source: 'a',
+        target: 'a',
+        title: 'Retry',
+        notes: '',
+        category: '',
+        semantics: { type: 'retry', direction: 'forward' },
+        style: { ...defaultRelationStyle, startMarker: 'none', endMarker: 'filled-arrow' },
+        labels: [
+          { id: 'loop-lbl', role: 'sequence', text: '1', placement: { t: 0.25, offset: -12 } },
+        ],
+      },
+    ],
+    collapsed: [],
+    openNotes: [],
+  }
+
+  // 1. Default logical + visual flip on forward edge (A -> B becomes B -> A)
+  const logical = executeCommand({ board: baseBoard, metadata }, { type: 'reverseConnection', id: 'forward-edge' })
+  assert.equal(logical.ok, true)
+  if (!logical.ok) return
+  const flipped = logical.nextState.board.connections.find(c => c.id === 'forward-edge')!
+  assert.equal(flipped.source, 'b')
+  assert.equal(flipped.target, 'a')
+  assert.equal(flipped.style.startMarker, 'none')
+  assert.equal(flipped.style.endMarker, 'filled-arrow')
+  assert.equal(flipped.semantics.direction, 'forward')
+  assert.equal(flipped.labels?.[0]?.role, 'source')
+  assert.equal(flipped.labels?.[0]?.placement.t, 0.15)
+  assert.equal(flipped.labels?.[0]?.placement.offset, 14)
+  assert.deepEqual(flipped.geometry?.waypoints, [{ x: 60, y: -30 }, { x: -50, y: -30 }])
+  assert.deepEqual(flipped.geometry?.control, { x: 0, y: -45 })
+
+  // 2. Representation-only reversal keeps visual arrowhead pinned to B & semantic meaning unchanged
+  const repOnly = executeCommand(
+    { board: baseBoard, metadata },
+    { type: 'reverseConnection', id: 'forward-edge', representationOnly: true },
+  )
+  assert.equal(repOnly.ok, true)
+  if (!repOnly.ok) return
+  const repEdge = repOnly.nextState.board.connections.find(c => c.id === 'forward-edge')!
+  assert.equal(repEdge.source, 'b')
+  assert.equal(repEdge.target, 'a')
+  assert.equal(repEdge.style.startMarker, 'filled-arrow')
+  assert.equal(repEdge.style.endMarker, 'none')
+  assert.equal(repEdge.semantics.direction, 'reverse')
+  assert.equal(repEdge.labels?.[0]?.role, 'target')
+  assert.equal(repEdge.labels?.[0]?.placement.t, 0.85)
+  assert.equal(repEdge.labels?.[0]?.placement.offset, 14)
+
+  // 3. Self-loop reversal flips visual start/end markers and direction
+  const loopRev = executeCommand({ board: baseBoard, metadata }, { type: 'reverseConnection', id: 'self-loop' })
+  assert.equal(loopRev.ok, true)
+  if (!loopRev.ok) return
+  const loopEdge = loopRev.nextState.board.connections.find(c => c.id === 'self-loop')!
+  assert.equal(loopEdge.style.startMarker, 'filled-arrow')
+  assert.equal(loopEdge.style.endMarker, 'none')
+  assert.equal(loopEdge.semantics.direction, 'reverse')
+  assert.equal(loopEdge.labels?.[0]?.placement.t, 0.75)
+
+  // 4. Reject representationOnly on hierarchy edges
+  const hierBad = executeCommand({ board: seed, metadata }, {
+    type: 'reverseConnection',
+    id: seed.connections.find(c => c.kind === 'hierarchy')!.id,
+    representationOnly: true,
+  })
+  assert.equal(hierBad.ok, false)
+})
+
+test('local multi-label collision handling separates overlapping labels while keeping non-colliding offsets exact', () => {
+  const n1 = createDefaultEntity('shape', 'n1', { x: 0, y: 100 }, { shape: 'rectangle' })
+  const n2 = createDefaultEntity('shape', 'n2', { x: 460, y: 100 }, { shape: 'diamond' })
+  const box1 = getEntityBounds(n1)
+  const box2 = getEntityBounds(n2)
+  const link: Link = {
+    id: 'multi',
+    kind: 'relation',
+    source: 'n1',
+    target: 'n2',
+    title: 'Check Authorization',
+    notes: '',
+    category: '',
+    semantics: { type: 'condition', direction: 'forward' },
+    style: defaultRelationStyle,
+    labels: [
+      { id: 'c1', role: 'condition', text: 'Impact >= 1%', placement: { t: 0.5, offset: 0 } },
+      { id: 's1', role: 'sequence', text: '01', placement: { t: 0.5, offset: 0 } },
+      { id: 's2', role: 'target', text: '0..*', placement: { t: 0.85, offset: -22 } },
+    ],
+  }
+  const routed = routeRelationship({
+    link,
+    source: box1,
+    target: box2,
+    sourceEntity: n1,
+    targetEntity: n2,
+    lane: 0,
+    proxy: false,
+    obstacles: [],
+  })
+  assert.equal(routed.extraLabels.length, 3)
+  const boxes = [routed.labelBox, ...routed.extraLabels.map(item => item.box)]
+  const overlaps = (a: typeof boxes[number], b: typeof boxes[number]) =>
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      assert.equal(overlaps(boxes[i], boxes[j]), false, `Label boxes ${i} and ${j} overlapped`)
+    }
+  }
+})
+

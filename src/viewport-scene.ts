@@ -4,7 +4,10 @@ import type { WorkspaceNode } from './renderers'
 import type { SceneEdge } from './edge-layer'
 import type { Viewport } from './domain'
 import type { Box } from './routing'
-import { contains, detailAt, enclosing, padBox, pathBounds, visibilityPolicy, worldView, VisibilityGrid, type Detail } from './viewport'
+import {
+  contains, detailAt, enclosing, estimateEdgeLabelSize, estimateMarkerOverhang,
+  padBox, pathBounds, pathEndpoints, visibilityPolicy, worldView, VisibilityGrid, type Detail,
+} from './viewport'
 
 type NodeBounds = { position: WorkspaceNode['position']; width: number; height: number; box: Box }
 type EdgeBounds = { path: string; points: Box[]; label?: Box; note?: Box; extrasKey: string; boxes: Box[] }
@@ -36,21 +39,45 @@ class SceneIndex {
       const previous = this.edges.get(edge.id)
       const path = edge.type === 'relationship' ? edge.data.computed.path : edge.data.path
       const label = edge.type === 'relationship' ? edge.data.computed.label : edge.data.label
-      // Labels are centered. These bounds include the longest CSS-supported label and focus border.
-      const labelBox = { x: label.x - 84, y: label.y - 15, width: 168, height: 30 }
+      const primaryText = edge.type === 'relationship' ? edge.data.link.title : edge.data.title
+      const primarySize = estimateEdgeLabelSize(primaryText || (edge.type === 'relationship' ? 'Relationship' : 'Child'), 'primary')
+      const labelBox = {
+        x: label.x - primarySize.width / 2,
+        y: label.y - primarySize.height / 2,
+        width: primarySize.width,
+        height: primarySize.height,
+      }
       const note = edge.type === 'relationship' && edge.data.open ? edge.data.computed.note : undefined
-      const noteBox = note && { x: note.x - 119, y: note.y - 2, width: 238, height: 184 }
+      const noteBox = note && { x: note.x - 122, y: note.y - 2, width: 244, height: 188 }
       const extraBoxes = edge.type === 'relationship'
-        ? edge.data.computed.extraLabels.map(item => ({ x: item.position.x - 64, y: item.position.y - 12, width: 128, height: 24 }))
+        ? edge.data.computed.extraLabels.map(item => {
+            const extraSize = estimateEdgeLabelSize(item.label.text, 'extra')
+            return {
+              x: item.position.x - extraSize.width / 2,
+              y: item.position.y - extraSize.height / 2,
+              width: extraSize.width,
+              height: extraSize.height,
+            }
+          })
         : []
-      const extrasKey = extraBoxes.map(b => `${b.x},${b.y}`).join(';')
+      const markerKey = edge.type === 'relationship'
+        ? `${edge.data.link.style.width}:${edge.data.link.style.startMarker}:${edge.data.link.style.endMarker}`
+        : 'h'
+      const extrasKey = `${markerKey}|` + extraBoxes.map(b => `${b.x},${b.y},${b.width},${b.height}`).join(';')
       if (previous && previous.path === path && sameBox(previous.label, labelBox) &&
           sameBox(previous.note, noteBox) && previous.extrasKey === extrasKey) {
         nextEdges.set(edge.id, previous)
         continue
       }
       const points = previous && previous.path === path ? previous.points : pathBounds(path)
-      const boxes = [...points, labelBox, ...extraBoxes, ...(noteBox ? [noteBox] : [])]
+      const markerBoxes: Box[] = []
+      if (edge.type === 'relationship') {
+        const overhang = estimateMarkerOverhang(edge.data.link.style)
+        const ends = pathEndpoints(path)
+        if (ends.start) markerBoxes.push(padBox({ x: ends.start.x, y: ends.start.y, width: 0, height: 0 }, overhang.startPad))
+        if (ends.end) markerBoxes.push(padBox({ x: ends.end.x, y: ends.end.y, width: 0, height: 0 }, overhang.endPad))
+      }
+      const boxes = [...points, ...markerBoxes, labelBox, ...extraBoxes, ...(noteBox ? [noteBox] : [])]
       nextEdges.set(edge.id, { path, points, label: labelBox, note: noteBox, extrasKey, boxes })
       this.edgeGrid.set(edge.id, boxes)
     }

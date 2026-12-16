@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { detailAt, pathBounds, worldView, overlaps, VisibilityGrid } from './viewport.ts'
+import {
+  detailAt, estimateEdgeLabelSize, estimateMarkerOverhang,
+  overlaps, padBox, pathBounds, pathEndpoints, worldView, VisibilityGrid,
+} from './viewport.ts'
 
 const viewport = { x: 0, y: 0, width: 100, height: 100 }
 
@@ -31,4 +34,23 @@ test('viewport index combines independent label/note bounds, oversized drawings 
   grid.set('edge', pathBounds('M -600 10 L -500 10'))
   grid.delete('note')
   assert.deepEqual(grid.query(viewport), new Set(['drawing']))
+})
+
+test('conservative edge label and marker bounds keep offscreen-endpoint attachments inside viewport culling', () => {
+  const grid = new VisibilityGrid()
+  // Long wrapping label sits larger than short fixed width
+  const wrapped = estimateEdgeLabelSize('Verify signature & refresh token expiry window across regions', 'extra')
+  assert.ok(wrapped.height > 28)
+  assert.ok(wrapped.width <= 228)
+
+  // Endpoint is at x = -8 (outside x >= 0 viewport), but 14px marker overhang crosses into viewport [0, 100]
+  const path = 'M -120 50 L -8 50'
+  const overhang = estimateMarkerOverhang({ width: 3, startMarker: 'none', endMarker: 'filled-arrow' })
+  const ends = pathEndpoints(path)
+  assert.ok(overhang.endPad >= 14)
+  assert.ok(ends.end)
+  grid.set('marker-edge', [
+    padBox({ x: ends.end.x, y: ends.end.y, width: 0, height: 0 }, overhang.endPad),
+  ])
+  assert.deepEqual(grid.query(viewport), new Set(['marker-edge']))
 })

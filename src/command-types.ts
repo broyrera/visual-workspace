@@ -222,6 +222,7 @@ export const reconnectConnectionCommandSchema = z.object({
 export const reverseConnectionCommandSchema = z.object({
   type: z.literal('reverseConnection'),
   id: z.string().min(1),
+  representationOnly: z.boolean().optional(),
 }).strict()
 
 export const setConnectionGeometryCommandSchema = z.object({

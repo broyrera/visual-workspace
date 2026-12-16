@@ -128,7 +128,8 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
     const { obstacleAt: _obstacleAt, labelAt: _labelAt, ...draftInput } = input
     void _obstacleAt; void _labelAt
     plans.set(link.id, { input: draftInput, result })
-    labels.add(result.labelBox)
+    if (link.title.trim().length > 0) labels.add(result.labelBox)
+    for (const extra of result.extraLabels) labels.add(extra.box)
   }
   return { boxes, plans }
 }

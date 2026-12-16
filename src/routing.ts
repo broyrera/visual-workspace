@@ -1,5 +1,6 @@
 import type { ConnectionLabel, Link, Point, VisualEntity } from './domain.ts'
 import { boxCenter, getBoxAnchor, getConnectionAnchor, type Box } from './geometry.ts'
+import { estimateEdgeLabelSize, overlaps, padBox } from './viewport.ts'
 
 export type { Box }
 export const add = (a: Point, b: Point) => ({ x: a.x + b.x, y: a.y + b.y })
@@ -162,14 +163,17 @@ export function routeRelationship({
   })
 
   const best = options.reduce((a, b) => a.score <= b.score ? a : b)
-  const width = Math.min(165, Math.max(44, (link.title || 'Relationship').length * 6 + 22))
+  const hasTitle = link.title.trim().length > 0
+  const primarySize = hasTitle
+    ? estimateEdgeLabelSize(link.title, 'primary')
+    : { width: 48, height: 22 }
   const blocked = [...obstacles, source, target, ...labels]
   const candidatesForLabel = [10, 8, 12, 6, 14, 4, 16]
   const labelIndex = choice?.labelIndex ?? candidatesForLabel.find(index => {
     const point = best.samples[index]
-    if (labelAt) return !labelAt({ x: point.x - width / 2, y: point.y - 8, width, height: 16 })
-    return !blocked.some(box => Math.abs(point.x - boxCenter(box).x) < (width + box.width) / 2 + 3 &&
-      Math.abs(point.y - boxCenter(box).y) < (16 + box.height) / 2 + 3)
+    const box = { x: point.x - primarySize.width / 2, y: point.y - primarySize.height / 2, ...primarySize }
+    if (labelAt) return !labelAt(box)
+    return !blocked.some(b => overlaps(padBox(box, 3), b))
   }) ?? 10
   const automaticLabel = best.samples[labelIndex]
   const preferred = geometry?.label ? add(best.labelBase, geometry.label) : automaticLabel
@@ -184,19 +188,73 @@ export function routeRelationship({
       if (distance(nearest) < distance(label)) label = nearest
     }
   }
-  const extraLabels: Array<{ label: ConnectionLabel; position: Point }> = (link.labels ?? []).map(item => {
-    const sampled = samplePointAt(best.samples, item.placement.t)
-    const tLen = Math.hypot(sampled.tangent.x, sampled.tangent.y) || 1
-    const nx = -sampled.tangent.y / tLen
-    const ny = sampled.tangent.x / tLen
-    return {
-      label: item,
-      position: {
-        x: sampled.point.x + nx * item.placement.offset,
-        y: sampled.point.y + ny * item.placement.offset,
-      },
+  const primaryLabelBox: Box = {
+    x: label.x - primarySize.width / 2,
+    y: label.y - primarySize.height / 2,
+    ...primarySize,
+  }
+
+  const occupiedByLabels: Box[] = [
+    ...blocked,
+    ...(hasTitle || geometry?.label ? [primaryLabelBox] : []),
+  ]
+  const boxOverlapArea = (a: Box, b: Box) => {
+    const ix = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+    const iy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+    return ix * iy
+  }
+
+  const extraLabels: Array<{ label: ConnectionLabel; position: Point; box: Box }> = (link.labels ?? []).map(item => {
+    const size = estimateEdgeLabelSize(item.text, 'extra')
+    const baseT = item.placement.t
+    const baseOffset = item.placement.offset
+    const minT = item.role === 'target' ? 0.62 : 0.06
+    const maxT = item.role === 'source' ? 0.38 : 0.94
+    const nSign = baseOffset < 0 ? -1 : 1
+    const normalDeltas = [0, 18 * nSign, -18 * nSign, 36 * nSign, -36 * nSign, 54 * nSign, -54 * nSign]
+    const tDeltas = [0, 0.08, -0.08, 0.16, -0.16]
+
+    let bestPos: Point | undefined
+    let bestBox: Box | undefined
+    let bestCost = Infinity
+
+    for (const dt of tDeltas) {
+      const t = Math.max(minT, Math.min(maxT, baseT + dt))
+      const sampled = samplePointAt(best.samples, t)
+      const tLen = Math.hypot(sampled.tangent.x, sampled.tangent.y) || 1
+      const nx = -sampled.tangent.y / tLen
+      const ny = sampled.tangent.x / tLen
+
+      for (const dn of normalDeltas) {
+        const offset = baseOffset + dn
+        const pos = { x: sampled.point.x + nx * offset, y: sampled.point.y + ny * offset }
+        const box: Box = { x: pos.x - size.width / 2, y: pos.y - size.height / 2, ...size }
+        const padded = padBox(box, 3)
+        let overlapCost = 0
+        for (const occ of occupiedByLabels) {
+          overlapCost += boxOverlapArea(padded, occ)
+        }
+        if (labelAt && labelAt(box)) {
+          overlapCost += size.width * size.height
+        }
+        const displacement = Math.abs(dn) + Math.abs(t - baseT) * 180
+        const cost = overlapCost * 1000 + displacement
+        if (cost < bestCost) {
+          bestCost = cost
+          bestPos = pos
+          bestBox = box
+          if (overlapCost === 0 && displacement === 0) break
+        }
+      }
+      if (bestCost === 0) break
     }
+
+    const finalPos = bestPos!
+    const finalBox = bestBox!
+    occupiedByLabels.push(finalBox)
+    return { label: item, position: finalPos, box: finalBox }
   })
+
   const noteBase = add(automaticLabel, { x: 0, y: 22 })
   return {
     ...best,
@@ -207,7 +265,7 @@ export function routeRelationship({
     extraLabels,
     noteBase,
     note: geometry?.note ? add(noteBase, geometry.note) : noteBase,
-    labelBox: { x: label.x - width / 2, y: label.y - 8, width, height: 16 },
+    labelBox: primaryLabelBox,
   }
 }
 

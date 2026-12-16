@@ -2587,6 +2587,9 @@
               "id": {
                 "type": "string",
                 "minLength": 1
+              },
+              "representationOnly": {
+                "type": "boolean"
               }
             },
             "required": [
