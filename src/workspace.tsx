@@ -1,3 +1,4 @@
+import { ContextBar } from './context-bar'
 import { EdgeLayer } from './edge-layer'
 import { BoardMinimap } from './board-minimap'
 import { useViewportScene } from './viewport-scene'
@@ -230,7 +231,7 @@ function BoardView({ initial }: { initial: Initial }) {
   const [canvasModel] = useState(createCanvasProjection)
   const [editor] = useState(() => createEditor(initial.board, initial.metadata, initial.viewport))
   const {
-    history, editorRevision, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned,
+    history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned,
     beginInteraction, endInteraction, dispatchCommand, dispatchTransaction, commitPreparedTransaction, back, forward,
   } = useStore(editor)
   const set = editor.setState
@@ -322,8 +323,8 @@ function BoardView({ initial }: { initial: Initial }) {
 
   const clear = () => { set({ focus: null, selected: [], source: null, target: null, routing: null, inspector: false }); setNotice('') }
   const choose = (next: Tool) => { clear(); set({ tool: next }) }
-  const selectEdge = (id: string) => {
-    set({ focus: { kind: 'edge', id }, selected: [], inspector: true, routing: routing === id ? id : null, target: null })
+  const selectEdge = (id: string, openInspector = inspectorPinned) => {
+    set({ focus: { kind: 'edge', id }, selected: [], inspector: openInspector, routing: routing === id ? id : null, target: null })
   }
 
   const editLink = (id: string, patch: ConnectionUpdatePatch | { geometry?: Link['geometry']; source?: string; target?: string }) => {
@@ -477,6 +478,21 @@ function BoardView({ initial }: { initial: Initial }) {
   const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null, inspector: false })
   const [held, setHeld] = useState<string>()
   const [showMinimap, setShowMinimap] = useState(true)
+  const [movingViewport, setMovingViewport] = useState(false)
+  const [canvasSize, setCanvasSize] = useState({ width: 1280, height: 648 })
+
+  useEffect(() => {
+    const el = section.current
+    if (!el) return
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) setCanvasSize({ width: rect.width, height: rect.height })
+    }
+    updateSize()
+    const observer = new ResizeObserver(updateSize)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     let releaseFrame = 0
@@ -1006,7 +1022,10 @@ function BoardView({ initial }: { initial: Initial }) {
       <CanvasMenu actions={menuActions()} capture={captureMenu}>
       <ReactFlow<WorkspaceNode, Edge> className={target || (tool === 'connect' && source) ? 'picking-node' : undefined} nodes={scene.nodes} nodeTypes={nodeTypes}
         defaultViewport={initial.viewport} proOptions={{ hideAttribution: true }} onInit={() => { if (!initial.restored) fit() }}
-        minZoom={0.2} maxZoom={2.5} onMoveEnd={(_event, next) => {
+        minZoom={0.2} maxZoom={2.5}
+        onMoveStart={() => setMovingViewport(true)}
+        onMoveEnd={(_event, next) => {
+          setMovingViewport(false)
           const previous = editor.getState().viewport
           if (next.x !== previous.x || next.y !== previous.y || next.zoom !== previous.zoom) set({ viewport: next })
         }}
@@ -1046,7 +1065,7 @@ function BoardView({ initial }: { initial: Initial }) {
             if (source) {
               const linkId = crypto.randomUUID()
               dispatchCommand({ type: 'createConnection', id: linkId, kind: 'relation', source, target: node.id })
-              set({ source: null }); selectEdge(linkId)
+              set({ source: null }); selectEdge(linkId, true)
             } else set({ source: node.id })
             return
           }
@@ -1055,8 +1074,7 @@ function BoardView({ initial }: { initial: Initial }) {
             focusNode(node.id)
           } else {
             const nextSel = event.shiftKey ? toggle(selected, node.id) : [node.id]
-            const openInspector = nextSel.length === 1 && !!clickedEntity &&
-              clickedEntity.kind !== 'mindmap' && clickedEntity.kind !== 'freehand'
+            const openInspector = inspectorPinned && nextSel.length === 1 && !!clickedEntity && clickedEntity.kind !== 'freehand'
             set({ focus: null, routing: null, selected: nextSel, inspector: openInspector })
           }
         }}>
@@ -1095,6 +1113,62 @@ function BoardView({ initial }: { initial: Initial }) {
         />
       </ReactFlow>
       </CanvasMenu>
+      <ContextBar
+        selectedEntities={selected.map(id => graph.entities.get(id)).filter((e): e is VisualEntity => !!e)}
+        activeLink={activeLink}
+        edgePoint={activeLink ? (() => {
+          const r = model.routes.get(activeLink.id)
+          return r ? routeRelationship(r).label : undefined
+        })() : undefined}
+        viewport={viewport}
+        canvasSize={canvasSize}
+        sizes={sizes()}
+        inspectorOpen={inspector && (!!activeLink || !!activePrimitive)}
+        hidden={
+          dragging ||
+          movingViewport ||
+          activeInteraction === 'drag' ||
+          activeInteraction === 'route' ||
+          !!resizeDraft ||
+          !!lineDraft ||
+          pan ||
+          tool === 'draw' ||
+          CREATION_TOOLS.has(tool) ||
+          !!target ||
+          help ||
+          !!dialog
+        }
+        onAddChild={id => newNode(undefined, id, false)}
+        onAddSibling={id => newNode(undefined, id, true)}
+        onUpdateNodeTone={(id, tone, color) => {
+          dispatchCommand({ type: 'updateNode', id, changes: { tone, ...(color !== undefined ? { color } : {}) } })
+        }}
+        onUpdateEntity={(id, changes) => editEntity(id, changes)}
+        onUpdateLink={(id, patch) => editLink(id, patch)}
+        onReverseLink={(id, representationOnly) => {
+          dispatchCommand({ type: 'reverseConnection', id, ...(representationOnly ? { representationOnly: true } : {}) })
+        }}
+        onStartConnect={id => {
+          set({ tool: 'connect', source: id, selected: [], focus: null, inspector: false })
+        }}
+        onFocusEntity={id => focusNode(id)}
+        onLayoutSubtree={id => setDialog({ kind: 'layout', scope: 'subtree', ids: [id] })}
+        onDuplicate={(ids, subtree) => duplicate(ids, subtree)}
+        onDelete={ids => {
+          if (activeLink && ids.includes(activeLink.id)) {
+            dispatchCommand({ type: 'deleteConnections', ids: [activeLink.id] })
+            clear()
+          } else {
+            requestDelete(ids)
+          }
+        }}
+        onOpenNotes={(kind, id) => openNotes(kind, id)}
+        onToggleInspector={() => {
+          if (!activeLink && !activePrimitive) return
+          set({ inspector: !inspector })
+        }}
+        onEditPath={activeLink && !active?.proxy ? id => editPath(id) : undefined}
+      />
       {activeLink && inspector && <Inspector key={activeLink.id} link={activeLink} update={patch => editLink(activeLink.id, patch)}
         text={(patch, finish) => editLinkText(activeLink.id, patch, finish)} close={() => set({ inspector: false })}
         routing={active?.proxy ? undefined : {

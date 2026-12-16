@@ -1,0 +1,681 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowLeftRight,
+  Copy,
+  Crosshair,
+  GitBranchPlus,
+  Link2,
+  MoreHorizontal,
+  Palette,
+  Route,
+  Shapes,
+  SlidersHorizontal,
+  Sparkles,
+  StickyNote,
+  Trash2,
+  Workflow,
+} from 'lucide-react'
+import type {
+  EndpointMarker,
+  IconName,
+  Link,
+  ShapeKind,
+  StrokePattern,
+  Tone,
+  Viewport,
+  VisualEntity,
+} from './domain'
+import { ICON_NAMES, getEntityCapabilities } from './domain'
+import type { EntityPatch } from './command-types'
+import { getEntityBounds } from './geometry'
+import { ICONS } from './icons'
+import type { Box } from './routing'
+
+const TONES: Array<{ tone: Tone; label: string; color: string }> = [
+  { tone: 'blue', label: 'Slate Blue', color: '#7da5d4' },
+  { tone: 'purple', label: 'Muted Plum', color: '#b4a0ce' },
+  { tone: 'green', label: 'Sage Green', color: '#86b5a0' },
+  { tone: 'amber', label: 'Warm Ochre', color: '#d0b078' },
+]
+
+const QUICK_PALETTE = ['#1e2633', '#252a32', '#2d281f', '#1b2822', '#271f2d', '#2d1f22']
+const QUICK_STROKES = ['#7da5d4', '#b4a0ce', '#86b5a0', '#d0b078', '#cd8c8c', '#9aa3b2']
+
+const SHAPE_OPTIONS: Array<{ kind: ShapeKind; label: string }> = [
+  { kind: 'rectangle', label: 'Rectangle' },
+  { kind: 'rounded-rectangle', label: 'Rounded' },
+  { kind: 'ellipse', label: 'Ellipse' },
+  { kind: 'diamond', label: 'Diamond' },
+  { kind: 'cylinder', label: 'Cylinder' },
+]
+
+const PATTERNS: Array<{ pattern: StrokePattern; label: string }> = [
+  { pattern: 'solid', label: 'Solid' },
+  { pattern: 'dashed', label: 'Dashed' },
+  { pattern: 'dotted', label: 'Dotted' },
+  { pattern: 'dash-dot', label: 'Dash-dot' },
+]
+
+const QUICK_MARKERS: Array<{ id: string; label: string; startMarker: EndpointMarker; endMarker: EndpointMarker }> = [
+  { id: 'none', label: 'No markers', startMarker: 'none', endMarker: 'none' },
+  { id: 'forward', label: 'End arrow', startMarker: 'none', endMarker: 'filled-arrow' },
+  { id: 'both', label: 'Bidirectional', startMarker: 'filled-arrow', endMarker: 'filled-arrow' },
+  { id: 'open', label: 'Open arrow', startMarker: 'none', endMarker: 'arrow' },
+  { id: 'comp', label: 'Composition', startMarker: 'filled-diamond', endMarker: 'none' },
+]
+
+type PopoverKind = 'color' | 'shape' | 'icon' | 'pattern' | 'markers' | 'more' | null
+
+function unionBoxes(boxes: Box[]): Box | undefined {
+  if (!boxes.length) return undefined
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const b of boxes) {
+    minX = Math.min(minX, b.x)
+    minY = Math.min(minY, b.y)
+    maxX = Math.max(maxX, b.x + b.width)
+    maxY = Math.max(maxY, b.y + b.height)
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+}
+
+export function ContextBar({
+  selectedEntities,
+  activeLink,
+  edgePoint,
+  viewport,
+  canvasSize,
+  sizes,
+  inspectorOpen,
+  hidden,
+  onAddChild,
+  onAddSibling,
+  onUpdateNodeTone,
+  onUpdateEntity,
+  onUpdateLink,
+  onReverseLink,
+  onStartConnect,
+  onFocusEntity,
+  onLayoutSubtree,
+  onDuplicate,
+  onDelete,
+  onOpenNotes,
+  onToggleInspector,
+  onEditPath,
+}: {
+  selectedEntities: VisualEntity[]
+  activeLink?: Link
+  edgePoint?: { x: number; y: number }
+  viewport: Viewport
+  canvasSize: { width: number; height: number }
+  sizes: Map<string, { width: number; height: number }>
+  inspectorOpen: boolean
+  hidden: boolean
+  onAddChild: (id: string) => void
+  onAddSibling: (id: string) => void
+  onUpdateNodeTone: (id: string, tone: Tone, color?: string | null) => void
+  onUpdateEntity: (id: string, changes: EntityPatch) => void
+  onUpdateLink: (id: string, patch: { style?: Partial<Link['style']>; semantics?: Partial<Link['semantics']> }) => void
+  onReverseLink: (id: string, representationOnly?: boolean) => void
+  onStartConnect: (id: string) => void
+  onFocusEntity: (id: string) => void
+  onLayoutSubtree: (id: string) => void
+  onDuplicate: (ids: string[], subtree: boolean) => void
+  onDelete: (ids: string[]) => void
+  onOpenNotes: (kind: 'node' | 'edge', id: string) => void
+  onToggleInspector: () => void
+  onEditPath?: (id: string) => void
+}) {
+  const [popover, setPopover] = useState<PopoverKind>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+
+  const selectionKey = activeLink
+    ? `edge:${activeLink.id}`
+    : selectedEntities.map(e => e.id).join(',')
+
+  useEffect(() => {
+    setPopover(null)
+  }, [selectionKey, hidden])
+
+  useEffect(() => {
+    if (!popover) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (barRef.current && event.target instanceof Node && !barRef.current.contains(event.target)) {
+        setPopover(null)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setPopover(null)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [popover])
+
+  if (hidden || canvasSize.width < 120 || canvasSize.height < 120) return null
+  if (!activeLink && !selectedEntities.length) return null
+
+  const worldTarget: Box | undefined = activeLink && edgePoint
+    ? { x: edgePoint.x - 42, y: edgePoint.y - 16, width: 84, height: 32 }
+    : unionBoxes(selectedEntities.map(e => getEntityBounds(e, sizes.get(e.id))))
+  if (!worldTarget) return null
+
+  const sx = worldTarget.x * viewport.zoom + viewport.x
+  const sy = worldTarget.y * viewport.zoom + viewport.y
+  const sw = worldTarget.width * viewport.zoom
+  const sh = worldTarget.height * viewport.zoom
+
+  const estimatedWidth = 264
+  const barHeight = 38
+  const rightMargin = inspectorOpen ? 306 : 16
+  const leftMin = 74
+  const maxCenter = Math.max(leftMin + estimatedWidth / 2, canvasSize.width - rightMargin - estimatedWidth / 2)
+  const centerX = Math.max(leftMin + estimatedWidth / 2, Math.min(maxCenter, sx + sw / 2))
+
+  // Place above selection with grip clearance; flip below if near top header.
+  let top = sy - barHeight - 16
+  if (top < 12) {
+    top = sy + sh + 16
+  }
+  const maxTop = Math.max(12, canvasSize.height - barHeight - 62)
+  top = Math.max(12, Math.min(maxTop, top))
+
+  const toggle = (kind: Exclude<PopoverKind, null>) => setPopover(curr => (curr === kind ? null : kind))
+
+  const single = selectedEntities.length === 1 ? selectedEntities[0] : undefined
+  const multi = selectedEntities.length > 1
+  const caps = single ? getEntityCapabilities(single.kind) : undefined
+
+  return (
+    <div
+      ref={barRef}
+      className="context-bar nodrag nopan nowheel"
+      role="toolbar"
+      aria-label="Selection actions"
+      style={{ left: `${centerX}px`, top: `${top}px` }}
+      onPointerDown={event => event.stopPropagation()}
+    >
+      {activeLink && (
+        <>
+          <button
+            type="button"
+            className="ctx-action"
+            aria-label="Reverse relationship"
+            title="Reverse relationship"
+            onClick={() => { setPopover(null); onReverseLink(activeLink.id, false) }}
+          >
+            <ArrowLeftRight size={14} />
+          </button>
+          <button
+            type="button"
+            className={`ctx-action ${popover === 'pattern' ? 'chosen' : ''}`}
+            aria-label="Stroke pattern"
+            title="Stroke pattern"
+            aria-expanded={popover === 'pattern'}
+            onClick={() => toggle('pattern')}
+          >
+            <span>{activeLink.style.pattern === 'solid' ? 'Solid' : activeLink.style.pattern}</span>
+          </button>
+          <button
+            type="button"
+            className={`ctx-action ${popover === 'markers' ? 'chosen' : ''}`}
+            aria-label="Endpoint markers"
+            title="Endpoint markers"
+            aria-expanded={popover === 'markers'}
+            onClick={() => toggle('markers')}
+          >
+            <span>Markers</span>
+          </button>
+          <button
+            type="button"
+            className="ctx-action"
+            aria-label="Notes"
+            title="Notes"
+            onClick={() => { setPopover(null); onOpenNotes('edge', activeLink.id) }}
+          >
+            <StickyNote size={14} />
+          </button>
+          <button
+            type="button"
+            className={`ctx-action ${inspectorOpen ? 'chosen' : ''}`}
+            aria-label="Inspect properties"
+            title="Inspector (I)"
+            onClick={() => { setPopover(null); onToggleInspector() }}
+          >
+            <SlidersHorizontal size={14} />
+          </button>
+          <button
+            type="button"
+            className={`ctx-action ${popover === 'more' ? 'chosen' : ''}`}
+            aria-label="More actions"
+            title="More actions"
+            aria-expanded={popover === 'more'}
+            onClick={() => toggle('more')}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+
+          {popover === 'pattern' && (
+            <div className="ctx-popover" role="menu" aria-label="Stroke pattern options">
+              {PATTERNS.map(p => (
+                <button
+                  key={p.pattern}
+                  type="button"
+                  role="menuitem"
+                  className={activeLink.style.pattern === p.pattern ? 'chosen' : ''}
+                  onClick={() => {
+                    onUpdateLink(activeLink.id, { style: { pattern: p.pattern } })
+                    setPopover(null)
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {popover === 'markers' && (
+            <div className="ctx-popover" role="menu" aria-label="Quick marker options">
+              {QUICK_MARKERS.map(m => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="menuitem"
+                  className={activeLink.style.startMarker === m.startMarker && activeLink.style.endMarker === m.endMarker ? 'chosen' : ''}
+                  onClick={() => {
+                    onUpdateLink(activeLink.id, {
+                      style: { startMarker: m.startMarker, endMarker: m.endMarker },
+                      semantics: {
+                        direction: m.startMarker !== 'none' && m.endMarker !== 'none'
+                          ? 'bidirectional'
+                          : m.startMarker === 'none' && m.endMarker === 'none'
+                            ? 'undirected'
+                            : 'forward',
+                      },
+                    })
+                    setPopover(null)
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {popover === 'more' && (
+            <div className="ctx-popover" role="menu" aria-label="Connection actions">
+              {onEditPath && (
+                <button type="button" role="menuitem" onClick={() => { onEditPath(activeLink.id); setPopover(null) }}>
+                  <Route size={13} /> Edit path
+                </button>
+              )}
+              <button type="button" role="menuitem" onClick={() => { onReverseLink(activeLink.id, true); setPopover(null) }}>
+                <ArrowLeftRight size={13} /> Swap endpoints only
+              </button>
+              <button type="button" role="menuitem" className="danger" onClick={() => { onDelete([activeLink.id]); setPopover(null) }}>
+                <Trash2 size={13} /> Delete
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {!activeLink && single && single.kind === 'mindmap' && (
+        <>
+          <button
+            type="button"
+            className="ctx-action"
+            aria-label="Add child"
+            title="Add child (Tab)"
+            onClick={() => { setPopover(null); onAddChild(single.id) }}
+          >
+            <GitBranchPlus size={14} /><span>Child</span>
+          </button>
+          <button
+            type="button"
+            className="ctx-action"
+            aria-label="Add sibling"
+            title="Add sibling (Enter)"
+            onClick={() => { setPopover(null); onAddSibling(single.id) }}
+          >
+            <span>Sibling</span>
+          </button>
+          <button
+            type="button"
+            className={`ctx-action ${popover === 'color' ? 'chosen' : ''}`}
+            aria-label="Tone and color"
+            title="Tone and color"
+            aria-expanded={popover === 'color'}
+            onClick={() => toggle('color')}
+          >
+            <Palette size={14} />
+          </button>
+          <button
+            type="button"
+            className="ctx-action"
+            aria-label="Notes"
+            title="Notes (M)"
+            onClick={() => { setPopover(null); onOpenNotes('node', single.id) }}
+          >
+            <StickyNote size={14} />
+          </button>
+          <button
+            type="button"
+            className={`ctx-action ${popover === 'more' ? 'chosen' : ''}`}
+            aria-label="More actions"
+            title="More actions"
+            aria-expanded={popover === 'more'}
+            onClick={() => toggle('more')}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+
+          {popover === 'color' && (
+            <div className="ctx-popover" role="menu" aria-label="Node tones">
+              {TONES.map(t => (
+                <button
+                  key={t.tone}
+                  type="button"
+                  role="menuitem"
+                  className={single.tone === t.tone && !single.color ? 'chosen' : ''}
+                  onClick={() => { onUpdateNodeTone(single.id, t.tone, null); setPopover(null) }}
+                >
+                  <span className="swatch-dot" style={{ background: t.color }} /> {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {popover === 'more' && (
+            <div className="ctx-popover" role="menu" aria-label="Node actions">
+              <button type="button" role="menuitem" onClick={() => { onStartConnect(single.id); setPopover(null) }}>
+                <Link2 size={13} /> Connect
+              </button>
+              <button type="button" role="menuitem" onClick={() => { onFocusEntity(single.id); setPopover(null) }}>
+                <Crosshair size={13} /> Focus neighbors
+              </button>
+              <button type="button" role="menuitem" onClick={() => { onLayoutSubtree(single.id); setPopover(null) }}>
+                <Workflow size={13} /> Layout subtree
+              </button>
+              <button type="button" role="menuitem" onClick={() => { onDuplicate([single.id], true); setPopover(null) }}>
+                <Copy size={13} /> Duplicate subtree
+              </button>
+              <button type="button" role="menuitem" className="danger" onClick={() => { onDelete([single.id]); setPopover(null) }}>
+                <Trash2 size={13} /> Delete
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {!activeLink && single && single.kind !== 'mindmap' && (
+        <>
+          {single.kind === 'shape' && (
+            <button
+              type="button"
+              className={`ctx-action ${popover === 'shape' ? 'chosen' : ''}`}
+              aria-label="Change shape kind"
+              title="Change shape kind"
+              aria-expanded={popover === 'shape'}
+              onClick={() => toggle('shape')}
+            >
+              <Shapes size={14} />
+            </button>
+          )}
+          {single.kind === 'icon' && (
+            <button
+              type="button"
+              className={`ctx-action ${popover === 'icon' ? 'chosen' : ''}`}
+              aria-label="Change icon"
+              title="Change icon"
+              aria-expanded={popover === 'icon'}
+              onClick={() => toggle('icon')}
+            >
+              <Sparkles size={14} />
+            </button>
+          )}
+          {caps?.styleEditable && (
+            <button
+              type="button"
+              className={`ctx-action ${popover === 'color' ? 'chosen' : ''}`}
+              aria-label="Quick style"
+              title="Quick style"
+              aria-expanded={popover === 'color'}
+              onClick={() => toggle('color')}
+            >
+              <Palette size={14} />
+            </button>
+          )}
+          {caps?.connectable && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Connect from selection"
+              title="Connect from selection"
+              onClick={() => { setPopover(null); onStartConnect(single.id) }}
+            >
+              <Link2 size={14} />
+            </button>
+          )}
+          {single.kind === 'line' && (
+            <button
+              type="button"
+              className={`ctx-action ${popover === 'pattern' ? 'chosen' : ''}`}
+              aria-label="Line style"
+              title="Line style"
+              aria-expanded={popover === 'pattern'}
+              onClick={() => toggle('pattern')}
+            >
+              <span>{single.style.pattern}</span>
+            </button>
+          )}
+          {single.kind !== 'freehand' && (
+            <button
+              type="button"
+              className={`ctx-action ${inspectorOpen ? 'chosen' : ''}`}
+              aria-label="Inspect properties"
+              title="Inspector (I)"
+              onClick={() => { setPopover(null); onToggleInspector() }}
+            >
+              <SlidersHorizontal size={14} />
+            </button>
+          )}
+          {single.kind === 'freehand' && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Duplicate"
+              title="Duplicate"
+              onClick={() => onDuplicate([single.id], false)}
+            >
+              <Copy size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`ctx-action ${popover === 'more' ? 'chosen' : ''}`}
+            aria-label="More actions"
+            title="More actions"
+            aria-expanded={popover === 'more'}
+            onClick={() => toggle('more')}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+
+          {popover === 'shape' && single.kind === 'shape' && (
+            <div className="ctx-popover" role="menu" aria-label="Shape options">
+              {SHAPE_OPTIONS.map(opt => (
+                <button
+                  key={opt.kind}
+                  type="button"
+                  role="menuitem"
+                  className={single.shape === opt.kind ? 'chosen' : ''}
+                  onClick={() => {
+                    onUpdateEntity(single.id, { kind: 'shape', shape: opt.kind })
+                    setPopover(null)
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {popover === 'icon' && single.kind === 'icon' && (
+            <div className="ctx-popover ctx-icon-grid" role="menu" aria-label="Quick icon options">
+              {ICON_NAMES.slice(0, 12).map((name: IconName) => {
+                const IconComp = ICONS[name]
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    role="menuitem"
+                    aria-label={name}
+                    className={single.icon === name ? 'chosen' : ''}
+                    onClick={() => {
+                      onUpdateEntity(single.id, { kind: 'icon', icon: name })
+                      setPopover(null)
+                    }}
+                  >
+                    <IconComp size={15} />
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {popover === 'color' && (
+            <div className="ctx-popover ctx-swatches" role="menu" aria-label="Quick color options">
+              {(single.kind === 'shape' || single.kind === 'container' || single.kind === 'sticky') && (
+                <div className="swatch-row">
+                  {QUICK_PALETTE.map(hex => (
+                    <button
+                      key={`fill-${hex}`}
+                      type="button"
+                      className="swatch-btn"
+                      aria-label={`Fill ${hex}`}
+                      style={{ background: hex }}
+                      onClick={() => {
+                        if (single.kind === 'sticky') {
+                          onUpdateEntity(single.id, { kind: 'sticky', style: { backgroundColor: hex } })
+                        } else if (single.kind === 'shape') {
+                          onUpdateEntity(single.id, { kind: 'shape', style: { fill: hex } })
+                        } else if (single.kind === 'container') {
+                          onUpdateEntity(single.id, { kind: 'container', style: { fill: hex } })
+                        }
+                        setPopover(null)
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="swatch-row">
+                {QUICK_STROKES.map(hex => (
+                  <button
+                    key={`accent-${hex}`}
+                    type="button"
+                    className="swatch-btn"
+                    aria-label={`Accent ${hex}`}
+                    style={{ background: hex }}
+                    onClick={() => {
+                      if (single.kind === 'shape') {
+                        onUpdateEntity(single.id, { kind: 'shape', style: { borderColor: hex } })
+                      } else if (single.kind === 'container') {
+                        onUpdateEntity(single.id, { kind: 'container', style: { borderColor: hex } })
+                      } else if (single.kind === 'text') {
+                        onUpdateEntity(single.id, { kind: 'text', style: { textColor: hex } })
+                      } else if (single.kind === 'sticky') {
+                        onUpdateEntity(single.id, { kind: 'sticky', style: { textColor: hex } })
+                      } else if (single.kind === 'icon') {
+                        onUpdateEntity(single.id, { kind: 'icon', color: hex })
+                      } else if (single.kind === 'line') {
+                        onUpdateEntity(single.id, { kind: 'line', style: { color: hex } })
+                      }
+                      setPopover(null)
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {popover === 'pattern' && single.kind === 'line' && (
+            <div className="ctx-popover" role="menu" aria-label="Line pattern options">
+              {PATTERNS.map(p => (
+                <button
+                  key={p.pattern}
+                  type="button"
+                  role="menuitem"
+                  className={single.style.pattern === p.pattern ? 'chosen' : ''}
+                  onClick={() => {
+                    onUpdateEntity(single.id, { kind: 'line', style: { pattern: p.pattern } })
+                    setPopover(null)
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {popover === 'more' && (
+            <div className="ctx-popover" role="menu" aria-label="Selection secondary actions">
+              {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'icon' || single.kind === 'container') && (
+                <button type="button" role="menuitem" onClick={() => { onOpenNotes('node', single.id); setPopover(null) }}>
+                  <StickyNote size={13} /> Notes
+                </button>
+              )}
+              {caps?.connectable && (
+                <button type="button" role="menuitem" onClick={() => { onFocusEntity(single.id); setPopover(null) }}>
+                  <Crosshair size={13} /> Focus neighbors
+                </button>
+              )}
+              {single.kind !== 'freehand' && (
+                <button type="button" role="menuitem" onClick={() => { onDuplicate([single.id], false); setPopover(null) }}>
+                  <Copy size={13} /> Duplicate
+                </button>
+              )}
+              <button type="button" role="menuitem" className="danger" onClick={() => { onDelete([single.id]); setPopover(null) }}>
+                <Trash2 size={13} /> Delete
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {!activeLink && multi && (
+        <>
+          <span className="ctx-count">{selectedEntities.length} selected</span>
+          <span className="divider" />
+          <button
+            type="button"
+            className="ctx-action"
+            aria-label="Duplicate selection"
+            title="Duplicate (Ctrl/⌘+D)"
+            onClick={() => onDuplicate(selectedEntities.map(e => e.id), true)}
+          >
+            <Copy size={14} /><span>Duplicate</span>
+          </button>
+          <button
+            type="button"
+            className="ctx-action danger"
+            aria-label="Delete selection"
+            title="Delete"
+            onClick={() => onDelete(selectedEntities.map(e => e.id))}
+          >
+            <Trash2 size={14} /><span>Delete</span>
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
