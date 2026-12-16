@@ -1,17 +1,22 @@
 import { z } from 'zod'
 import {
   DEFAULT_BOARD_TITLE, MAX_DOCUMENT_BYTES,
-  connectionSchema, createMetadata, defaultStyle, documentSchema, geometrySchema,
-  hexColorSchema, hierarchy, linkStyleSchema, mapZodIssues, metadataSchema,
-  neighborhood, nodeSchema, pointSchema, validateBoard, viewportSchema,
+  canonicalJson, computeBoardFingerprint, connectionSchema, createMetadata,
+  defaultStyle, documentSchema, geometrySchema, hexColorSchema, hierarchy,
+  linkStyleSchema, mapZodIssues, metadataSchema, neighborhood, nodeSchema,
+  pointSchema, validateBoard, viewportSchema,
   type Board, type DocumentMetadata, type DocumentSnapshot, type Link,
   type Point, type ValidationIssue, type Viewport,
 } from './domain.ts'
+import type { InteractionKind, PreparedTransaction } from './command-types.ts'
 import type { DocumentState } from './editor-state.ts'
 import type { Direction, LayoutPlan, LayoutProvider, LayoutRequest } from './layout.ts'
 import type { Box } from './routing.ts'
 import { BoxIndex } from './spatial.ts'
+import { commitTransaction, prepareTransaction } from './transactions.ts'
 import { enclosing } from './viewport.ts'
+
+export { canonicalJson, computeBoardFingerprint }
 
 const CARD_SIZE = { width: 178, height: 48 }
 const DEFAULT_SPACING = 45
@@ -159,6 +164,7 @@ export interface PreparedImport {
   baseEditorRevision: string
   nextState: DocumentState
   nextViewport?: Viewport
+  transaction: PreparedTransaction
   summary: {
     addedNodes: number
     addedConnections: number
@@ -170,36 +176,6 @@ export interface PreparedImport {
     usedFallbackLayout: boolean
   }
   warnings: ImportWarning[]
-}
-
-/**
- * Deterministic canonical JSON serialization for SHA-256 content fingerprinting:
- * - Object keys are sorted lexicographically and `undefined` properties are omitted.
- * - Array order is preserved (including node and structural sibling connection order).
- * - Negative zero (`-0`) is normalized to `0`.
- */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return JSON.stringify(value)
-  }
-  if (typeof value === 'number') {
-    return Object.is(value, -0) ? '0' : JSON.stringify(value)
-  }
-  if (Array.isArray(value)) {
-    return '[' + value.map(item => (item === undefined ? 'null' : canonicalJson(item))).join(',') + ']'
-  }
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>
-    const keys = Object.keys(obj).filter(key => obj[key] !== undefined).sort()
-    return '{' + keys.map(key => `${JSON.stringify(key)}:${canonicalJson(obj[key])}`).join(',') + '}'
-  }
-  throw new TypeError(`Cannot canonicalize value of type ${typeof value}`)
-}
-
-export async function computeBoardFingerprint(board: Board): Promise<string> {
-  const bytes = new TextEncoder().encode(canonicalJson(board))
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
 }
 
 export async function exportDocument(snapshot: DocumentSnapshot): Promise<FullDocumentExport> {
@@ -897,6 +873,32 @@ export async function prepareImport(
       options.mode === 'append'
         ? { ...options.current.metadata, updatedAt: now }
         : createMetadata(compiled.title ?? 'Imported diagram')
+    const baseSnapshot: DocumentSnapshot & { editorRevision: string } = {
+      ...options.current,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      editorRevision: options.baseEditorRevision,
+    }
+    const txCommand = options.mode === 'replace'
+      ? { type: 'replaceDocument' as const, state: { board: compiled.board, metadata: nextMeta } }
+      : {
+          type: 'appendDocument' as const,
+          additions: {
+            nodes: compiled.board.nodes.slice(options.current.board.nodes.length),
+            connections: compiled.board.connections.slice(options.current.board.connections.length),
+            strokes: compiled.board.strokes.slice(options.current.board.strokes.length),
+            collapsed: compiled.board.collapsed.slice(options.current.board.collapsed.length),
+            openNotes: compiled.board.openNotes.slice(options.current.board.openNotes.length),
+          },
+        }
+    const preparedTx = await prepareTransaction(baseSnapshot, {
+      actor: 'import',
+      commands: [txCommand],
+      requiresBackup: options.mode === 'replace',
+      warnings: compiled.warnings.map(w => w.message),
+    })
+    if (!preparedTx.ok) {
+      return { ok: false, issues: preparedTx.issues.map(({ code, path, entityId, message }) => ({ code: code as ValidationIssue['code'], path, entityId, message })) }
+    }
 
     return {
       ok: true,
@@ -906,6 +908,7 @@ export async function prepareImport(
         baseDocumentId: options.current.metadata.id,
         baseEditorRevision: options.baseEditorRevision,
         nextState: { board: compiled.board, metadata: nextMeta },
+        transaction: preparedTx.prepared,
         summary: {
           addedNodes: options.mode === 'append'
             ? compiled.board.nodes.length - options.current.board.nodes.length
@@ -983,6 +986,19 @@ export async function prepareImport(
     const nextMeta = importedMetadata
       ? { ...importedMetadata }
       : createMetadata(DEFAULT_BOARD_TITLE)
+    const preparedTx = await prepareTransaction(
+      { ...options.current, viewport: { x: 0, y: 0, zoom: 1 }, editorRevision: options.baseEditorRevision },
+      {
+        actor: 'import',
+        commands: [{ type: 'replaceDocument', state: { board: importedBoard, metadata: nextMeta } }],
+        nextViewport: importedViewport,
+        requiresBackup: true,
+        warnings: warnings.map(w => w.message),
+      },
+    )
+    if (!preparedTx.ok) {
+      return { ok: false, issues: preparedTx.issues.map(({ code, path, entityId, message }) => ({ code: code as ValidationIssue['code'], path, entityId, message })) }
+    }
     return {
       ok: true,
       prepared: {
@@ -992,6 +1008,7 @@ export async function prepareImport(
         baseEditorRevision: options.baseEditorRevision,
         nextState: { board: importedBoard, metadata: nextMeta },
         nextViewport: importedViewport,
+        transaction: preparedTx.prepared,
         summary: {
           addedNodes: importedBoard.nodes.length,
           addedConnections: importedBoard.connections.length,
@@ -1037,41 +1054,55 @@ export async function prepareImport(
   }
 
   const shift = findNonOverlappingOffset(boardBoxes(existing), boardBoxes(importedBoard))
-  const nextNodes = [
-    ...existing.nodes,
-    ...importedBoard.nodes.map(node => ({
-      ...node,
-      id: idMap.get(node.id)!,
-      position: { x: node.position.x + shift.x, y: node.position.y + shift.y },
-    })),
-  ]
-  const nextStrokes = [
-    ...existing.strokes,
-    ...importedBoard.strokes.map(stroke => ({
-      ...stroke,
-      id: idMap.get(stroke.id)!,
-      position: { x: stroke.position.x + shift.x, y: stroke.position.y + shift.y },
-    })),
-  ]
-  const nextConnections = [
-    ...existing.connections,
-    ...importedBoard.connections.map(edge => ({
-      ...edge,
-      id: idMap.get(edge.id)!,
-      source: idMap.get(edge.source)!,
-      target: idMap.get(edge.target)!,
-    })),
-  ]
-  const merged: Board = {
-    version: 2,
-    nodes: nextNodes,
-    connections: nextConnections,
-    strokes: nextStrokes,
-    collapsed: [...existing.collapsed, ...importedBoard.collapsed.map(id => idMap.get(id)!)],
-    openNotes: [...existing.openNotes, ...importedBoard.openNotes.map(id => idMap.get(id)!)],
+  const addedNodes = importedBoard.nodes.map(node => ({
+    ...node,
+    id: idMap.get(node.id)!,
+    position: { x: node.position.x + shift.x, y: node.position.y + shift.y },
+  }))
+  const addedStrokes = importedBoard.strokes.map(stroke => ({
+    ...stroke,
+    id: idMap.get(stroke.id)!,
+    position: { x: stroke.position.x + shift.x, y: stroke.position.y + shift.y },
+  }))
+  const addedConnections = importedBoard.connections.map(edge => ({
+    ...edge,
+    id: idMap.get(edge.id)!,
+    source: idMap.get(edge.source)!,
+    target: idMap.get(edge.target)!,
+  }))
+  const addedCollapsed = importedBoard.collapsed.map(id => idMap.get(id)!)
+  const addedOpenNotes = importedBoard.openNotes.map(id => idMap.get(id)!)
+  const nextState: DocumentState = {
+    board: {
+      version: 2,
+      nodes: [...existing.nodes, ...addedNodes],
+      connections: [...existing.connections, ...addedConnections],
+      strokes: [...existing.strokes, ...addedStrokes],
+      collapsed: [...existing.collapsed, ...addedCollapsed],
+      openNotes: [...existing.openNotes, ...addedOpenNotes],
+    },
+    metadata: { ...options.current.metadata, updatedAt: now },
   }
-  const validatedMerged = validateBoard(merged)
-  if (!validatedMerged.ok) return validatedMerged
+  const preparedTx = await prepareTransaction(
+    { ...options.current, viewport: { x: 0, y: 0, zoom: 1 }, editorRevision: options.baseEditorRevision },
+    {
+      actor: 'import',
+      commands: [{
+        type: 'appendDocument',
+        additions: {
+          nodes: addedNodes,
+          connections: addedConnections,
+          strokes: addedStrokes,
+          collapsed: addedCollapsed,
+          openNotes: addedOpenNotes,
+        },
+      }],
+      warnings: warnings.map(w => w.message),
+    },
+  )
+  if (!preparedTx.ok) {
+    return { ok: false, issues: preparedTx.issues.map(({ code, path, entityId, message }) => ({ code: code as ValidationIssue['code'], path, entityId, message })) }
+  }
 
   return {
     ok: true,
@@ -1081,16 +1112,17 @@ export async function prepareImport(
       baseDocumentId: options.current.metadata.id,
       baseEditorRevision: options.baseEditorRevision,
       nextState: {
-        board: validatedMerged.board,
-        metadata: { ...options.current.metadata, updatedAt: now },
+        board: nextState.board,
+        metadata: nextState.metadata,
       },
+      transaction: preparedTx.prepared,
       summary: {
         addedNodes: importedBoard.nodes.length,
         addedConnections: importedBoard.connections.length,
         addedStrokes: importedBoard.strokes.length,
-        totalNodes: validatedMerged.board.nodes.length,
-        totalConnections: validatedMerged.board.connections.length,
-        totalStrokes: validatedMerged.board.strokes.length,
+        totalNodes: nextState.board.nodes.length,
+        totalConnections: nextState.board.connections.length,
+        totalStrokes: nextState.board.strokes.length,
         remappedIds,
         usedFallbackLayout: false,
       },
@@ -1102,54 +1134,45 @@ export async function prepareImport(
 export async function executeImportCommit(
   prepared: PreparedImport,
   deps: {
-    getCurrent: () => { documentId: string; editorRevision: string; snapshot: DocumentSnapshot }
+    getCurrent: () => {
+      documentId: string
+      editorRevision: string
+      activeInteraction?: InteractionKind | null
+      snapshot: DocumentSnapshot
+    }
     backupBeforeReplace: (snapshot: DocumentSnapshot) => Promise<void>
-    commit: (expectedDocumentId: string, expectedEditorRevision: string, next: DocumentState, viewport?: Viewport) => boolean
+    commit: (
+      expectedDocumentId: string,
+      expectedEditorRevision: string,
+      next: DocumentState,
+      viewport?: Viewport,
+      options?: { allowDuringInteraction?: boolean; isNoOp?: boolean },
+    ) => { ok: true; editorRevision: string } | { ok: false; code: 'revision_conflict' | 'interaction_active' } | boolean
   },
 ): Promise<{ ok: true } | { ok: false; issue: ValidationIssue }> {
-  const current = deps.getCurrent()
-  if (current.documentId !== prepared.baseDocumentId || current.editorRevision !== prepared.baseEditorRevision) {
-    return {
-      ok: false,
-      issue: {
-        code: 'revision_conflict',
-        path: 'revision',
-        message: 'The active document changed while previewing. Refresh the preview before importing.',
-      },
-    }
-  }
-
-  const revalidated = validateBoard(prepared.nextState.board)
-  if (!revalidated.ok) return { ok: false, issue: revalidated.issues[0] }
-
-  if (prepared.mode === 'replace') {
-    try {
-      await deps.backupBeforeReplace(current.snapshot)
-    } catch (error) {
-      return {
-        ok: false,
-        issue: {
-          code: 'schema_error',
-          path: 'backup',
-          message: `Replacement aborted because backup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
-        },
+  const result = await commitTransaction(prepared.transaction, {
+    getCurrent: () => {
+      const current = deps.getCurrent()
+      return { ...current, activeInteraction: current.activeInteraction ?? null }
+    },
+    backupBeforeReplace: deps.backupBeforeReplace,
+    commit: (docId, rev, next, vp, opts) => {
+      const res = deps.commit(docId, rev, next, vp, opts)
+      if (typeof res === 'boolean') {
+        return res ? { ok: true, editorRevision: rev } : { ok: false, code: 'revision_conflict' }
       }
-    }
-  }
-
-  const committed = deps.commit(
-    prepared.baseDocumentId,
-    prepared.baseEditorRevision,
-    { board: revalidated.board, metadata: prepared.nextState.metadata },
-    prepared.nextViewport,
-  )
-  if (!committed) {
+      return res
+    },
+  })
+  if (!result.ok) {
+    const first = result.issues[0]
     return {
       ok: false,
       issue: {
-        code: 'revision_conflict',
-        path: 'revision',
-        message: 'The active document changed during import preparation. Refresh the preview and try again.',
+        code: (first.code === 'backup_failed' ? 'schema_error' : first.code) as ValidationIssue['code'],
+        path: first.path,
+        entityId: first.entityId,
+        message: first.message,
       },
     }
   }
