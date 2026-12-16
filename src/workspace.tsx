@@ -528,11 +528,35 @@ function BoardView({ initial }: { initial: Initial }) {
     }]
   }), [board.entities, graph])
 
-  const fit = () => {
+  const fitBoundsBox = (boundsBox: { x: number; y: number; width: number; height: number } | undefined) => {
     const size = section.current?.getBoundingClientRect()
-    if (scene.bounds && size && size.width && size.height) {
-      void flow.setViewport(getViewportForBounds(scene.bounds, size.width, size.height, .2, 1, .18))
+    if (!boundsBox || !size || !size.width || !size.height) return
+    const leftInset = Math.min(76, size.width * 0.12)
+    const rightInset = inspector && (activeLink || activePrimitive) ? Math.min(308, size.width * 0.3) : 20
+    const topInset = 20
+    const bottomInset = 64
+    const safeW = Math.max(240, size.width - leftInset - rightInset)
+    const safeH = Math.max(180, size.height - topInset - bottomInset)
+    const nextVp = getViewportForBounds(boundsBox, safeW, safeH, 0.2, 1.0, 0.08)
+    void flow.setViewport({
+      x: nextVp.x + leftInset,
+      y: nextVp.y + topInset,
+      zoom: nextVp.zoom,
+    })
+  }
+  const fit = () => fitBoundsBox(scene.bounds)
+  const fitSelection = () => {
+    const boxes = selected
+      .map(id => graph.entities.get(id))
+      .filter((e): e is VisualEntity => !!e)
+      .map(e => getEntityBounds(e, sizes().get(e.id) ?? cardSize))
+    if (!boxes.length) return
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const b of boxes) {
+      minX = Math.min(minX, b.x); minY = Math.min(minY, b.y)
+      maxX = Math.max(maxX, b.x + b.width); maxY = Math.max(maxY, b.y + b.height)
     }
+    fitBoundsBox({ x: minX, y: minY, width: maxX - minX, height: maxY - minY })
   }
   const [pickEdge] = useState(() => (id: string) => {
     section.current?.focus()
@@ -855,29 +879,29 @@ function BoardView({ initial }: { initial: Initial }) {
     if (link) {
       const proxy = model.routes.get(link.id)?.proxy
       return [
-        { label: 'Edit relationship', run: () => selectEdge(link.id) },
+        { label: 'Inspect relationship', run: () => selectEdge(link.id, true) },
         { label: 'Notes', shortcut: 'notes', run: () => openNotes('edge', link.id) },
         { label: 'Focus endpoints', run: () => set({ focus: { kind: 'edge', id: link.id }, selected: [], inspector: false }) },
         ...(!proxy ? [
-          { label: 'Edit path', run: () => editPath(link.id) },
+          { label: 'Edit path', dividerBefore: true, run: () => editPath(link.id) },
           { label: 'Add waypoint', run: () => waypoint(link.id, 'add', menu.point) },
           ...(menu.waypoint === undefined ? [] : [{ label: 'Remove waypoint', run: () => waypoint(link.id, menu.waypoint!) }]),
           ...(link.geometry ? [{ label: 'Reset routing', run: () => editLink(link.id, { geometry: undefined }) }] : []),
         ] : []),
-        { label: 'Reverse direction', run: () => reverse(link.id) },
+        { label: 'Reverse direction', dividerBefore: true, run: () => reverse(link.id) },
         { label: 'Reconnect source', run: () => startTarget('source', link.id) },
         { label: 'Reconnect target', run: () => startTarget('target', link.id) },
-        { label: 'Delete relationship', shortcut: 'delete', run: () => requestDelete([link.id]) },
+        { label: 'Delete relationship', dividerBefore: true, shortcut: 'delete', run: () => requestDelete([link.id]) },
       ]
     }
     const id = menu.node
     if (!id) return [
       { label: 'Add root node', shortcut: 'create', run: () => newNode(menu.point) },
       ...(clipboard.current ? [{ label: 'Paste', shortcut: 'paste' as const, run: () => pasteNodes(menu.point) }] : []),
-      { label: 'Select all', shortcut: 'selectAll', run: selectAll },
+      { label: 'Select all', dividerBefore: true, shortcut: 'selectAll', run: selectAll },
       { label: 'Auto layout entire canvas', shortcut: 'layout', run: () => openLayout('all', []) },
       { label: 'Fit canvas', run: fit },
-      { label: 'Import / Export JSON', run: () => setDialog({ kind: 'exchange', tab: 'import' }) },
+      { label: 'Import / Export JSON', dividerBefore: true, run: () => setDialog({ kind: 'exchange', tab: 'import' }) },
       { label: 'Apply Patch JSON', run: () => setDialog({ kind: 'exchange', tab: 'patch' }) },
       { label: 'Rename board', run: () => setDialog({ kind: 'boardTitle' }) },
     ]
@@ -891,10 +915,10 @@ function BoardView({ initial }: { initial: Initial }) {
       ...(mindmap ? [
         { label: 'Add child', shortcut: 'child' as const, run: () => newNode(undefined, id) },
         { label: 'Add sibling', shortcut: 'sibling' as const, run: () => newNode(undefined, id, true) },
-        { label: 'Rename', shortcut: 'rename' as const, run: () => setDialog({ kind: 'name', id }) },
+        { label: 'Rename', dividerBefore: true, shortcut: 'rename' as const, run: () => setDialog({ kind: 'name', id }) },
         { label: 'Notes', shortcut: 'notes' as const, run: () => openNotes('node', id) },
         { label: 'Change node color', run: () => setDialog({ kind: 'color', id }) },
-        ...(mindmapNodes.some(node => canReparent(board, id, node.id)) ? [{ label: 'Move to parent', run: () => startTarget('reparent', id) }] : []),
+        ...(mindmapNodes.some(node => canReparent(board, id, node.id)) ? [{ label: 'Move to parent', dividerBefore: true, run: () => startTarget('reparent', id) }] : []),
         ...(graph.parents.has(id) ? [{ label: 'Detach subtree', run: () => { dispatchCommand({ type: 'reparentNode', id, parent: null }) } }] : []),
         ...(graph.children.get(id)?.length ? [
           { label: board.collapsed.includes(id) ? 'Expand subtree' : 'Collapse subtree', run: () => toggleBranch(id) },
@@ -902,22 +926,24 @@ function BoardView({ initial }: { initial: Initial }) {
         ] : []),
         ...(ordered.indexOf(id) > 0 ? [{ label: 'Move earlier among siblings', run: () => { dispatchCommand({ type: 'reorderChild', id, direction: -1 }) } }] : []),
         ...(ordered.indexOf(id) >= 0 && ordered.indexOf(id) < ordered.length - 1 ? [{ label: 'Move later among siblings', run: () => { dispatchCommand({ type: 'reorderChild', id, direction: 1 }) } }] : []),
-        { label: 'Focus neighbors', shortcut: 'focus' as const, run: () => focusNode(id) },
+        { label: 'Focus neighbors', dividerBefore: true, shortcut: 'focus' as const, run: () => focusNode(id) },
+        { label: 'Fit selection', run: fitSelection },
         { label: 'Auto layout subtree', shortcut: 'layout' as const, run: () => openLayout('subtree', [id]) },
       ] : entity && entity.kind !== 'freehand' ? [
-        { label: 'Inspect properties', run: () => set({ selected: [id], focus: null, inspector: true }) },
+        { label: 'Inspect properties', shortcut: 'inspect' as const, run: () => set({ selected: [id], focus: null, inspector: true }) },
         { label: 'Edit text', shortcut: 'rename' as const, run: () => setDialog({ kind: 'name', id }) },
         ...(entity.kind !== 'text' && entity.kind !== 'line' ? [
           { label: 'Notes', shortcut: 'notes' as const, run: () => openNotes('node', id) },
         ] : []),
-        { label: 'Focus neighbors', shortcut: 'focus' as const, run: () => focusNode(id) },
+        { label: 'Focus neighbors', dividerBefore: true, shortcut: 'focus' as const, run: () => focusNode(id) },
+        { label: 'Fit selection', run: fitSelection },
       ] : []),
-      { label: 'Copy', shortcut: 'copy', run: () => { clipboard.current = fragment(board, ids) } },
+      { label: 'Copy', dividerBefore: true, shortcut: 'copy', run: () => { clipboard.current = fragment(board, ids) } },
       { label: 'Copy context JSON', run: () => setDialog({ kind: 'exchange', tab: 'context', contextIds: ids }) },
       { label: 'Duplicate', shortcut: 'duplicate', run: () => duplicate(ids) },
-      ...(canAlign ? [{ label: 'Align left', run: () => align(ids) }] : []),
+      ...(canAlign ? [{ label: 'Align left', dividerBefore: true, run: () => align(ids) }] : []),
       ...(alignLayoutIds.length > 1 ? [{ label: 'Auto layout selection', shortcut: 'layout' as const, run: () => openLayout('selection', alignLayoutIds) }] : []),
-      { label: 'Delete', shortcut: 'delete', run: () => requestDelete(ids) },
+      { label: 'Delete', dividerBefore: true, shortcut: 'delete', run: () => requestDelete(ids) },
     ]
   }
 
@@ -1202,8 +1228,14 @@ function BoardView({ initial }: { initial: Initial }) {
           openNotes={() => openNotes('node', activePrimitive.id)}
         />
       )}
+      {board.entities.length === 0 && (
+        <div className="empty-board-hint" role="note" aria-label="Empty canvas guide">
+          <strong>Blank visual canvas</strong>
+          <p>Use the left rail or shortcuts: <code>N</code> mindmap node · <code>R</code> shape · <code>T</code> text · <code>S</code> sticky · <code>G</code> frame · <code>P</code> draw.</p>
+        </div>
+      )}
       {help && <aside className="help"><button className="icon" aria-label="Close help" onClick={() => setHelp(false)}><X size={16} /></button>
-        <strong>Canvas shortcuts</strong><p>V Select · H Pan · C Connect · P Draw · R Shape · T Text · S Sticky · A Line · N Node · L Layout · F Focus · M Notes</p>
+        <strong>Canvas shortcuts</strong><p>V Select · H Pan · C Connect · P Draw · R Shape · T Text · S Sticky · G Frame · A Line · N Node · I Inspect · L Layout · F Focus · M Notes</p>
         <p>Right-click to edit. Hold Space to pan. Ctrl / ⌘ + click focuses one hop.</p><button onClick={() => void downloadRecovery()}>Download board and recovery copies</button></aside>}
     </section>
     <footer><span role="status"><AudioLines size={14} />{notice || (routing ? 'Drag the path handles · right-click to edit waypoints' :

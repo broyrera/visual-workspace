@@ -40,13 +40,14 @@ const EdgeItem = memo(function EdgeItem({
       event.preventDefault(); select(edge.id)
     }}>
     {edge.type === 'hierarchy'
-      ? <HierarchyLine edge={edge} showLabel={showLabel || hovered} />
+      ? <HierarchyLine edge={edge} showLabel={showLabel} hovered={hovered} />
       : <Relationship
           id={edge.id}
           data={edge.data}
           markerStart={startMarkerId ? `url(#${startMarkerId})` : undefined}
           markerEnd={endMarkerId ? `url(#${endMarkerId})` : undefined}
-          showLabel={showLabel || hovered}
+          showLabel={showLabel}
+          hovered={hovered}
         />}
   </g>
 })

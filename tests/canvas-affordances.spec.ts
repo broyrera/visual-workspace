@@ -40,6 +40,7 @@ test('hover actions, direct parent connection, node color and child labels', asy
   expect(edge.source).toBe('storage')
   expect(moved.entities.find(item => item.id === node.id)?.position).toEqual(node.position)
 
+  await page.locator(`.scene-edge[data-id="${edge.id}"]`).hover()
   await page.locator(`.hierarchy-label[data-relation="${edge.id}"]`).click()
   await page.getByLabel('Label', { exact: true }).fill('Research notes')
   await page.getByRole('button', { name: 'Save label' }).click()

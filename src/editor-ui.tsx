@@ -3,7 +3,7 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import { hint, type Shortcut } from './shortcuts'
 import type { Direction, LayoutScope } from './layout'
 
-export type MenuAction = { label: string; run: () => void; shortcut?: Shortcut }
+export type MenuAction = { label: string; run: () => void; shortcut?: Shortcut; dividerBefore?: boolean }
 
 export function CanvasMenu({ children, actions, capture }: {
   children: ReactNode; actions: MenuAction[]; capture: (target: Element, x: number, y: number) => void
@@ -32,9 +32,14 @@ export function CanvasMenu({ children, actions, capture }: {
     <ContextMenu.Trigger ref={trigger} aria-hidden hidden />
     <ContextMenu.Portal>
       <ContextMenu.Content className="context-menu" collisionPadding={8} aria-label="Canvas actions">
-        {actions.map(({ label, run, shortcut }) => <ContextMenu.Item className="context-item" key={label} onSelect={run}>
-          {label}{shortcut && <kbd>{hint(shortcut)}</kbd>}
-        </ContextMenu.Item>)}
+        {actions.map(({ label, run, shortcut, dividerBefore }) => (
+          <div key={label}>
+            {dividerBefore && <ContextMenu.Separator className="context-sep" />}
+            <ContextMenu.Item className="context-item" onSelect={run}>
+              {label}{shortcut && <kbd>{hint(shortcut)}</kbd>}
+            </ContextMenu.Item>
+          </div>
+        ))}
       </ContextMenu.Content>
     </ContextMenu.Portal>
   </ContextMenu.Root>

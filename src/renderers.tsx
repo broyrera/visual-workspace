@@ -725,15 +725,26 @@ export function LineNode({ id, data, selected }: NodeProps<LineNodeData>) {
   </div>
 }
 
-export const HierarchyLine = memo(function HierarchyLine({ edge, showLabel }: { edge: HierarchyEdge; showLabel: boolean }) {
+export const HierarchyLine = memo(function HierarchyLine({
+  edge,
+  showLabel,
+  hovered = false,
+}: {
+  edge: HierarchyEdge
+  showLabel: boolean
+  hovered?: boolean
+}) {
   const data = edge.data!
   const { x, y } = data.label
+  const hasTitle = data.title.trim().length > 0
+  const visible = (showLabel && hasTitle) || hovered
   return <>
     <BaseEdge id={edge.id} path={data.path} style={edge.style} />
-    {showLabel && <EdgeLabelRenderer>
-      <button className="hierarchy-label nodrag nopan" data-relation={edge.id} aria-label={`Edit child link label: ${data.title || 'Child'}`}
+    {visible && <EdgeLabelRenderer>
+      <button className={`hierarchy-label nodrag nopan ${hasTitle ? '' : 'is-placeholder'}`} data-relation={edge.id}
+        aria-label={`Edit child link label: ${data.title || 'Add label'}`}
         style={{ transform: `translate(${x}px,${y}px) translate(-50%, -50%)`, opacity: edge.style?.opacity }}
-        onClick={data.edit}>{data.title || 'Child'}</button>
+        onClick={data.edit}>{data.title || '+ Label'}</button>
     </EdgeLabelRenderer>}
   </>
 })
@@ -752,8 +763,8 @@ export function InkNode({ data, selected }: NodeProps<Ink>) {
 
 type Grip = 'control' | 'label' | 'note' | number
 
-export const Relationship = memo(function Relationship({ id, data, markerStart, markerEnd, showLabel }: {
-  id: string; data: WorkspaceEdge['data']; markerStart?: string; markerEnd?: string; showLabel: boolean
+export const Relationship = memo(function Relationship({ id, data, markerStart, markerEnd, showLabel, hovered = false }: {
+  id: string; data: WorkspaceEdge['data']; markerStart?: string; markerEnd?: string; showLabel: boolean; hovered?: boolean
 }) {
   const flow = useReactFlow()
   const [draft, setDraft] = useState<Geometry>()
@@ -839,18 +850,20 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
       opacity,
     }} />
     <EdgeLabelRenderer>
-      {(showLabel || drag.current?.grip === 'label') && <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(route.label)}>
-        <button className={`edge-title ${focused ? 'edge-active' : ''}`} onClick={() => {
-          if (!suppressLabelClick.current) data.select()
-          suppressLabelClick.current = false
-        }}
-          style={{ '--accent': link.style.color } as CSSProperties}
-          title={data.proxy ? 'Relationship to a hidden node' : 'Drag to move label along the line'}
-          {...handlers('label', original.label)}>
-          {link.title || 'Relationship'}{data.proxy ? ' · proxy' : ''}
-        </button>
-      </div>}
-      {(showLabel || data.editing) && route.extraLabels.map(({ label, position }) => (
+      {((showLabel && link.title.trim().length > 0) || focused || hovered || drag.current?.grip === 'label') && (
+        <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(route.label)}>
+          <button className={`edge-title ${focused ? 'edge-active' : ''} ${link.title.trim() ? '' : 'is-placeholder'}`} onClick={() => {
+            if (!suppressLabelClick.current) data.select()
+            suppressLabelClick.current = false
+          }}
+            style={{ '--accent': link.style.color } as CSSProperties}
+            title={data.proxy ? 'Relationship to a hidden node' : 'Drag to move label along the line'}
+            {...handlers('label', original.label)}>
+            {link.title || 'Add label'}{data.proxy ? ' · proxy' : ''}
+          </button>
+        </div>
+      )}
+      {(showLabel || data.editing || hovered) && route.extraLabels.map(({ label, position }) => (
         <div
           key={label.id}
           data-relation={id}

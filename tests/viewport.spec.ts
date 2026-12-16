@@ -52,7 +52,7 @@ for (const routing of ['curve', 'elbow', 'self-loop', 'proxy'] as const) {
 
 test('minimap shows unmounted nodes, can navigate, and semantic detail preserves selection and collapse', async ({ page }) => {
   const entities = [node('Visible root', 350, 350), node('Visible child', 700, 350), node('Remote node', 8000, 350)]
-  const hierarchy = { ...seed.connections[0], id: 'h', source: 'Visible root', target: 'Visible child' }
+  const hierarchy = { ...seed.connections[0], id: 'h', source: 'Visible root', target: 'Visible child', title: 'Sub-branch' }
   await open(page, { ...vacuum, entities, connections: [hierarchy] }, { x: 40, y: 30, zoom: .35 })
   const region = page.getByRole('region', { name: 'Visual board' })
   await expect(region).toHaveAttribute('data-detail', 'overview')
