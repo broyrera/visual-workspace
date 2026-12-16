@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { detailAt, pathBounds, worldView, overlaps, VisibilityGrid } from './viewport.ts'
+
+const viewport = { x: 0, y: 0, width: 100, height: 100 }
+
+test('curve hull covers geometry entering the viewport when both endpoints are offscreen', () => {
+  assert.ok(pathBounds('M-300,0 C300 50 300 100 -300 100').some(box => overlaps(box, viewport)))
+  assert.ok(pathBounds('M -400 10 Q 800 40 -400 70').some(box => overlaps(box, viewport)))
+  assert.ok(pathBounds('M -600 -600 L -601 -400 L 80 40 L -600 550').some(box => overlaps(box, viewport)))
+  assert.ok(pathBounds('M -600 10 C-590 20 -500 50 -600 10').every(box => !overlaps(box, viewport)))
+  assert.ok(pathBounds('M -3.1e2 2e1 L 55 -4e-2').some(box => overlaps(box, viewport)))
+})
+
+test('viewport supports negative world coordinates and detail has a deadband', () => {
+  assert.deepEqual(worldView({ x: 80, y: 30, zoom: .25 }, 500, 300), { x: -320, y: -120, width: 2000, height: 1200 })
+  assert.equal(detailAt(.4, 'navigation'), 'navigation')
+  assert.equal(detailAt(.4, 'overview'), 'overview')
+  assert.equal(detailAt(.35, 'navigation'), 'overview')
+  assert.equal(detailAt(.85, 'navigation'), 'editing')
+  assert.equal(detailAt(.78, 'editing'), 'editing')
+  assert.equal(detailAt(.74, 'editing'), 'navigation')
+})
+
+test('viewport index combines independent label/note bounds, oversized drawings and updates', () => {
+  const grid = new VisibilityGrid()
+  grid.set('edge', [...pathBounds('M -600 10 L -500 10'), { x: 25, y: 25, width: 40, height: 16 }])
+  grid.set('note', [{ x: -400, y: 5, width: 10, height: 10 }, { x: 95, y: 40, width: 235, height: 180 }])
+  grid.set('drawing', [{ x: -50000, y: -100, width: 100000, height: 120 }])
+  assert.deepEqual(grid.query(viewport), new Set(['drawing', 'edge', 'note']))
+  grid.set('edge', pathBounds('M -600 10 L -500 10'))
+  grid.delete('note')
+  assert.deepEqual(grid.query(viewport), new Set(['drawing']))
+})

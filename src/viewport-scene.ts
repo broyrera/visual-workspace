@@ -1,0 +1,107 @@
+import { useLayoutEffect, useMemo, useState } from 'react'
+import { useStoreApi } from '@xyflow/react'
+import type { WorkspaceNode } from './renderers'
+import type { SceneEdge } from './edge-layer'
+import type { Viewport } from './domain'
+import type { Box } from './routing'
+import { contains, detailAt, enclosing, padBox, pathBounds, visibilityPolicy, worldView, VisibilityGrid, type Detail } from './viewport'
+
+type NodeBounds = { position: WorkspaceNode['position']; width: number; height: number; box: Box }
+type EdgeBounds = { path: string; points: Box[]; label?: Box; note?: Box; boxes: Box[] }
+const sameBox = (a?: Box, b?: Box) => a === b ||
+  (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
+
+class SceneIndex {
+  readonly nodeGrid = new VisibilityGrid()
+  readonly edgeGrid = new VisibilityGrid()
+  private nodes = new Map<string, NodeBounds>()
+  private edges = new Map<string, EdgeBounds>()
+
+  update(nodes: WorkspaceNode[], edges: SceneEdge[]) {
+    const nextNodes = new Map<string, NodeBounds>()
+    const nextEdges = new Map<string, EdgeBounds>()
+    for (const node of nodes) {
+      const previous = this.nodes.get(node.id)
+      const width = node.width ?? 0, height = node.height ?? 0
+      if (previous && previous.position === node.position && previous.width === width && previous.height === height) {
+        nextNodes.set(node.id, previous)
+        continue
+      }
+      const box = { ...node.position, width, height }
+      nextNodes.set(node.id, { position: node.position, width, height, box })
+      this.nodeGrid.set(node.id, [padBox(box, 64)])
+    }
+    for (const edge of edges) {
+      if (!edge.data) continue
+      const previous = this.edges.get(edge.id)
+      const path = edge.type === 'relationship' ? edge.data.computed.path : edge.data.path
+      const label = edge.type === 'relationship' ? edge.data.computed.label : edge.data.label
+      // Labels are centered. These bounds include the longest CSS-supported label and focus border.
+      const labelBox = { x: label.x - 84, y: label.y - 15, width: 168, height: 30 }
+      const note = edge.type === 'relationship' && edge.data.open ? edge.data.computed.note : undefined
+      const noteBox = note && { x: note.x - 119, y: note.y - 2, width: 238, height: 184 }
+      if (previous && previous.path === path && sameBox(previous.label, labelBox) && sameBox(previous.note, noteBox)) {
+        nextEdges.set(edge.id, previous)
+        continue
+      }
+      const points = previous && previous.path === path ? previous.points : pathBounds(path)
+      const boxes = [...points, labelBox, ...(noteBox ? [noteBox] : [])]
+      nextEdges.set(edge.id, { path, points, label: labelBox, note: noteBox, boxes })
+      this.edgeGrid.set(edge.id, boxes)
+    }
+    for (const id of this.nodes.keys()) if (!nextNodes.has(id)) this.nodeGrid.delete(id)
+    for (const id of this.edges.keys()) if (!nextEdges.has(id)) this.edgeGrid.delete(id)
+    this.nodes = nextNodes; this.edges = nextEdges
+  }
+}
+
+type Window = { rect: Box; guard: Box; zoom: number; detail: Detail }
+function makeWindow(viewport: Viewport, width: number, height: number, previous: Detail): Window {
+  const box = worldView(viewport, width, height)
+  return { rect: padBox(box, visibilityPolicy.overscan / viewport.zoom),
+    guard: padBox(box, visibilityPolicy.hysteresis / viewport.zoom), zoom: viewport.zoom,
+    detail: detailAt(viewport.zoom, previous) }
+}
+
+function useRetainedWindow(initial: Viewport) {
+  const store = useStoreApi<WorkspaceNode>()
+  const [window] = useState(() => makeWindow(initial, globalThis.innerWidth, globalThis.innerHeight, 'navigation'))
+  const [retained, setRetained] = useState(window)
+  useLayoutEffect(() => {
+    let current = window
+    const update = () => {
+      const { transform: [x, y, zoom], width, height } = store.getState()
+      if (width < 2 || height < 2) return
+      const next = { x, y, zoom }
+      if (contains(current.guard, worldView(next, width, height)) && zoom / current.zoom < 1.2 &&
+          detailAt(zoom, current.detail) === current.detail) return
+      current = makeWindow(next, width, height, current.detail)
+      setRetained(current)
+    }
+    update()
+    return store.subscribe((state, before) => {
+      if (state.transform !== before.transform || state.width !== before.width || state.height !== before.height) update()
+    })
+  }, [store, window])
+  return retained
+}
+
+export function useViewportScene(nodes: WorkspaceNode[], edges: SceneEdge[], initial: Viewport, pinned: Set<string>) {
+  const retained = useRetainedWindow(initial)
+  const [index] = useState(() => new SceneIndex())
+  const bounds = useMemo(() => enclosing(nodes.map(node => ({
+    ...node.position, width: node.width ?? 0, height: node.height ?? 0,
+  }))), [nodes])
+  const grids = useMemo(() => {
+    index.update(nodes, edges)
+    return { nodes: index.nodeGrid, edges: index.edgeGrid }
+  }, [nodes, edges, index])
+  const candidates = useMemo(() => ({
+    nodeIds: grids.nodes.query(retained.rect), edgeIds: grids.edges.query(retained.rect),
+  }), [grids, retained.rect])
+  const actualNodes = useMemo(() => nodes.filter(node => candidates.nodeIds.has(node.id) ||
+    pinned.has(node.id) || !!node.selected), [nodes, candidates.nodeIds, pinned])
+  const actualEdges = useMemo(() => edges.filter(edge => candidates.edgeIds.has(edge.id) ||
+    pinned.has(edge.id)), [edges, candidates.edgeIds, pinned])
+  return { nodes: actualNodes, edges: actualEdges, detail: retained.detail, bounds }
+}
