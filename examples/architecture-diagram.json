@@ -1,0 +1,110 @@
+{
+  "format": "visual-workspace",
+  "version": 2,
+  "title": "Service Authentication Flow",
+  "direction": "RIGHT",
+  "entities": [
+    {
+      "id": "boundary-edge",
+      "kind": "container",
+      "title": "Edge & API Tier",
+      "position": { "x": 40, "y": 40 },
+      "size": { "width": 540, "height": 340 }
+    },
+    {
+      "id": "boundary-data",
+      "kind": "container",
+      "title": "Data & Identity Tier",
+      "position": { "x": 640, "y": 40 },
+      "size": { "width": 440, "height": 340 }
+    },
+    {
+      "id": "client",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Web Client",
+      "position": { "x": 80, "y": 140 },
+      "size": { "width": 160, "height": 84 }
+    },
+    {
+      "id": "gateway",
+      "kind": "shape",
+      "shape": "diamond",
+      "text": "Token Valid?",
+      "position": { "x": 340, "y": 130 },
+      "size": { "width": 160, "height": 104 }
+    },
+    {
+      "id": "idp-icon",
+      "kind": "icon",
+      "icon": "shield",
+      "label": "Identity Provider",
+      "position": { "x": 690, "y": 130 },
+      "size": { "width": 84, "height": 84 }
+    },
+    {
+      "id": "session-db",
+      "kind": "shape",
+      "shape": "cylinder",
+      "text": "Session Store",
+      "position": { "x": 870, "y": 130 },
+      "size": { "width": 150, "height": 108 }
+    },
+    {
+      "id": "sla-sticky",
+      "kind": "sticky",
+      "content": "Cache JWKS locally; fallback to IdP only on kid miss.",
+      "position": { "x": 80, "y": 260 },
+      "size": { "width": 200, "height": 96 }
+    },
+    {
+      "id": "caption",
+      "kind": "text",
+      "content": "Short-lived bearer tokens with rotating refresh handles",
+      "position": { "x": 690, "y": 280 },
+      "size": { "width": 320, "height": 54 }
+    },
+    {
+      "id": "trust-divider",
+      "kind": "line",
+      "position": { "x": 610, "y": 40 },
+      "end": { "x": 610, "y": 380 },
+      "label": "Trust boundary",
+      "style": { "pattern": "dashed", "startMarker": "none", "endMarker": "none" }
+    }
+  ],
+  "relations": [
+    {
+      "id": "req-auth",
+      "source": "client",
+      "target": "gateway",
+      "title": "HTTPS Request",
+      "preset": "sync-call",
+      "labels": [
+        { "id": "lbl-seq-1", "role": "sequence", "text": "01", "placement": { "t": 0.25, "offset": -14 } }
+      ]
+    },
+    {
+      "id": "verify-idp",
+      "source": "gateway",
+      "target": "idp-icon",
+      "title": "Introspect",
+      "semantics": { "type": "verification", "direction": "forward" },
+      "style": { "pattern": "dash-dot", "endMarker": "arrow", "opacity": 0.9 },
+      "labels": [
+        { "id": "lbl-cond", "role": "condition", "text": "kid miss", "placement": { "t": 0.5, "offset": -14 } }
+      ]
+    },
+    {
+      "id": "store-read",
+      "source": "idp-icon",
+      "target": "session-db",
+      "title": "Revocation Check",
+      "preset": "composition",
+      "style": { "endMarker": "crow-foot" },
+      "labels": [
+        { "id": "lbl-card", "role": "target", "text": "0..*", "placement": { "t": 0.82, "offset": 14 } }
+      ]
+    }
+  ]
+}

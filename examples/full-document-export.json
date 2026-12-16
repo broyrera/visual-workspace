@@ -7,13 +7,14 @@
     "createdAt": "2026-12-16T00:00:00.000Z",
     "updatedAt": "2026-12-16T00:00:00.000Z"
   },
-  "fingerprint": "a6c6c0c060531c97ae304094f83bd4db7828325bcb78ce8c4d8e1e3f61126c26",
+  "fingerprint": "f052b8eeb0baa2fc5619d1db021a2d856117ebe5f241ff062c6eb81d2049344d",
   "exportedAt": "2026-12-16T00:00:00.000Z",
   "document": {
-    "version": 2,
-    "nodes": [
+    "version": 3,
+    "entities": [
       {
         "id": "workspace",
+        "kind": "mindmap",
         "title": "Visual workspace",
         "tone": "blue",
         "position": {
@@ -23,6 +24,7 @@
       },
       {
         "id": "canvas",
+        "kind": "mindmap",
         "title": "Canvas engine",
         "tone": "blue",
         "position": {
@@ -32,6 +34,7 @@
       },
       {
         "id": "model",
+        "kind": "mindmap",
         "title": "Knowledge model",
         "tone": "blue",
         "position": {
@@ -41,6 +44,7 @@
       },
       {
         "id": "tools",
+        "kind": "mindmap",
         "title": "Drawing tools",
         "tone": "blue",
         "position": {
@@ -50,6 +54,7 @@
       },
       {
         "id": "coordinates",
+        "kind": "mindmap",
         "title": "Shared coordinates",
         "tone": "blue",
         "position": {
@@ -59,6 +64,7 @@
       },
       {
         "id": "navigation",
+        "kind": "mindmap",
         "title": "Pan & zoom",
         "tone": "blue",
         "position": {
@@ -68,6 +74,7 @@
       },
       {
         "id": "storage",
+        "kind": "mindmap",
         "title": "Local data",
         "tone": "green",
         "position": {
@@ -77,6 +84,7 @@
       },
       {
         "id": "autosave",
+        "kind": "mindmap",
         "title": "Autosave",
         "tone": "green",
         "position": {
@@ -86,6 +94,7 @@
       },
       {
         "id": "schema",
+        "kind": "mindmap",
         "title": "Board schema",
         "tone": "green",
         "position": {
@@ -103,12 +112,18 @@
         "title": "",
         "notes": "",
         "category": "",
+        "semantics": {
+          "type": "hierarchy",
+          "direction": "forward"
+        },
         "style": {
-          "pattern": "dashed",
+          "pattern": "solid",
           "routing": "curve",
-          "color": "#b4a0ce",
-          "width": 2,
-          "arrows": "end"
+          "color": "#535b68",
+          "width": 1.5,
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "none"
         }
       },
       {
@@ -119,12 +134,18 @@
         "title": "",
         "notes": "",
         "category": "",
+        "semantics": {
+          "type": "hierarchy",
+          "direction": "forward"
+        },
         "style": {
-          "pattern": "dashed",
+          "pattern": "solid",
           "routing": "curve",
-          "color": "#b4a0ce",
-          "width": 2,
-          "arrows": "end"
+          "color": "#535b68",
+          "width": 1.5,
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "none"
         }
       },
       {
@@ -135,12 +156,18 @@
         "title": "",
         "notes": "",
         "category": "",
+        "semantics": {
+          "type": "hierarchy",
+          "direction": "forward"
+        },
         "style": {
-          "pattern": "dashed",
+          "pattern": "solid",
           "routing": "curve",
-          "color": "#b4a0ce",
-          "width": 2,
-          "arrows": "end"
+          "color": "#535b68",
+          "width": 1.5,
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "none"
         }
       },
       {
@@ -151,12 +178,18 @@
         "title": "",
         "notes": "",
         "category": "",
+        "semantics": {
+          "type": "hierarchy",
+          "direction": "forward"
+        },
         "style": {
-          "pattern": "dashed",
+          "pattern": "solid",
           "routing": "curve",
-          "color": "#b4a0ce",
-          "width": 2,
-          "arrows": "end"
+          "color": "#535b68",
+          "width": 1.5,
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "none"
         }
       },
       {
@@ -167,12 +200,18 @@
         "title": "",
         "notes": "",
         "category": "",
+        "semantics": {
+          "type": "hierarchy",
+          "direction": "forward"
+        },
         "style": {
-          "pattern": "dashed",
+          "pattern": "solid",
           "routing": "curve",
-          "color": "#b4a0ce",
-          "width": 2,
-          "arrows": "end"
+          "color": "#535b68",
+          "width": 1.5,
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "none"
         }
       },
       {
@@ -183,12 +222,18 @@
         "title": "",
         "notes": "",
         "category": "",
+        "semantics": {
+          "type": "hierarchy",
+          "direction": "forward"
+        },
         "style": {
-          "pattern": "dashed",
+          "pattern": "solid",
           "routing": "curve",
-          "color": "#b4a0ce",
-          "width": 2,
-          "arrows": "end"
+          "color": "#535b68",
+          "width": 1.5,
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "none"
         }
       },
       {
@@ -199,12 +244,18 @@
         "title": "",
         "notes": "",
         "category": "",
+        "semantics": {
+          "type": "hierarchy",
+          "direction": "forward"
+        },
         "style": {
-          "pattern": "dashed",
+          "pattern": "solid",
           "routing": "curve",
-          "color": "#b4a0ce",
-          "width": 2,
-          "arrows": "end"
+          "color": "#535b68",
+          "width": 1.5,
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "none"
         }
       },
       {
@@ -214,19 +265,24 @@
         "kind": "relation",
         "title": "Persists to",
         "category": "depends_on",
-        "notes": "The **board schema** stores nodes, relationships, and strokes in shared coordinates.",
+        "notes": "The **board schema** stores entities, relationships, and freehand strokes in shared coordinates.",
+        "semantics": {
+          "type": "depends_on",
+          "direction": "forward"
+        },
         "style": {
           "pattern": "dashed",
           "routing": "curve",
           "color": "#b4a0ce",
           "width": 2,
-          "arrows": "end"
+          "opacity": 1,
+          "startMarker": "none",
+          "endMarker": "filled-arrow"
         }
       }
     ],
     "collapsed": [],
-    "openNotes": [],
-    "strokes": []
+    "openNotes": []
   },
   "viewport": {
     "x": 0,

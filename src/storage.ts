@@ -50,7 +50,8 @@ function normalizeStored(saved: StoredSnapshot): { board: Board; viewport: Viewp
 
 async function resolveSavedSnapshot(store: BoardStoreAdapter, initial: StoredSnapshot) {
   const initialNorm = normalizeStored(initial)
-  if (initialNorm.metadata) {
+  const initialVersion = (initial.board as { version?: number }).version
+  if (initialNorm.metadata && initialVersion === initialNorm.board.version) {
     return {
       metadata: initialNorm.metadata,
       board: initialNorm.board,
@@ -71,7 +72,8 @@ async function resolveSavedSnapshot(store: BoardStoreAdapter, initial: StoredSna
       }
     }
     const currentNorm = normalizeStored(current)
-    if (currentNorm.metadata) {
+    const currentVersion = (current.board as { version?: number }).version
+    if (currentNorm.metadata && currentVersion === currentNorm.board.version) {
       return {
         metadata: currentNorm.metadata,
         board: currentNorm.board,
@@ -79,7 +81,7 @@ async function resolveSavedSnapshot(store: BoardStoreAdapter, initial: StoredSna
         revision: current.revision ?? 0,
       }
     }
-    const metadata = createMetadata(DEFAULT_BOARD_TITLE)
+    const metadata = currentNorm.metadata ?? createMetadata(DEFAULT_BOARD_TITLE)
     await store.put({
       ...current,
       board: currentNorm.board,

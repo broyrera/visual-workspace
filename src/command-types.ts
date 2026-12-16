@@ -1,15 +1,42 @@
 import { z } from 'zod'
 import {
-  connectionSchema, documentSchema, geometrySchema, hexColorSchema,
-  linkStyleSchema, metadataSchema, nodeSchema, pointSchema, strokeSchema,
+  connectionLabelSchema,
+  connectionSchema,
+  connectionSemanticsSchema,
+  containerStyleSchema,
+  directionalitySchema,
+  documentSchema,
+  geometrySchema,
+  hexColorSchema,
+  iconNameSchema,
+  lineStyleSchema,
+  linkStyleSchema,
+  metadataSchema,
+  mindmapEntitySchema,
+  pointSchema,
+  shapeKindSchema,
+  shapeStyleSchema,
+  sizeSchema,
+  stickyStyleSchema,
+  textStyleSchema,
+  toneSchema,
   viewportSchema,
-  type Board, type DocumentMetadata, type ValidationCode, type Viewport,
+  visualEntitySchema,
+  type Board,
+  type DocumentMetadata,
+  type ValidationCode,
+  type Viewport,
 } from './domain.ts'
 
-export const toneSchema = nodeSchema.shape.tone
-export type Tone = z.infer<typeof toneSchema>
+export { toneSchema, type Tone } from './domain.ts'
 
 export const partialLinkStyleSchema = linkStyleSchema.partial().strict()
+
+export const partialConnectionSemanticsSchema = z.object({
+  type: z.string().nullable().optional(),
+  direction: directionalitySchema.optional(),
+  description: z.string().nullable().optional(),
+}).strict()
 
 export const geometryPatchSchema = z.object({
   control: pointSchema.nullable().optional(),
@@ -18,6 +45,97 @@ export const geometryPatchSchema = z.object({
   note: pointSchema.nullable().optional(),
 }).strict()
 
+export const entityPatchSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('mindmap'),
+    title: z.string().trim().min(1).optional(),
+    notes: z.string().nullable().optional(),
+    tone: toneSchema.optional(),
+    color: hexColorSchema.nullable().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('shape'),
+    shape: shapeKindSchema.optional(),
+    text: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+    style: shapeStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('text'),
+    content: z.string().optional(),
+    style: textStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('sticky'),
+    content: z.string().optional(),
+    notes: z.string().nullable().optional(),
+    style: stickyStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('line'),
+    position: pointSchema.optional(),
+    end: pointSchema.optional(),
+    label: z.string().nullable().optional(),
+    style: lineStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('icon'),
+    icon: iconNameSchema.optional(),
+    color: hexColorSchema.optional(),
+    label: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('container'),
+    title: z.string().optional(),
+    notes: z.string().nullable().optional(),
+    style: containerStyleSchema.partial().strict().optional(),
+  }).strict(),
+])
+
+export const createEntityCommandSchema = z.object({
+  type: z.literal('createEntity'),
+  entity: visualEntitySchema,
+  parent: z.string().min(1).optional(),
+  sibling: z.object({ id: z.string().min(1), before: z.boolean() }).strict().optional(),
+}).strict()
+
+export const updateEntityCommandSchema = z.object({
+  type: z.literal('updateEntity'),
+  id: z.string().min(1),
+  changes: entityPatchSchema,
+}).strict()
+
+export const moveEntitiesCommandSchema = z.object({
+  type: z.literal('moveEntities'),
+  moves: z.array(z.object({
+    id: z.string().min(1),
+    position: pointSchema,
+    end: pointSchema.optional(),
+  }).strict()).min(1),
+}).strict()
+
+export const resizeEntityCommandSchema = z.object({
+  type: z.literal('resizeEntity'),
+  id: z.string().min(1),
+  size: sizeSchema,
+  position: pointSchema.optional(),
+}).strict()
+
+export const deleteEntitiesCommandSchema = z.object({
+  type: z.literal('deleteEntities'),
+  ids: z.array(z.string().min(1)).min(1),
+  mode: z.enum(['keep-children', 'subtree']).default('keep-children'),
+}).strict()
+
+export const duplicateEntitiesCommandSchema = z.object({
+  type: z.literal('duplicateEntities'),
+  ids: z.array(z.string().min(1)).min(1),
+  subtree: z.boolean().default(true),
+  offset: pointSchema.optional(),
+}).strict()
+
+// Backward-compatible mindmap & freehand command schemas
 export const createNodeCommandSchema = z.object({
   type: z.literal('createNode'),
   id: z.string().min(1).optional(),
@@ -74,7 +192,10 @@ export const createConnectionCommandSchema = z.object({
   title: z.string().optional(),
   notes: z.string().optional(),
   category: z.string().optional(),
+  preset: z.string().min(1).optional(),
+  semantics: connectionSemanticsSchema.partial().strict().optional(),
   style: partialLinkStyleSchema.optional(),
+  labels: z.array(connectionLabelSchema).optional(),
   geometry: geometrySchema.optional(),
 }).strict()
 
@@ -85,7 +206,9 @@ export const updateConnectionCommandSchema = z.object({
     title: z.string().optional(),
     notes: z.string().nullable().optional(),
     category: z.string().optional(),
+    semantics: partialConnectionSemanticsSchema.optional(),
     style: partialLinkStyleSchema.optional(),
+    labels: z.array(connectionLabelSchema).nullable().optional(),
   }).strict(),
 }).strict()
 
@@ -114,7 +237,13 @@ export const deleteConnectionsCommandSchema = z.object({
 
 export const createStrokeCommandSchema = z.object({
   type: z.literal('createStroke'),
-  stroke: strokeSchema,
+  stroke: z.object({
+    id: z.string().min(1),
+    position: pointSchema,
+    points: z.array(pointSchema).min(1),
+    width: z.number().positive(),
+    height: z.number().positive(),
+  }).strict(),
 }).strict()
 
 export const moveStrokesCommandSchema = z.object({
@@ -166,15 +295,20 @@ export const replaceDocumentCommandSchema = z.object({
 export const appendDocumentCommandSchema = z.object({
   type: z.literal('appendDocument'),
   additions: z.object({
-    nodes: z.array(nodeSchema),
+    entities: z.array(visualEntitySchema),
     connections: z.array(connectionSchema),
-    strokes: z.array(strokeSchema),
     collapsed: z.array(z.string().min(1)),
     openNotes: z.array(z.string().min(1)),
   }).strict(),
 }).strict()
 
 export const documentCommandSchema = z.discriminatedUnion('type', [
+  createEntityCommandSchema,
+  updateEntityCommandSchema,
+  moveEntitiesCommandSchema,
+  resizeEntityCommandSchema,
+  deleteEntitiesCommandSchema,
+  duplicateEntitiesCommandSchema,
   createNodeCommandSchema,
   updateNodeCommandSchema,
   moveNodesCommandSchema,
@@ -200,6 +334,7 @@ export const documentCommandSchema = z.discriminatedUnion('type', [
 ])
 
 export type DocumentCommand = z.infer<typeof documentCommandSchema>
+export type EntityPatch = z.infer<typeof entityPatchSchema>
 
 export type CommandIssueCode =
   | ValidationCode
@@ -237,7 +372,7 @@ export type CommandResult =
       issues: CommandIssue[]
     }
 
-export type InteractionKind = 'drag' | 'text' | 'route'
+export type InteractionKind = 'drag' | 'text' | 'route' | 'resize' | 'create'
 
 export interface TransactionRequest {
   actor: CommandExecutionContext['actor']
@@ -252,15 +387,28 @@ export interface TransactionRequest {
 
 export interface TransactionDiff {
   isNoOp: boolean
-  addedNodes: Array<{ id: string; title: string; parent?: string; position: { x: number; y: number } }>
-  modifiedNodes: Array<{
+  addedEntities: Array<{
     id: string
+    kind: z.infer<typeof visualEntitySchema>['kind']
+    title: string
+    parent?: string
+    position: { x: number; y: number }
+    size?: { width: number; height: number }
+  }>
+  modifiedEntities: Array<{
+    id: string
+    kind: z.infer<typeof visualEntitySchema>['kind']
     title: string
     changedFields: string[]
     before: Record<string, unknown>
     after: Record<string, unknown>
   }>
-  deletedNodes: Array<{ id: string; title: string; parent?: string }>
+  deletedEntities: Array<{
+    id: string
+    kind: z.infer<typeof visualEntitySchema>['kind']
+    title: string
+    parent?: string
+  }>
   reparentedNodes: Array<{ id: string; title: string; fromParent?: string; toParent?: string }>
   addedConnections: Array<{ id: string; kind: 'hierarchy' | 'relation'; source: string; target: string; title: string }>
   modifiedConnections: Array<{
@@ -272,13 +420,10 @@ export interface TransactionDiff {
     after: Record<string, unknown>
   }>
   deletedConnections: Array<{ id: string; kind: 'hierarchy' | 'relation'; source: string; target: string; title: string }>
-  addedStrokes: string[]
-  modifiedStrokes: string[]
-  deletedStrokes: string[]
   metadataChanges?: { titleBefore: string; titleAfter: string }
   affectedSubtrees: string[]
   destructiveOperations: Array<{
-    kind: 'delete_nodes' | 'delete_connections' | 'delete_strokes' | 'replace_document'
+    kind: 'delete_entities' | 'delete_connections' | 'replace_document'
     summary: string
     count: number
   }>
@@ -323,4 +468,4 @@ export const defaultCommandContext: CommandExecutionContext = {
   nextId: () => crypto.randomUUID(),
 }
 
-export { viewportSchema }
+export { mindmapEntitySchema, viewportSchema }

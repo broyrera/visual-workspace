@@ -1,24 +1,66 @@
 import { z } from 'zod'
 import {
-  DEFAULT_BOARD_TITLE, MAX_DOCUMENT_BYTES,
-  canonicalJson, computeBoardFingerprint, connectionSchema, createMetadata,
-  defaultStyle, documentSchema, geometrySchema, hexColorSchema, hierarchy,
-  linkStyleSchema, mapZodIssues, metadataSchema, neighborhood, nodeSchema,
-  pointSchema, validateBoard, viewportSchema,
-  type Board, type DocumentMetadata, type DocumentSnapshot, type Link,
-  type Point, type ValidationIssue, type Viewport,
+  DEFAULT_BOARD_TITLE,
+  DEFAULT_ENTITY_SIZES,
+  MAX_DOCUMENT_BYTES,
+  MINDMAP_CARD_SIZE,
+  canonicalJson,
+  computeBoardFingerprint,
+  connectionLabelSchema,
+  connectionSchema,
+  connectionSemanticsSchema,
+  containerStyleSchema,
+  createDefaultEntity,
+  createMetadata,
+  defaultHierarchySemantics,
+  defaultHierarchyStyle,
+  defaultRelationSemantics,
+  defaultStyle,
+  documentSchema,
+  geometrySchema,
+  getConnectionPreset,
+  getEntityText,
+  hexColorSchema,
+  hierarchy,
+  iconNameSchema,
+  isConnectableEntity,
+  legacyDocumentSchema,
+  lineStyleSchema,
+  linkStyleSchema,
+  mapZodIssues,
+  metadataSchema,
+  neighborhood,
+  pointSchema,
+  shapeKindSchema,
+  shapeStyleSchema,
+  sizeSchema,
+  stickyStyleSchema,
+  textStyleSchema,
+  toneSchema,
+  validateBoard,
+  viewportSchema,
+  type Board,
+  type DocumentMetadata,
+  type DocumentSnapshot,
+  type EntityKind,
+  type Link,
+  type MindmapEntity,
+  type Point,
+  type Size,
+  type ValidationIssue,
+  type Viewport,
+  type VisualEntity,
 } from './domain.ts'
-import type { InteractionKind, PreparedTransaction } from './command-types.ts'
+import { partialLinkStyleSchema, type InteractionKind, type PreparedTransaction } from './command-types.ts'
 import type { DocumentState } from './editor-state.ts'
+import { getEntityBounds, type Box } from './geometry.ts'
 import type { Direction, LayoutPlan, LayoutProvider, LayoutRequest } from './layout.ts'
-import type { Box } from './routing.ts'
 import { BoxIndex } from './spatial.ts'
 import { commitTransaction, prepareTransaction } from './transactions.ts'
 import { enclosing } from './viewport.ts'
 
 export { canonicalJson, computeBoardFingerprint }
 
-const CARD_SIZE = { width: 178, height: 48 }
 const DEFAULT_SPACING = 45
 const DEFAULT_LEVELS = 125
 
@@ -27,10 +69,89 @@ export const compactNodeSchema = z.object({
   title: z.string().min(1),
   parent: z.string().min(1).optional(),
   notes: z.string().optional(),
-  tone: z.enum(['blue', 'purple', 'green', 'amber']).optional(),
+  tone: toneSchema.optional(),
   color: hexColorSchema.optional(),
   collapsed: z.boolean().optional(),
   position: pointSchema.optional(),
+}).strict()
+
+export const compactEntitySchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('mindmap'),
+    id: z.string().min(1),
+    title: z.string().min(1),
+    parent: z.string().min(1).optional(),
+    notes: z.string().optional(),
+    tone: toneSchema.optional(),
+    color: hexColorSchema.optional(),
+    collapsed: z.boolean().optional(),
+    position: pointSchema.optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('shape'),
+    id: z.string().min(1),
+    shape: shapeKindSchema,
+    text: z.string().optional(),
+    notes: z.string().optional(),
+    position: pointSchema.optional(),
+    size: sizeSchema.optional(),
+    style: shapeStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('text'),
+    id: z.string().min(1),
+    content: z.string(),
+    position: pointSchema.optional(),
+    size: sizeSchema.optional(),
+    style: textStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('sticky'),
+    id: z.string().min(1),
+    content: z.string(),
+    notes: z.string().optional(),
+    position: pointSchema.optional(),
+    size: sizeSchema.optional(),
+    style: stickyStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('line'),
+    id: z.string().min(1),
+    position: pointSchema.optional(),
+    end: pointSchema.optional(),
+    label: z.string().optional(),
+    style: lineStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('icon'),
+    id: z.string().min(1),
+    icon: iconNameSchema,
+    color: hexColorSchema.optional(),
+    label: z.string().optional(),
+    notes: z.string().optional(),
+    position: pointSchema.optional(),
+    size: sizeSchema.optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('container'),
+    id: z.string().min(1),
+    title: z.string(),
+    notes: z.string().optional(),
+    position: pointSchema.optional(),
+    size: sizeSchema.optional(),
+    style: containerStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('freehand'),
+    id: z.string().min(1),
+    position: pointSchema,
+    size: sizeSchema,
+    points: z.array(pointSchema).min(1),
+  }).strict(),
+])
+
+export const compactRelationStyleSchema = partialLinkStyleSchema.extend({
+  arrows: z.enum(['none', 'end', 'both']).optional(),
 }).strict()
 
 export const compactRelationSchema = z.object({
@@ -40,10 +161,13 @@ export const compactRelationSchema = z.object({
   title: z.string().optional(),
   category: z.string().optional(),
   notes: z.string().optional(),
-  style: linkStyleSchema.partial().strict().optional(),
+  preset: z.string().min(1).optional(),
+  semantics: connectionSemanticsSchema.partial().strict().optional(),
+  style: compactRelationStyleSchema.optional(),
+  labels: z.array(connectionLabelSchema).optional(),
 }).strict()
 
-export const compactExchangeSchema = z.object({
+export const compactExchangeV1Schema = z.object({
   format: z.literal('visual-workspace'),
   version: z.literal(1),
   title: z.string().min(1).optional(),
@@ -51,6 +175,20 @@ export const compactExchangeSchema = z.object({
   nodes: z.array(compactNodeSchema),
   relations: z.array(compactRelationSchema).optional(),
 }).strict()
+
+export const compactExchangeV2Schema = z.object({
+  format: z.literal('visual-workspace'),
+  version: z.literal(2),
+  title: z.string().min(1).optional(),
+  direction: z.enum(['RIGHT', 'LEFT', 'DOWN', 'UP']).optional(),
+  entities: z.array(compactEntitySchema),
+  relations: z.array(compactRelationSchema).optional(),
+}).strict()
+
+export const compactExchangeSchema = z.discriminatedUnion('version', [
+  compactExchangeV1Schema,
+  compactExchangeV2Schema,
+])
 
 export const fullDocumentExportSchema = z.object({
   format: z.literal('visual-workspace-document'),
@@ -62,7 +200,39 @@ export const fullDocumentExportSchema = z.object({
   viewport: viewportSchema.optional(),
 }).strict()
 
+const legacyFullDocumentExportSchema = z.object({
+  format: z.literal('visual-workspace-document'),
+  version: z.literal(1),
+  metadata: metadataSchema,
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  exportedAt: z.iso.datetime(),
+  document: legacyDocumentSchema,
+  viewport: viewportSchema.optional(),
+}).strict()
+
 export const contextScopeSchema = z.enum(['board', 'selection', 'subtree', 'neighborhood'])
+
+export const contextEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['mindmap', 'shape', 'text', 'sticky', 'line', 'freehand', 'icon', 'container']),
+  title: z.string(),
+  parent: z.string().min(1).optional(),
+  shape: shapeKindSchema.optional(),
+  icon: iconNameSchema.optional(),
+  text: z.string().optional(),
+  content: z.string().optional(),
+  label: z.string().optional(),
+  notes: z.string().optional(),
+  tone: toneSchema.optional(),
+  color: hexColorSchema.optional(),
+  collapsed: z.boolean().optional(),
+  childCount: z.number().int().nonnegative().optional(),
+  descendantCount: z.number().int().nonnegative().optional(),
+  position: pointSchema.optional(),
+  size: sizeSchema.optional(),
+  end: pointSchema.optional(),
+  style: z.record(z.string(), z.unknown()).optional(),
+}).strict()
 
 export const contextExportSchema = z.object({
   format: z.literal('visual-workspace-context'),
@@ -72,25 +242,16 @@ export const contextExportSchema = z.object({
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   scope: contextScopeSchema,
   focusIds: z.array(z.string().min(1)),
-  nodes: z.array(z.object({
-    id: z.string().min(1),
-    title: z.string(),
-    parent: z.string().min(1).optional(),
-    notes: z.string().optional(),
-    tone: nodeSchema.shape.tone,
-    color: hexColorSchema.optional(),
-    collapsed: z.boolean(),
-    childCount: z.number().int().nonnegative(),
-    descendantCount: z.number().int().nonnegative(),
-    position: pointSchema.optional(),
-  }).strict()),
+  entities: z.array(contextEntitySchema),
   relations: z.array(z.object({
     id: z.string().min(1),
     source: z.string().min(1),
     target: z.string().min(1),
     title: z.string(),
     category: z.string(),
+    semantics: connectionSemanticsSchema,
     notes: z.string().optional(),
+    labels: z.array(connectionLabelSchema).optional(),
     style: linkStyleSchema.optional(),
     geometry: geometrySchema.optional(),
   }).strict()),
@@ -109,18 +270,21 @@ export const contextExportSchema = z.object({
     outsideId: z.string().min(1),
     outsideTitle: z.string(),
     direction: z.enum(['incoming', 'outgoing']),
+    semantics: connectionSemanticsSchema,
     title: z.string(),
     category: z.string(),
   }).strict()),
   omitted: z.object({
     notes: z.boolean(),
     geometry: z.boolean(),
-    strokes: z.number().int().nonnegative(),
   }).strict(),
 }).strict()
 
 export type CompactNode = z.infer<typeof compactNodeSchema>
+export type CompactEntity = z.infer<typeof compactEntitySchema>
 export type CompactRelation = z.infer<typeof compactRelationSchema>
+export type CompactExchangeV1 = z.infer<typeof compactExchangeV1Schema>
+export type CompactExchangeV2 = z.infer<typeof compactExchangeV2Schema>
 export type CompactExchange = z.infer<typeof compactExchangeSchema>
 export type FullDocumentExport = z.infer<typeof fullDocumentExportSchema>
 export type ContextScope = z.infer<typeof contextScopeSchema>
@@ -190,27 +354,109 @@ export async function exportDocument(snapshot: DocumentSnapshot): Promise<FullDo
   }
 }
 
+function toCompactEntity(
+  entity: VisualEntity,
+  graph: ReturnType<typeof hierarchy>,
+  collapsed: Set<string>,
+  includePositions: boolean,
+): CompactEntity {
+  switch (entity.kind) {
+    case 'mindmap':
+      return {
+        kind: 'mindmap',
+        id: entity.id,
+        title: entity.title,
+        ...(graph.parents.has(entity.id) ? { parent: graph.parents.get(entity.id) } : {}),
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        tone: entity.tone,
+        ...(entity.color !== undefined ? { color: entity.color } : {}),
+        ...(collapsed.has(entity.id) ? { collapsed: true } : {}),
+        ...(includePositions ? { position: entity.position } : {}),
+      }
+    case 'shape':
+      return {
+        kind: 'shape',
+        id: entity.id,
+        shape: entity.shape,
+        ...(entity.text !== undefined ? { text: entity.text } : {}),
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...(includePositions ? { position: entity.position } : {}),
+        size: entity.size,
+        style: entity.style,
+      }
+    case 'text':
+      return {
+        kind: 'text',
+        id: entity.id,
+        content: entity.content,
+        ...(includePositions ? { position: entity.position } : {}),
+        size: entity.size,
+        style: entity.style,
+      }
+    case 'sticky':
+      return {
+        kind: 'sticky',
+        id: entity.id,
+        content: entity.content,
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...(includePositions ? { position: entity.position } : {}),
+        size: entity.size,
+        style: entity.style,
+      }
+    case 'line':
+      return {
+        kind: 'line',
+        id: entity.id,
+        position: entity.position,
+        end: entity.end,
+        ...(entity.label !== undefined ? { label: entity.label } : {}),
+        style: entity.style,
+      }
+    case 'icon':
+      return {
+        kind: 'icon',
+        id: entity.id,
+        icon: entity.icon,
+        color: entity.color,
+        ...(entity.label !== undefined ? { label: entity.label } : {}),
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...(includePositions ? { position: entity.position } : {}),
+        size: entity.size,
+      }
+    case 'container':
+      return {
+        kind: 'container',
+        id: entity.id,
+        title: entity.title,
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...(includePositions ? { position: entity.position } : {}),
+        size: entity.size,
+        style: entity.style,
+      }
+    case 'freehand':
+      return {
+        kind: 'freehand',
+        id: entity.id,
+        position: entity.position,
+        size: entity.size,
+        points: entity.points,
+      }
+  }
+}
+
 export function exportCompactExchange(
   board: Board,
   metadata: DocumentMetadata,
   options: { includePositions?: boolean } = {},
-): CompactExchange {
+): CompactExchangeV2 {
   const graph = hierarchy(board)
   const collapsed = new Set(board.collapsed)
+  const includePositions = !!options.includePositions
   return {
     format: 'visual-workspace',
-    version: 1,
+    version: 2,
     title: metadata.title,
-    nodes: board.nodes.map(node => ({
-      id: node.id,
-      title: node.title,
-      ...(graph.parents.has(node.id) ? { parent: graph.parents.get(node.id) } : {}),
-      ...(node.notes !== undefined ? { notes: node.notes } : {}),
-      tone: node.tone,
-      ...(node.color !== undefined ? { color: node.color } : {}),
-      ...(collapsed.has(node.id) ? { collapsed: true } : {}),
-      ...(options.includePositions ? { position: node.position } : {}),
-    })),
+    entities: board.entities.map(entity => toCompactEntity(entity, graph, collapsed, includePositions)),
     relations: board.connections
       .filter(link => link.kind === 'relation')
       .map(link => ({
@@ -220,7 +466,9 @@ export function exportCompactExchange(
         ...(link.title ? { title: link.title } : {}),
         ...(link.category ? { category: link.category } : {}),
         ...(link.notes ? { notes: link.notes } : {}),
+        semantics: link.semantics,
         style: link.style,
+        ...(link.labels?.length ? { labels: link.labels } : {}),
       })),
   }
 }
@@ -238,11 +486,11 @@ export async function exportContext(
   const includeNotes = options.includeNotes ?? true
   const includeGeometry = options.includeGeometry ?? true
   const graph = hierarchy(board)
-  const validFocus = (options.focusIds ?? []).filter(id => graph.nodes.has(id))
+  const validFocus = (options.focusIds ?? []).filter(id => graph.entities.has(id))
   const included = new Set<string>()
 
   if (options.scope === 'board') {
-    for (const node of board.nodes) included.add(node.id)
+    for (const entity of board.entities) included.add(entity.id)
   } else if (options.scope === 'selection') {
     for (const id of validFocus) included.add(id)
   } else if (options.scope === 'subtree') {
@@ -258,21 +506,84 @@ export async function exportContext(
   }
 
   const collapsed = new Set(board.collapsed)
-  const nodes = board.nodes
-    .filter(node => included.has(node.id))
-    .map(node => {
-      const parent = graph.parents.get(node.id)
+  const entities: ContextExport['entities'] = board.entities
+    .filter(entity => included.has(entity.id))
+    .map(entity => {
+      const base = {
+        id: entity.id,
+        kind: entity.kind,
+        title: getEntityText(entity),
+        ...(includeGeometry ? { position: entity.position } : {}),
+      }
+      if (entity.kind === 'mindmap') {
+        const parent = graph.parents.get(entity.id)
+        return {
+          ...base,
+          ...(parent && included.has(parent) ? { parent } : {}),
+          ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
+          tone: entity.tone,
+          ...(entity.color !== undefined ? { color: entity.color } : {}),
+          collapsed: collapsed.has(entity.id),
+          childCount: graph.children.get(entity.id)?.length ?? 0,
+          descendantCount: graph.totals.get(entity.id) ?? 0,
+        }
+      }
+      if (entity.kind === 'shape') {
+        return {
+          ...base,
+          shape: entity.shape,
+          ...(entity.text !== undefined ? { text: entity.text } : {}),
+          ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
+          ...(includeGeometry ? { size: entity.size } : {}),
+          style: entity.style,
+        }
+      }
+      if (entity.kind === 'text') {
+        return {
+          ...base,
+          content: entity.content,
+          ...(includeGeometry ? { size: entity.size } : {}),
+          style: entity.style,
+        }
+      }
+      if (entity.kind === 'sticky') {
+        return {
+          ...base,
+          content: entity.content,
+          ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
+          ...(includeGeometry ? { size: entity.size } : {}),
+          style: entity.style,
+        }
+      }
+      if (entity.kind === 'line') {
+        return {
+          ...base,
+          ...(entity.label !== undefined ? { label: entity.label } : {}),
+          ...(includeGeometry ? { end: entity.end } : {}),
+          style: entity.style,
+        }
+      }
+      if (entity.kind === 'icon') {
+        return {
+          ...base,
+          icon: entity.icon,
+          color: entity.color,
+          ...(entity.label !== undefined ? { label: entity.label } : {}),
+          ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
+          ...(includeGeometry ? { size: entity.size } : {}),
+        }
+      }
+      if (entity.kind === 'container') {
+        return {
+          ...base,
+          ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
+          ...(includeGeometry ? { size: entity.size } : {}),
+          style: entity.style,
+        }
+      }
       return {
-        id: node.id,
-        title: node.title,
-        ...(parent && included.has(parent) ? { parent } : {}),
-        ...(includeNotes && node.notes !== undefined ? { notes: node.notes } : {}),
-        tone: node.tone,
-        ...(node.color !== undefined ? { color: node.color } : {}),
-        collapsed: collapsed.has(node.id),
-        childCount: graph.children.get(node.id)?.length ?? 0,
-        descendantCount: graph.totals.get(node.id) ?? 0,
-        ...(includeGeometry ? { position: node.position } : {}),
+        ...base,
+        ...(includeGeometry ? { size: entity.size } : {}),
       }
     })
 
@@ -300,7 +611,9 @@ export async function exportContext(
           target: edge.target,
           title: edge.title,
           category: edge.category,
+          semantics: edge.semantics,
           ...(includeNotes && edge.notes ? { notes: edge.notes } : {}),
+          ...(edge.labels?.length ? { labels: edge.labels } : {}),
           ...(includeGeometry ? { style: edge.style, ...(edge.geometry ? { geometry: edge.geometry } : {}) } : {}),
         })
       }
@@ -309,7 +622,8 @@ export async function exportContext(
     if (!sourceIn && !targetIn) continue
     const insideId = sourceIn ? edge.source : edge.target
     const outsideId = sourceIn ? edge.target : edge.source
-    const outsideTitle = graph.nodes.get(outsideId)?.title ?? outsideId
+    const outsideEntity = graph.entities.get(outsideId)
+    const outsideTitle = outsideEntity ? getEntityText(outsideEntity) : outsideId
     boundaryConnections.push({
       id: edge.id,
       kind: edge.kind,
@@ -317,6 +631,7 @@ export async function exportContext(
       outsideId,
       outsideTitle,
       direction: sourceIn ? 'outgoing' : 'incoming',
+      semantics: edge.semantics,
       title: edge.title,
       category: edge.category,
     })
@@ -330,14 +645,13 @@ export async function exportContext(
     fingerprint: await computeBoardFingerprint(board),
     scope: options.scope,
     focusIds: validFocus,
-    nodes,
+    entities,
     relations,
     hierarchyConnections,
     boundaryConnections,
     omitted: {
       notes: !includeNotes,
       geometry: !includeGeometry,
-      strokes: board.strokes.length,
     },
   }
 }
@@ -346,8 +660,8 @@ export function deterministicTreeFallback(board: Board, request: LayoutRequest):
   const graph = hierarchy(board)
   const spacingX = request.direction === 'LEFT' || request.direction === 'RIGHT' ? request.levels : request.spacing
   const spacingY = request.direction === 'LEFT' || request.direction === 'RIGHT' ? request.spacing : request.levels
-  const stepX = CARD_SIZE.width + spacingX
-  const stepY = CARD_SIZE.height + spacingY
+  const stepX = MINDMAP_CARD_SIZE.width + spacingX
+  const stepY = MINDMAP_CARD_SIZE.height + spacingY
 
   const span = new Map<string, number>()
   const postOrder: string[] = []
@@ -408,10 +722,7 @@ export function deterministicTreeFallback(board: Board, request: LayoutRequest):
 }
 
 function boardBoxes(board: Board): Box[] {
-  return [
-    ...board.nodes.map(node => ({ ...node.position, ...CARD_SIZE })),
-    ...board.strokes.map(stroke => ({ ...stroke.position, width: stroke.width, height: stroke.height })),
-  ]
+  return board.entities.map(entity => getEntityBounds(entity, MINDMAP_CARD_SIZE))
 }
 
 function findNonOverlappingOffset(existing: Box[], incoming: Box[]): Point {
@@ -475,6 +786,101 @@ function isAbortError(error: unknown) {
   return error instanceof Error && (error.name === 'AbortError' || error.message.includes('aborted'))
 }
 
+function estimatedCompactSize(entity: CompactEntity): Size {
+  if (entity.kind === 'mindmap') return MINDMAP_CARD_SIZE
+  if (entity.kind === 'line') return { width: 180, height: 24 }
+  if (entity.kind === 'freehand') return entity.size
+  if ('size' in entity && entity.size) return entity.size
+  if (entity.kind === 'shape') {
+    return entity.shape === 'diamond'
+      ? { width: 152, height: 104 }
+      : entity.shape === 'cylinder'
+        ? { width: 140, height: 108 }
+        : DEFAULT_ENTITY_SIZES.shape
+  }
+  return DEFAULT_ENTITY_SIZES[entity.kind]
+}
+
+function materializeCompactEntity(entity: CompactEntity, id: string, position: Point): VisualEntity {
+  switch (entity.kind) {
+    case 'mindmap':
+      return {
+        id,
+        kind: 'mindmap',
+        position,
+        title: entity.title,
+        tone: entity.tone ?? 'blue',
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...(entity.color !== undefined ? { color: entity.color } : {}),
+      }
+    case 'shape': {
+      const defaults = createDefaultEntity('shape', id, position, { shape: entity.shape, title: entity.text }) as Extract<VisualEntity, { kind: 'shape' }>
+      return {
+        ...defaults,
+        ...(entity.text !== undefined ? { text: entity.text } : {}),
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        size: entity.size ?? defaults.size,
+        style: { ...defaults.style, ...entity.style },
+      }
+    }
+    case 'text': {
+      const defaults = createDefaultEntity('text', id, position, { title: entity.content }) as Extract<VisualEntity, { kind: 'text' }>
+      return {
+        ...defaults,
+        content: entity.content,
+        size: entity.size ?? defaults.size,
+        style: { ...defaults.style, ...entity.style },
+      }
+    }
+    case 'sticky': {
+      const defaults = createDefaultEntity('sticky', id, position, { title: entity.content }) as Extract<VisualEntity, { kind: 'sticky' }>
+      return {
+        ...defaults,
+        content: entity.content,
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        size: entity.size ?? defaults.size,
+        style: { ...defaults.style, ...entity.style },
+      }
+    }
+    case 'line': {
+      const defaults = createDefaultEntity('line', id, position, { end: entity.end, title: entity.label }) as Extract<VisualEntity, { kind: 'line' }>
+      return {
+        ...defaults,
+        end: entity.end ?? { x: position.x + 180, y: position.y },
+        ...(entity.label !== undefined ? { label: entity.label } : {}),
+        style: { ...defaults.style, ...entity.style },
+      }
+    }
+    case 'icon': {
+      const defaults = createDefaultEntity('icon', id, position, { icon: entity.icon, color: entity.color, title: entity.label }) as Extract<VisualEntity, { kind: 'icon' }>
+      return {
+        ...defaults,
+        ...(entity.label !== undefined ? { label: entity.label } : {}),
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        size: entity.size ?? defaults.size,
+      }
+    }
+    case 'container': {
+      const defaults = createDefaultEntity('container', id, position, { title: entity.title }) as Extract<VisualEntity, { kind: 'container' }>
+      return {
+        ...defaults,
+        title: entity.title,
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        size: entity.size ?? defaults.size,
+        style: { ...defaults.style, ...entity.style },
+      }
+    }
+    case 'freehand':
+      return {
+        id,
+        kind: 'freehand',
+        position,
+        size: entity.size,
+        points: entity.points,
+      }
+  }
+}
+
 export async function compileExchange(input: unknown, options: CompileOptions): Promise<CompileResult> {
   options.signal?.throwIfAborted()
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -487,7 +893,7 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
       issues: [{ code: 'schema_error', path: 'format', message: 'Expected format "visual-workspace"' }],
     }
   }
-  if (raw.version !== 1) {
+  if (raw.version !== 1 && raw.version !== 2) {
     return {
       ok: false,
       issues: [{ code: 'unsupported_version', path: 'version', message: `Unsupported exchange version: ${String(raw.version)}` }],
@@ -498,28 +904,50 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
     return { ok: false, issues: mapZodIssues(parsed.error.issues) }
   }
   const exchange = parsed.data
+  const normalizedEntities: CompactEntity[] = exchange.version === 1
+    ? exchange.nodes.map(node => ({ kind: 'mindmap' as const, ...node }))
+    : exchange.entities
+  const entityArrayPath = exchange.version === 1 ? 'nodes' : 'entities'
+
   const issues: ValidationIssue[] = []
-  const nodeIds = new Set<string>()
+  const entityKinds = new Map<string, EntityKind>()
   const seenIds = new Set<string>()
 
-  exchange.nodes.forEach((node, index) => {
-    if (seenIds.has(node.id)) {
-      issues.push({ code: 'duplicate_id', path: `nodes[${index}].id`, entityId: node.id, message: `Duplicate node ID "${node.id}"` })
-    } else {
-      seenIds.add(node.id)
-      nodeIds.add(node.id)
-    }
-  })
-  exchange.nodes.forEach((node, index) => {
-    if (node.parent && !nodeIds.has(node.parent)) {
+  normalizedEntities.forEach((entity, index) => {
+    if (seenIds.has(entity.id)) {
       issues.push({
-        code: 'unknown_parent',
-        path: `nodes[${index}].parent`,
-        entityId: node.id,
-        message: `Node "${node.id}" references unknown parent "${node.parent}"`,
+        code: 'duplicate_id',
+        path: `${entityArrayPath}[${index}].id`,
+        entityId: entity.id,
+        message: `Duplicate entity ID "${entity.id}"`,
       })
+    } else {
+      seenIds.add(entity.id)
+      entityKinds.set(entity.id, entity.kind)
     }
   })
+
+  normalizedEntities.forEach((entity, index) => {
+    if (entity.kind === 'mindmap' && entity.parent) {
+      const parentKind = entityKinds.get(entity.parent)
+      if (!parentKind) {
+        issues.push({
+          code: 'unknown_parent',
+          path: `${entityArrayPath}[${index}].parent`,
+          entityId: entity.id,
+          message: `Node "${entity.id}" references unknown parent "${entity.parent}"`,
+        })
+      } else if (parentKind !== 'mindmap') {
+        issues.push({
+          code: 'schema_error',
+          path: `${entityArrayPath}[${index}].parent`,
+          entityId: entity.id,
+          message: `Parent "${entity.parent}" of kind "${parentKind}" cannot participate in hierarchy`,
+        })
+      }
+    }
+  })
+
   ;(exchange.relations ?? []).forEach((relation, index) => {
     if (relation.id) {
       if (seenIds.has(relation.id)) {
@@ -533,45 +961,70 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
         seenIds.add(relation.id)
       }
     }
-    if (!nodeIds.has(relation.source)) {
+    if (relation.preset && !getConnectionPreset(relation.preset)) {
+      issues.push({
+        code: 'schema_error',
+        path: `relations[${index}].preset`,
+        entityId: relation.id,
+        message: `Unknown connection preset "${relation.preset}"`,
+      })
+    }
+    const sourceKind = entityKinds.get(relation.source)
+    if (!sourceKind) {
       issues.push({
         code: 'missing_endpoint',
         path: `relations[${index}].source`,
         entityId: relation.id,
-        message: `Relation source "${relation.source}" does not exist in nodes`,
+        message: `Relation source "${relation.source}" does not exist`,
+      })
+    } else if (!isConnectableEntity(sourceKind)) {
+      issues.push({
+        code: 'schema_error',
+        path: `relations[${index}].source`,
+        entityId: relation.source,
+        message: `Entity "${relation.source}" of kind "${sourceKind}" cannot be connected`,
       })
     }
-    if (!nodeIds.has(relation.target)) {
+    const targetKind = entityKinds.get(relation.target)
+    if (!targetKind) {
       issues.push({
         code: 'missing_endpoint',
         path: `relations[${index}].target`,
         entityId: relation.id,
-        message: `Relation target "${relation.target}" does not exist in nodes`,
+        message: `Relation target "${relation.target}" does not exist`,
+      })
+    } else if (!isConnectableEntity(targetKind)) {
+      issues.push({
+        code: 'schema_error',
+        path: `relations[${index}].target`,
+        entityId: relation.target,
+        message: `Entity "${relation.target}" of kind "${targetKind}" cannot be connected`,
       })
     }
   })
 
   if (issues.length) return { ok: false, issues }
 
-  // Verify hierarchy acyclicity on incoming nodes before layout.
-  const preConnections: Link[] = []
-  for (const node of exchange.nodes) {
-    if (!node.parent) continue
-    preConnections.push({
+  // Verify hierarchy acyclicity on eligible mindmap participants before layout.
+  const mindmapEntities = normalizedEntities.filter((e): e is Extract<CompactEntity, { kind: 'mindmap' }> => e.kind === 'mindmap')
+  const preConnections: Link[] = mindmapEntities
+    .filter(node => node.parent)
+    .map(node => ({
       id: `${node.parent}->${node.id}`,
-      source: node.parent,
+      source: node.parent!,
       target: node.id,
       kind: 'hierarchy',
       title: '',
       notes: '',
       category: '',
-      style: defaultStyle,
-    })
-  }
+      semantics: { ...defaultHierarchySemantics },
+      style: { ...defaultHierarchyStyle },
+    }))
   const preBoard: Board = {
-    version: 2,
-    nodes: exchange.nodes.map(node => ({
+    version: 3,
+    entities: mindmapEntities.map((node): MindmapEntity => ({
       id: node.id,
+      kind: 'mindmap',
       position: node.position ?? { x: 0, y: 0 },
       title: node.title,
       ...(node.notes !== undefined ? { notes: node.notes } : {}),
@@ -579,28 +1032,27 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
       ...(node.color !== undefined ? { color: node.color } : {}),
     })),
     connections: preConnections,
-    strokes: [],
-    collapsed: exchange.nodes.filter(node => node.collapsed).map(node => node.id),
+    collapsed: mindmapEntities.filter(node => node.collapsed).map(node => node.id),
     openNotes: [],
   }
   const preGraph = hierarchy(preBoard)
-  if (preGraph.visited !== preBoard.nodes.length) {
+  if (preGraph.visited !== mindmapEntities.length) {
     return {
       ok: false,
       issues: [{
         code: 'hierarchy_cycle',
-        path: 'nodes',
+        path: entityArrayPath,
         message: 'Hierarchy cycle detected in compact exchange parent references',
       }],
     }
   }
 
-  const unpositioned = exchange.nodes.filter(node => !node.position)
+  const unpositionedMindmaps = mindmapEntities.filter(node => !node.position)
   const warnings: ImportWarning[] = []
   let usedFallbackLayout = false
   let laidOutPositions = new Map<string, Point>()
 
-  if (unpositioned.length) {
+  if (unpositionedMindmaps.length) {
     const request: LayoutRequest = {
       scope: 'all',
       direction: options.direction ?? exchange.direction ?? 'RIGHT',
@@ -633,7 +1085,7 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
       }
     }
 
-    const invalidIds = unpositioned
+    const invalidIds = unpositionedMindmaps
       .filter(node => {
         const pos = plan.positions.get(node.id)
         return !pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)
@@ -654,20 +1106,43 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
     }
   }
 
+  // Deterministically lay out unpositioned general visual entities (non-mindmap) in a clean grid.
+  const unpositionedGeneral = normalizedEntities.filter(entity => entity.kind !== 'mindmap' && !entity.position)
+  if (unpositionedGeneral.length) {
+    let col = 0
+    let cursorX = 0
+    let cursorY = 0
+    let rowHeight = 0
+    const cols = Math.max(1, Math.ceil(Math.sqrt(unpositionedGeneral.length)))
+    for (const entity of unpositionedGeneral) {
+      const size = estimatedCompactSize(entity)
+      laidOutPositions.set(entity.id, { x: cursorX, y: cursorY })
+      rowHeight = Math.max(rowHeight, size.height)
+      col++
+      if (col >= cols) {
+        col = 0
+        cursorX = 0
+        cursorY += rowHeight + 48
+        rowHeight = 0
+      } else {
+        cursorX += size.width + 48
+      }
+    }
+  }
+
   const existing = options.mode === 'append' ? options.existingDocument : undefined
   const usedIds = new Set<string>(
     existing
       ? [
-          ...existing.nodes.map(node => node.id),
+          ...existing.entities.map(entity => entity.id),
           ...existing.connections.map(edge => edge.id),
-          ...existing.strokes.map(stroke => stroke.id),
         ]
       : [],
   )
   const idMapping: Record<string, string> = {}
-  const mapNodeId = new Map<string, string>()
-  for (const node of exchange.nodes) {
-    mapNodeId.set(node.id, allocateExplicitId(node.id, usedIds, idMapping))
+  const mapEntityId = new Map<string, string>()
+  for (const entity of normalizedEntities) {
+    mapEntityId.set(entity.id, allocateExplicitId(entity.id, usedIds, idMapping))
   }
 
   // Reserve explicitly requested relation IDs before generating hierarchy or anonymous relation IDs.
@@ -682,20 +1157,25 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
   const unpositionedBoxes: Array<{ id: string; box: Box }> = []
   const initialPositions = new Map<string, Point>()
 
-  for (const node of exchange.nodes) {
-    const nextId = mapNodeId.get(node.id)!
-    const pos = node.position ?? laidOutPositions.get(node.id)!
+  for (const entity of normalizedEntities) {
+    const nextId = mapEntityId.get(entity.id)!
+    const pos = entity.position ?? laidOutPositions.get(entity.id) ?? { x: 0, y: 0 }
+    const size = estimatedCompactSize(entity)
     initialPositions.set(nextId, pos)
-    if (node.position) {
-      explicitItems.push({ id: nextId, title: node.title, box: { ...node.position, ...CARD_SIZE } })
+    if (entity.position) {
+      explicitItems.push({
+        id: nextId,
+        title: entity.kind === 'mindmap' ? entity.title : entity.kind,
+        box: { ...entity.position, ...size },
+      })
     } else {
-      unpositionedBoxes.push({ id: nextId, box: { ...pos, ...CARD_SIZE } })
+      unpositionedBoxes.push({ id: nextId, box: { ...pos, ...size } })
     }
   }
 
   const existingBoxes = existing ? boardBoxes(existing) : []
 
-  // Warn on overlaps involving explicitly positioned nodes while preserving their exact coordinates.
+  // Warn on overlaps involving explicitly positioned entities while preserving their coordinates.
   if (explicitItems.length) {
     const overlapIndex = new BoxIndex()
     for (const box of existingBoxes) overlapIndex.add(box)
@@ -704,14 +1184,14 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
         warnings.push({
           code: 'position_overlap',
           entityId: item.id,
-          message: `Explicit position for node "${item.title}" (${item.id}) overlaps another node or existing content.`,
+          message: `Explicit position for "${item.title}" (${item.id}) overlaps another entity or existing content.`,
         })
       }
       overlapIndex.add(item.box)
     }
   }
 
-  // Shift automatically positioned nodes clear of existing content and explicitly positioned nodes.
+  // Shift automatically positioned entities clear of existing content and explicitly positioned items.
   if (unpositionedBoxes.length && (existingBoxes.length || explicitItems.length)) {
     const obstacles: Box[] = [
       ...existingBoxes,
@@ -734,23 +1214,16 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
     })
   }
 
-  const compiledNodes: Board['nodes'] = exchange.nodes.map(node => {
-    const nextId = mapNodeId.get(node.id)!
-    return {
-      id: nextId,
-      position: initialPositions.get(nextId)!,
-      title: node.title,
-      ...(node.notes !== undefined ? { notes: node.notes } : {}),
-      tone: node.tone ?? 'blue',
-      ...(node.color !== undefined ? { color: node.color } : {}),
-    }
+  const compiledEntities: VisualEntity[] = normalizedEntities.map(entity => {
+    const nextId = mapEntityId.get(entity.id)!
+    return materializeCompactEntity(entity, nextId, initialPositions.get(nextId)!)
   })
 
   const compiledConnections: Link[] = []
-  for (const node of exchange.nodes) {
+  for (const node of mindmapEntities) {
     if (!node.parent) continue
-    const source = mapNodeId.get(node.parent)!
-    const target = mapNodeId.get(node.id)!
+    const source = mapEntityId.get(node.parent)!
+    const target = mapEntityId.get(node.id)!
     const id = allocateGeneratedId(`${source}-${target}`, usedIds)
     compiledConnections.push({
       id,
@@ -760,13 +1233,28 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
       title: '',
       notes: '',
       category: '',
-      style: defaultStyle,
+      semantics: { ...defaultHierarchySemantics },
+      style: { ...defaultHierarchyStyle },
     })
   }
   ;(exchange.relations ?? []).forEach((relation, index) => {
-    const source = mapNodeId.get(relation.source)!
-    const target = mapNodeId.get(relation.target)!
+    const source = mapEntityId.get(relation.source)!
+    const target = mapEntityId.get(relation.target)!
     const id = explicitRelationIds.get(index) ?? allocateGeneratedId(`rel-${index + 1}-${source}-${target}`, usedIds)
+    const preset = relation.preset ? getConnectionPreset(relation.preset) : undefined
+    const baseSemantics = preset?.semantics ?? defaultRelationSemantics
+    const baseStyle = preset?.style ?? defaultStyle
+    const { arrows, ...restStyle } = relation.style ?? {}
+    const arrowMarkers = arrows === 'none'
+      ? { startMarker: 'none' as const, endMarker: 'none' as const }
+      : arrows === 'both'
+        ? { startMarker: 'filled-arrow' as const, endMarker: 'filled-arrow' as const }
+        : arrows === 'end'
+          ? { startMarker: 'none' as const, endMarker: 'filled-arrow' as const }
+          : {}
+    const arrowDir = !relation.semantics?.direction && arrows
+      ? (arrows === 'none' ? 'undirected' as const : arrows === 'both' ? 'bidirectional' as const : 'forward' as const)
+      : undefined
     compiledConnections.push({
       id,
       source,
@@ -775,28 +1263,32 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
       title: relation.title ?? '',
       notes: relation.notes ?? '',
       category: relation.category ?? '',
-      style: { ...defaultStyle, ...relation.style },
+      semantics: {
+        ...baseSemantics,
+        ...relation.semantics,
+        direction: arrowDir ?? relation.semantics?.direction ?? baseSemantics.direction,
+      },
+      style: { ...baseStyle, ...arrowMarkers, ...restStyle },
+      ...(relation.labels?.length ? { labels: relation.labels } : {}),
     })
   })
 
-  const compiledCollapsed = exchange.nodes
+  const compiledCollapsed = mindmapEntities
     .filter(node => node.collapsed)
-    .map(node => mapNodeId.get(node.id)!)
+    .map(node => mapEntityId.get(node.id)!)
 
   const candidateBoard: Board = existing
     ? {
-        version: 2,
-        nodes: [...existing.nodes, ...compiledNodes],
+        version: 3,
+        entities: [...existing.entities, ...compiledEntities],
         connections: [...existing.connections, ...compiledConnections],
-        strokes: existing.strokes,
         collapsed: [...existing.collapsed, ...compiledCollapsed],
         openNotes: existing.openNotes,
       }
     : {
-        version: 2,
-        nodes: compiledNodes,
+        version: 3,
+        entities: compiledEntities,
         connections: compiledConnections,
-        strokes: [],
         collapsed: compiledCollapsed,
         openNotes: [],
       }
@@ -883,9 +1375,8 @@ export async function prepareImport(
       : {
           type: 'appendDocument' as const,
           additions: {
-            nodes: compiled.board.nodes.slice(options.current.board.nodes.length),
+            entities: compiled.board.entities.slice(options.current.board.entities.length),
             connections: compiled.board.connections.slice(options.current.board.connections.length),
-            strokes: compiled.board.strokes.slice(options.current.board.strokes.length),
             collapsed: compiled.board.collapsed.slice(options.current.board.collapsed.length),
             openNotes: compiled.board.openNotes.slice(options.current.board.openNotes.length),
           },
@@ -900,6 +1391,9 @@ export async function prepareImport(
       return { ok: false, issues: preparedTx.issues.map(({ code, path, entityId, message }) => ({ code: code as ValidationIssue['code'], path, entityId, message })) }
     }
 
+    const totalStrokes = compiled.board.entities.filter(e => e.kind === 'freehand').length
+    const totalNonStroke = compiled.board.entities.length - totalStrokes
+    const existingNonStroke = options.current.board.entities.filter(e => e.kind !== 'freehand').length
     return {
       ok: true,
       prepared: {
@@ -910,16 +1404,16 @@ export async function prepareImport(
         nextState: { board: compiled.board, metadata: nextMeta },
         transaction: preparedTx.prepared,
         summary: {
-          addedNodes: options.mode === 'append'
-            ? compiled.board.nodes.length - options.current.board.nodes.length
-            : compiled.board.nodes.length,
+          addedNodes: options.mode === 'append' ? totalNonStroke - existingNonStroke : totalNonStroke,
           addedConnections: options.mode === 'append'
             ? compiled.board.connections.length - options.current.board.connections.length
             : compiled.board.connections.length,
-          addedStrokes: 0,
-          totalNodes: compiled.board.nodes.length,
+          addedStrokes: options.mode === 'append'
+            ? totalStrokes - options.current.board.entities.filter(e => e.kind === 'freehand').length
+            : totalStrokes,
+          totalNodes: totalNonStroke,
           totalConnections: compiled.board.connections.length,
-          totalStrokes: compiled.board.strokes.length,
+          totalStrokes,
           remappedIds: compiled.idMapping,
           usedFallbackLayout: compiled.usedFallbackLayout,
         },
@@ -945,24 +1439,44 @@ export async function prepareImport(
         }],
       }
     }
-    const envelope = fullDocumentExportSchema.safeParse(raw)
-    if (!envelope.success) {
-      return { ok: false, issues: mapZodIssues(envelope.error.issues) }
+    const rawDocVersion = (raw.document as { version?: unknown } | undefined)?.version
+    if (rawDocVersion === 2) {
+      const legacyEnv = legacyFullDocumentExportSchema.safeParse(raw)
+      if (!legacyEnv.success) return { ok: false, issues: mapZodIssues(legacyEnv.error.issues) }
+      const legacyFp = await computeBoardFingerprint(legacyEnv.data.document as unknown as Board)
+      options.signal?.throwIfAborted()
+      if (legacyFp !== legacyEnv.data.fingerprint) {
+        warnings.push({
+          code: 'fingerprint_mismatch',
+          message: 'Document content does not match its exported SHA-256 fingerprint.',
+        })
+      }
+      const migrated = validateBoard(legacyEnv.data.document, { prefix: 'document' })
+      if (!migrated.ok) return migrated
+      sourceFormat = 'visual-workspace-document'
+      importedBoard = migrated.board
+      importedMetadata = legacyEnv.data.metadata
+      importedViewport = legacyEnv.data.viewport
+    } else {
+      const envelope = fullDocumentExportSchema.safeParse(raw)
+      if (!envelope.success) {
+        return { ok: false, issues: mapZodIssues(envelope.error.issues) }
+      }
+      const boardCheck = validateBoard(envelope.data.document, { prefix: 'document' })
+      if (!boardCheck.ok) return boardCheck
+      const actualFingerprint = await computeBoardFingerprint(boardCheck.board)
+      options.signal?.throwIfAborted()
+      if (actualFingerprint !== envelope.data.fingerprint) {
+        warnings.push({
+          code: 'fingerprint_mismatch',
+          message: 'Document content does not match its exported SHA-256 fingerprint.',
+        })
+      }
+      sourceFormat = 'visual-workspace-document'
+      importedBoard = boardCheck.board
+      importedMetadata = envelope.data.metadata
+      importedViewport = envelope.data.viewport
     }
-    const boardCheck = validateBoard(envelope.data.document, { prefix: 'document' })
-    if (!boardCheck.ok) return boardCheck
-    const actualFingerprint = await computeBoardFingerprint(boardCheck.board)
-    options.signal?.throwIfAborted()
-    if (actualFingerprint !== envelope.data.fingerprint) {
-      warnings.push({
-        code: 'fingerprint_mismatch',
-        message: 'Document content does not match its exported SHA-256 fingerprint.',
-      })
-    }
-    sourceFormat = 'visual-workspace-document'
-    importedBoard = boardCheck.board
-    importedMetadata = envelope.data.metadata
-    importedViewport = envelope.data.viewport
   } else if ('board' in raw && 'viewport' in raw && !('format' in raw)) {
     const legacyBoardCheck = validateBoard(raw.board, { allowV1: true, prefix: 'board' })
     if (!legacyBoardCheck.ok) return legacyBoardCheck
@@ -999,6 +1513,8 @@ export async function prepareImport(
     if (!preparedTx.ok) {
       return { ok: false, issues: preparedTx.issues.map(({ code, path, entityId, message }) => ({ code: code as ValidationIssue['code'], path, entityId, message })) }
     }
+    const totalStrokes = importedBoard.entities.filter(e => e.kind === 'freehand').length
+    const totalNonStroke = importedBoard.entities.length - totalStrokes
     return {
       ok: true,
       prepared: {
@@ -1010,12 +1526,12 @@ export async function prepareImport(
         nextViewport: importedViewport,
         transaction: preparedTx.prepared,
         summary: {
-          addedNodes: importedBoard.nodes.length,
+          addedNodes: totalNonStroke,
           addedConnections: importedBoard.connections.length,
-          addedStrokes: importedBoard.strokes.length,
-          totalNodes: importedBoard.nodes.length,
+          addedStrokes: totalStrokes,
+          totalNodes: totalNonStroke,
           totalConnections: importedBoard.connections.length,
-          totalStrokes: importedBoard.strokes.length,
+          totalStrokes,
           remappedIds: {},
           usedFallbackLayout: false,
         },
@@ -1034,15 +1550,13 @@ export async function prepareImport(
 
   const existing = options.current.board
   const usedIds = new Set<string>([
-    ...existing.nodes.map(node => node.id),
+    ...existing.entities.map(entity => entity.id),
     ...existing.connections.map(edge => edge.id),
-    ...existing.strokes.map(stroke => stroke.id),
   ])
   const remappedIds: Record<string, string> = {}
   const idMap = new Map<string, string>()
 
-  for (const node of importedBoard.nodes) idMap.set(node.id, allocateExplicitId(node.id, usedIds, remappedIds))
-  for (const stroke of importedBoard.strokes) idMap.set(stroke.id, allocateExplicitId(stroke.id, usedIds, remappedIds))
+  for (const entity of importedBoard.entities) idMap.set(entity.id, allocateExplicitId(entity.id, usedIds, remappedIds))
   for (const edge of importedBoard.connections) idMap.set(edge.id, allocateExplicitId(edge.id, usedIds, remappedIds))
 
   for (const [oldId, newId] of Object.entries(remappedIds)) {
@@ -1054,30 +1568,35 @@ export async function prepareImport(
   }
 
   const shift = findNonOverlappingOffset(boardBoxes(existing), boardBoxes(importedBoard))
-  const addedNodes = importedBoard.nodes.map(node => ({
-    ...node,
-    id: idMap.get(node.id)!,
-    position: { x: node.position.x + shift.x, y: node.position.y + shift.y },
-  }))
-  const addedStrokes = importedBoard.strokes.map(stroke => ({
-    ...stroke,
-    id: idMap.get(stroke.id)!,
-    position: { x: stroke.position.x + shift.x, y: stroke.position.y + shift.y },
-  }))
+  const addedEntities = importedBoard.entities.map((entity): VisualEntity => {
+    const nextId = idMap.get(entity.id)!
+    if (entity.kind === 'line') {
+      return {
+        ...entity,
+        id: nextId,
+        position: { x: entity.position.x + shift.x, y: entity.position.y + shift.y },
+        end: { x: entity.end.x + shift.x, y: entity.end.y + shift.y },
+      }
+    }
+    return {
+      ...entity,
+      id: nextId,
+      position: { x: entity.position.x + shift.x, y: entity.position.y + shift.y },
+    }
+  })
   const addedConnections = importedBoard.connections.map(edge => ({
     ...edge,
     id: idMap.get(edge.id)!,
     source: idMap.get(edge.source)!,
     target: idMap.get(edge.target)!,
   }))
-  const addedCollapsed = importedBoard.collapsed.map(id => idMap.get(id)!)
-  const addedOpenNotes = importedBoard.openNotes.map(id => idMap.get(id)!)
+  const addedCollapsed = importedBoard.collapsed.map(id => idMap.get(id)!).filter(Boolean)
+  const addedOpenNotes = importedBoard.openNotes.map(id => idMap.get(id)!).filter(Boolean)
   const nextState: DocumentState = {
     board: {
-      version: 2,
-      nodes: [...existing.nodes, ...addedNodes],
+      version: 3,
+      entities: [...existing.entities, ...addedEntities],
       connections: [...existing.connections, ...addedConnections],
-      strokes: [...existing.strokes, ...addedStrokes],
       collapsed: [...existing.collapsed, ...addedCollapsed],
       openNotes: [...existing.openNotes, ...addedOpenNotes],
     },
@@ -1090,9 +1609,8 @@ export async function prepareImport(
       commands: [{
         type: 'appendDocument',
         additions: {
-          nodes: addedNodes,
+          entities: addedEntities,
           connections: addedConnections,
-          strokes: addedStrokes,
           collapsed: addedCollapsed,
           openNotes: addedOpenNotes,
         },
@@ -1104,6 +1622,8 @@ export async function prepareImport(
     return { ok: false, issues: preparedTx.issues.map(({ code, path, entityId, message }) => ({ code: code as ValidationIssue['code'], path, entityId, message })) }
   }
 
+  const addedStrokes = addedEntities.filter(e => e.kind === 'freehand').length
+  const totalStrokes = nextState.board.entities.filter(e => e.kind === 'freehand').length
   return {
     ok: true,
     prepared: {
@@ -1117,12 +1637,12 @@ export async function prepareImport(
       },
       transaction: preparedTx.prepared,
       summary: {
-        addedNodes: importedBoard.nodes.length,
-        addedConnections: importedBoard.connections.length,
-        addedStrokes: importedBoard.strokes.length,
-        totalNodes: nextState.board.nodes.length,
+        addedNodes: addedEntities.length - addedStrokes,
+        addedConnections: addedConnections.length,
+        addedStrokes,
+        totalNodes: nextState.board.entities.length - totalStrokes,
         totalConnections: nextState.board.connections.length,
-        totalStrokes: nextState.board.strokes.length,
+        totalStrokes,
         remappedIds,
         usedFallbackLayout: false,
       },

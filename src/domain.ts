@@ -1,31 +1,153 @@
 import { z } from 'zod'
+import {
+  connectionLabelSchema,
+  connectionSemanticsSchema,
+  defaultHierarchySemantics,
+  defaultRelationStyle,
+  getEntityCapabilities,
+  hexColorSchema,
+  isConnectableEntity,
+  isHierarchyParticipant,
+  linkStyleSchema,
+  pointSchema,
+  toneSchema,
+  visualEntitySchema,
+  type ConnectionLabel,
+  type ConnectionLabelRole,
+  type ConnectionPreset,
+  type ConnectionSemantics,
+  type ContainerEntity,
+  type ContainerStyle,
+  type Directionality,
+  type EndpointMarker,
+  type EntityCapabilities,
+  type EntityKind,
+  type FontFamily,
+  type FontWeight,
+  type FreehandEntity,
+  type IconEntity,
+  type IconName,
+  type LineEntity,
+  type LineStyle,
+  type LinkStyle,
+  type MindmapEntity,
+  type Point,
+  type RoutingKind,
+  type ShapeEntity,
+  type ShapeKind,
+  type ShapeStyle,
+  type Size,
+  type StickyEntity,
+  type StickyStyle,
+  type StrokePattern,
+  type TextAlign,
+  type TextEntity,
+  type TextStyle,
+  type Tone,
+  type VisualEntity,
+} from './entities.ts'
+
+export {
+  CONNECTION_PRESETS,
+  DEFAULT_CONTAINER_STYLE,
+  DEFAULT_ENTITY_SIZES,
+  DEFAULT_LINE_STYLE,
+  DEFAULT_SHAPE_STYLE,
+  DEFAULT_STICKY_STYLE,
+  DEFAULT_TEXT_STYLE,
+  ICON_NAMES,
+  MINDMAP_CARD_SIZE,
+  MIN_ENTITY_SIZES,
+  connectionLabelRoleSchema,
+  connectionLabelSchema,
+  connectionSemanticsSchema,
+  containerEntitySchema,
+  containerStyleSchema,
+  createDefaultEntity,
+  defaultHierarchySemantics,
+  defaultHierarchyStyle,
+  defaultRelationSemantics,
+  defaultRelationStyle,
+  directionalitySchema,
+  endpointMarkerSchema,
+  fontFamilySchema,
+  fontWeightSchema,
+  freehandEntitySchema,
+  getConnectionPreset,
+  getEntityCapabilities,
+  getEntityText,
+  hexColorSchema,
+  iconEntitySchema,
+  iconNameSchema,
+  isConnectableEntity,
+  isHierarchyParticipant,
+  isResizableEntity,
+  lineEntitySchema,
+  lineStyleSchema,
+  linkStyleSchema,
+  mindmapEntitySchema,
+  pointSchema,
+  routingKindSchema,
+  shapeEntitySchema,
+  shapeKindSchema,
+  shapeStyleSchema,
+  sizeSchema,
+  stickyEntitySchema,
+  stickyStyleSchema,
+  strokePatternSchema,
+  textAlignSchema,
+  textEntitySchema,
+  textStyleSchema,
+  toneSchema,
+  visualEntitySchema,
+} from './entities.ts'
+
+export type {
+  ConnectionLabel,
+  ConnectionLabelRole,
+  ConnectionPreset,
+  ConnectionSemantics,
+  ContainerEntity,
+  ContainerStyle,
+  Directionality,
+  EndpointMarker,
+  EntityCapabilities,
+  EntityKind,
+  FontFamily,
+  FontWeight,
+  FreehandEntity,
+  IconEntity,
+  IconName,
+  LineEntity,
+  LineStyle,
+  LinkStyle,
+  MindmapEntity,
+  Point,
+  RoutingKind,
+  ShapeEntity,
+  ShapeKind,
+  ShapeStyle,
+  Size,
+  StickyEntity,
+  StickyStyle,
+  StrokePattern,
+  TextAlign,
+  TextEntity,
+  TextStyle,
+  Tone,
+  VisualEntity,
+}
 
 export const DEFAULT_BOARD_TITLE = 'Product foundations'
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
-export const pointSchema = z.object({ x: z.number(), y: z.number() }).strict()
-export const hexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i)
-export const nodeSchema = z.object({
-  id: z.string().min(1),
-  position: pointSchema,
-  title: z.string(),
-  notes: z.string().optional(),
-  tone: z.enum(['blue', 'purple', 'green', 'amber']),
-  color: hexColorSchema.optional(),
-}).strict()
-export const linkStyleSchema = z.object({
-  pattern: z.enum(['solid', 'dashed', 'dotted']),
-  routing: z.enum(['straight', 'curve', 'elbow']),
-  color: hexColorSchema,
-  width: z.number().min(1).max(5),
-  arrows: z.enum(['none', 'end', 'both']),
-}).strict()
 export const geometrySchema = z.object({
   control: pointSchema.optional(),
   waypoints: z.array(pointSchema).optional(),
   label: pointSchema.optional(),
   note: pointSchema.optional(),
 }).strict()
+
 export const connectionSchema = z.object({
   id: z.string().min(1),
   source: z.string().min(1),
@@ -34,29 +156,73 @@ export const connectionSchema = z.object({
   title: z.string(),
   notes: z.string(),
   category: z.string(),
+  semantics: connectionSemanticsSchema,
   style: linkStyleSchema,
+  labels: z.array(connectionLabelSchema).optional(),
   geometry: geometrySchema.optional(),
 }).strict()
-export const strokeSchema = z.object({
+
+export const documentSchema = z.object({
+  version: z.literal(3),
+  entities: z.array(visualEntitySchema),
+  connections: z.array(connectionSchema),
+  collapsed: z.array(z.string().min(1)),
+  openNotes: z.array(z.string().min(1)),
+}).strict()
+
+// Legacy v1 / v2 schemas retained solely for validated backward-compatible migration.
+export const legacyNodeSchema = z.object({
+  id: z.string().min(1),
+  position: pointSchema,
+  title: z.string(),
+  notes: z.string().optional(),
+  tone: toneSchema,
+  color: hexColorSchema.optional(),
+}).strict()
+
+export const legacyLinkStyleSchema = z.object({
+  pattern: z.enum(['solid', 'dashed', 'dotted']),
+  routing: z.enum(['straight', 'curve', 'elbow']),
+  color: hexColorSchema,
+  width: z.number().min(1).max(5),
+  arrows: z.enum(['none', 'end', 'both']),
+}).strict()
+
+export const legacyConnectionSchema = z.object({
+  id: z.string().min(1),
+  source: z.string().min(1),
+  target: z.string().min(1),
+  kind: z.enum(['hierarchy', 'relation']),
+  title: z.string(),
+  notes: z.string(),
+  category: z.string(),
+  style: legacyLinkStyleSchema,
+  geometry: geometrySchema.optional(),
+}).strict()
+
+export const legacyStrokeSchema = z.object({
   id: z.string().min(1),
   position: pointSchema,
   points: z.array(pointSchema).min(1),
   width: z.number().positive(),
   height: z.number().positive(),
 }).strict()
-export const documentSchema = z.object({
+
+export const legacyDocumentSchema = z.object({
   version: z.literal(2),
-  nodes: z.array(nodeSchema),
-  connections: z.array(connectionSchema),
-  strokes: z.array(strokeSchema),
+  nodes: z.array(legacyNodeSchema),
+  connections: z.array(legacyConnectionSchema),
+  strokes: z.array(legacyStrokeSchema),
   collapsed: z.array(z.string().min(1)),
   openNotes: z.array(z.string().min(1)),
 }).strict()
+
 export const viewportSchema = z.object({
   x: z.number(),
   y: z.number(),
   zoom: z.number().min(0.2).max(2.5),
 }).strict()
+
 export const metadataSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -64,11 +230,11 @@ export const metadataSchema = z.object({
   updatedAt: z.iso.datetime(),
 }).strict()
 
-export type Point = z.infer<typeof pointSchema>
 export type Board = z.infer<typeof documentSchema>
+export type LegacyBoardV2 = z.infer<typeof legacyDocumentSchema>
 export type Geometry = z.infer<typeof geometrySchema>
 export type Link = z.infer<typeof connectionSchema>
-export type Stroke = Board['strokes'][number]
+export type Stroke = FreehandEntity
 export type Viewport = z.infer<typeof viewportSchema>
 export type DocumentMetadata = z.infer<typeof metadataSchema>
 export type DocumentSnapshot = {
@@ -99,6 +265,14 @@ export interface ValidationIssue {
   message: string
 }
 
+export function boardMindmapNodes(board: Board): MindmapEntity[] {
+  return board.entities.filter((entity): entity is MindmapEntity => entity.kind === 'mindmap')
+}
+
+export function boardFreehands(board: Board): FreehandEntity[] {
+  return board.entities.filter((entity): entity is FreehandEntity => entity.kind === 'freehand')
+}
+
 export function createMetadata(
   title = DEFAULT_BOARD_TITLE,
   id: string = crypto.randomUUID(),
@@ -110,7 +284,7 @@ export function createMetadata(
 /**
  * Deterministic canonical JSON serialization for SHA-256 content fingerprinting:
  * - Object keys are sorted lexicographically and `undefined` properties are omitted.
- * - Array order is preserved (including node and structural sibling connection order).
+ * - Array order is preserved (including entity order and structural sibling connection order).
  * - Negative zero (`-0`) is normalized to `0`.
  */
 export function canonicalJson(value: unknown): string {
@@ -138,7 +312,11 @@ export async function computeBoardFingerprint(board: Board): Promise<string> {
 }
 
 export function hierarchy(board: Board) {
-  const nodes = new Map(board.nodes.map(node => [node.id, node]))
+  const entities = new Map(board.entities.map(entity => [entity.id, entity]))
+  const nodes = new Map<string, MindmapEntity>()
+  for (const entity of board.entities) {
+    if (entity.kind === 'mindmap' && isHierarchyParticipant(entity)) nodes.set(entity.id, entity)
+  }
   const parents = new Map<string, string>()
   const children = new Map<string, string[]>()
   for (const edge of board.connections) {
@@ -148,7 +326,7 @@ export function hierarchy(board: Board) {
     siblings.push(edge.target)
     children.set(edge.source, siblings)
   }
-  const roots = board.nodes.filter(node => !parents.has(node.id)).map(node => node.id)
+  const roots = [...nodes.keys()].filter(id => !parents.has(id))
   const collapsed = new Set(board.collapsed)
   const representatives = new Map<string, string>()
   const visit: string[] = []
@@ -179,7 +357,7 @@ export function hierarchy(board: Board) {
     return seen
   }
   const representative = (id: string) => representatives.get(id) ?? id
-  return { nodes, children, parents, roots, descendants, totals, representative, visited: visit.length }
+  return { entities, nodes, children, parents, roots, descendants, totals, representative, visited: visit.length }
 }
 
 export function project(board: Board, graph = hierarchy(board)) {
@@ -220,9 +398,7 @@ export function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id]
 }
 
-export const defaultStyle: Link['style'] = {
-  pattern: 'dashed', routing: 'curve', color: '#b4a0ce', width: 2, arrows: 'end',
-}
+export const defaultStyle: Link['style'] = defaultRelationStyle
 
 export function formatZodPath(path: PropertyKey[], prefix = '') {
   const formatted = path.reduce<string>((acc, part) => {
@@ -257,9 +433,127 @@ export function mapZodIssues(issues: z.core.$ZodIssue[], prefix = ''): Validatio
   })
 }
 
-export function validateBoard(
+function migrateLegacyV2Connection(edge: z.infer<typeof legacyConnectionSchema>): Link {
+  const isHierarchy = edge.kind === 'hierarchy'
+  const direction: ConnectionSemantics['direction'] = isHierarchy
+    ? 'forward'
+    : edge.style.arrows === 'none'
+      ? 'undirected'
+      : edge.style.arrows === 'both'
+        ? 'bidirectional'
+        : 'forward'
+  const startMarker: EndpointMarker = !isHierarchy && edge.style.arrows === 'both' ? 'filled-arrow' : 'none'
+  const endMarker: EndpointMarker = !isHierarchy && edge.style.arrows !== 'none' ? 'filled-arrow' : 'none'
+  return {
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    kind: edge.kind,
+    title: edge.title,
+    notes: edge.notes,
+    category: edge.category,
+    semantics: isHierarchy
+      ? { ...defaultHierarchySemantics }
+      : { ...(edge.category ? { type: edge.category } : {}), direction },
+    style: {
+      pattern: edge.style.pattern,
+      routing: edge.style.routing,
+      color: edge.style.color,
+      width: edge.style.width,
+      opacity: 1,
+      startMarker,
+      endMarker,
+    },
+    ...(edge.geometry !== undefined ? { geometry: edge.geometry } : {}),
+  }
+}
+
+export function migrateBoard(
   input: unknown,
   options: { allowV1?: boolean; prefix?: string } = {},
+): { ok: true; board: Board; sourceVersion: 1 | 2 | 3 } | { ok: false; issues: ValidationIssue[] } {
+  const prefix = options.prefix ?? ''
+  const pathOf = (sub: string) => (prefix ? `${prefix}.${sub}` : sub)
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {
+      ok: false,
+      issues: [{ code: 'schema_error', path: prefix || 'document', message: 'Document must be an object' }],
+    }
+  }
+  const raw = input as Record<string, unknown>
+  if (raw.version === 3) {
+    const parsed = documentSchema.safeParse(raw)
+    if (!parsed.success) {
+      return { ok: false, issues: mapZodIssues(parsed.error.issues, prefix) }
+    }
+    return { ok: true, board: parsed.data, sourceVersion: 3 }
+  }
+
+  if (raw.version === 1 && !options.allowV1) {
+    return {
+      ok: false,
+      issues: [{
+        code: 'unsupported_version',
+        path: pathOf('version'),
+        message: 'Unsupported document version: 1',
+      }],
+    }
+  }
+
+  if (raw.version === 1 || raw.version === 2) {
+    let candidate: unknown = raw
+    if (raw.version === 1) {
+      const v1Connections = z.array(legacyConnectionSchema.omit({ geometry: true })).safeParse(raw.connections)
+      if (!v1Connections.success) {
+        return { ok: false, issues: mapZodIssues(v1Connections.error.issues, pathOf('connections')) }
+      }
+      candidate = { ...raw, version: 2, connections: v1Connections.data }
+    }
+    const parsed = legacyDocumentSchema.safeParse(candidate)
+    if (!parsed.success) {
+      return { ok: false, issues: mapZodIssues(parsed.error.issues, prefix) }
+    }
+    const legacy = parsed.data
+    const migrated: Board = {
+      version: 3,
+      entities: [
+        ...legacy.nodes.map((node): MindmapEntity => ({
+          id: node.id,
+          kind: 'mindmap',
+          position: node.position,
+          title: node.title,
+          ...(node.notes !== undefined ? { notes: node.notes } : {}),
+          tone: node.tone,
+          ...(node.color !== undefined ? { color: node.color } : {}),
+        })),
+        ...legacy.strokes.map((stroke): FreehandEntity => ({
+          id: stroke.id,
+          kind: 'freehand',
+          position: stroke.position,
+          size: { width: stroke.width, height: stroke.height },
+          points: stroke.points,
+        })),
+      ],
+      connections: legacy.connections.map(migrateLegacyV2Connection),
+      collapsed: [...legacy.collapsed],
+      openNotes: [...legacy.openNotes],
+    }
+    return { ok: true, board: migrated, sourceVersion: raw.version }
+  }
+
+  return {
+    ok: false,
+    issues: [{
+      code: 'unsupported_version',
+      path: pathOf('version'),
+      message: `Unsupported document version: ${String(raw.version)}`,
+    }],
+  }
+}
+
+export function validateBoard(
+  input: unknown,
+  options: { allowV1?: boolean; allowLegacy?: boolean; prefix?: string } = {},
 ): { ok: true; board: Board } | { ok: false; issues: ValidationIssue[] } {
   const prefix = options.prefix ?? ''
   const pathOf = (sub: string) => (prefix ? `${prefix}.${sub}` : sub)
@@ -270,61 +564,101 @@ export function validateBoard(
     }
   }
   const raw = input as Record<string, unknown>
-  if (raw.version !== 2 && !(options.allowV1 && raw.version === 1)) {
+  if (raw.version === 2 && options.allowLegacy === false) {
     return {
       ok: false,
       issues: [{
         code: 'unsupported_version',
         path: pathOf('version'),
-        message: `Unsupported document version: ${String(raw.version)}`,
+        message: 'Unsupported document version: 2',
       }],
     }
   }
-  let candidate: unknown = raw
-  if (options.allowV1 && raw.version === 1) {
-    const v1Connections = z.array(connectionSchema.omit({ geometry: true })).safeParse(raw.connections)
-    if (!v1Connections.success) {
-      return { ok: false, issues: mapZodIssues(v1Connections.error.issues, pathOf('connections')) }
-    }
-    candidate = { ...raw, version: 2, connections: v1Connections.data }
-  }
-  const parsed = documentSchema.safeParse(candidate)
-  if (!parsed.success) {
-    return { ok: false, issues: mapZodIssues(parsed.error.issues, prefix) }
-  }
-  const board = parsed.data
+
+  const migrated = migrateBoard(input, { allowV1: options.allowV1, prefix })
+  if (!migrated.ok) return migrated
+  const board = migrated.board
   const issues: ValidationIssue[] = []
+
   const seenIds = new Set<string>()
   const recordId = (id: string, path: string) => {
     if (seenIds.has(id)) {
       issues.push({ code: 'duplicate_id', path, entityId: id, message: `Duplicate ID "${id}"` })
     } else seenIds.add(id)
   }
-  board.nodes.forEach((node, index) => recordId(node.id, pathOf(`nodes[${index}].id`)))
-  board.strokes.forEach((stroke, index) => recordId(stroke.id, pathOf(`strokes[${index}].id`)))
+  board.entities.forEach((entity, index) => recordId(entity.id, pathOf(`entities[${index}].id`)))
   board.connections.forEach((edge, index) => recordId(edge.id, pathOf(`connections[${index}].id`)))
 
-  const nodeIds = new Set(board.nodes.map(node => node.id))
+  const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
   const parents = new Map<string, string>()
   const relationIds = new Set<string>()
+
   board.connections.forEach((edge, index) => {
-    if (!nodeIds.has(edge.source)) {
+    if (edge.labels?.length) {
+      const labelIds = new Set<string>()
+      edge.labels.forEach((label, labelIndex) => {
+        if (labelIds.has(label.id)) {
+          issues.push({
+            code: 'duplicate_id',
+            path: pathOf(`connections[${index}].labels[${labelIndex}].id`),
+            entityId: label.id,
+            message: `Duplicate label ID "${label.id}" on connection "${edge.id}"`,
+          })
+        } else {
+          labelIds.add(label.id)
+        }
+      })
+    }
+    const sourceEntity = entityMap.get(edge.source)
+    const targetEntity = entityMap.get(edge.target)
+    if (!sourceEntity) {
       issues.push({
         code: 'missing_endpoint',
         path: pathOf(`connections[${index}].source`),
         entityId: edge.id,
         message: `Connection "${edge.id}" references missing source "${edge.source}"`,
       })
+    } else if (!isConnectableEntity(sourceEntity)) {
+      issues.push({
+        code: 'schema_error',
+        path: pathOf(`connections[${index}].source`),
+        entityId: edge.source,
+        message: `Entity "${edge.source}" of kind "${sourceEntity.kind}" cannot be a connection endpoint`,
+      })
     }
-    if (!nodeIds.has(edge.target)) {
+    if (!targetEntity) {
       issues.push({
         code: 'missing_endpoint',
         path: pathOf(`connections[${index}].target`),
         entityId: edge.id,
         message: `Connection "${edge.id}" references missing target "${edge.target}"`,
       })
+    } else if (!isConnectableEntity(targetEntity)) {
+      issues.push({
+        code: 'schema_error',
+        path: pathOf(`connections[${index}].target`),
+        entityId: edge.target,
+        message: `Entity "${edge.target}" of kind "${targetEntity.kind}" cannot be a connection endpoint`,
+      })
     }
+
     if (edge.kind === 'hierarchy') {
+      if (sourceEntity && !isHierarchyParticipant(sourceEntity)) {
+        issues.push({
+          code: 'schema_error',
+          path: pathOf(`connections[${index}].source`),
+          entityId: edge.source,
+          message: `Entity "${edge.source}" of kind "${sourceEntity.kind}" cannot participate in structural hierarchy`,
+        })
+      }
+      if (targetEntity && !isHierarchyParticipant(targetEntity)) {
+        issues.push({
+          code: 'schema_error',
+          path: pathOf(`connections[${index}].target`),
+          entityId: edge.target,
+          message: `Entity "${edge.target}" of kind "${targetEntity.kind}" cannot participate in structural hierarchy`,
+        })
+      }
       if (parents.has(edge.target)) {
         issues.push({
           code: 'multiple_parents',
@@ -340,10 +674,12 @@ export function validateBoard(
     }
   })
 
+  const hierarchyCount = board.entities.filter(isHierarchyParticipant).length
   if (!issues.some(issue => issue.code === 'missing_endpoint' || issue.code === 'multiple_parents')) {
     const graph = hierarchy(board)
-    if (graph.visited !== nodeIds.size) {
-      const cycleNode = board.nodes.find(node => !graph.totals.has(node.id) && graph.parents.has(node.id))?.id
+    if (graph.visited !== hierarchyCount) {
+      const cycleNode = board.entities.find(entity =>
+        isHierarchyParticipant(entity) && !graph.totals.has(entity.id) && graph.parents.has(entity.id))?.id
       issues.push({
         code: 'hierarchy_cycle',
         path: pathOf('connections'),
@@ -354,12 +690,13 @@ export function validateBoard(
   }
 
   board.collapsed.forEach((id, index) => {
-    if (!nodeIds.has(id)) {
+    const target = entityMap.get(id)
+    if (!target || !getEntityCapabilities(target).collapsible) {
       issues.push({
         code: 'invalid_view_ref',
         path: pathOf(`collapsed[${index}]`),
         entityId: id,
-        message: `Unknown node ID "${id}" in collapsed list`,
+        message: `Unknown or non-collapsible node ID "${id}" in collapsed list`,
       })
     }
   })

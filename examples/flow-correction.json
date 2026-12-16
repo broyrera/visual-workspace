@@ -2,7 +2,7 @@
   "format": "visual-workspace-patch",
   "version": 1,
   "documentId": "00000000-0000-4000-8000-000000000102",
-  "baseFingerprint": "48a7230c07e8a0f433bb410b1e238544c0a0be319abacefb0a42f0c78e932136",
+  "baseFingerprint": "cae37ec30750b807c91822df73c59b15d5dadd17fc9a22ce514050ea5fec22e5",
   "operations": [
     {
       "op": "node.create",

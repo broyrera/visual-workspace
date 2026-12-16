@@ -1,0 +1,765 @@
+import { z } from 'zod'
+
+export const pointSchema = z.object({ x: z.number(), y: z.number() }).strict()
+export const sizeSchema = z.object({
+  width: z.number().positive(),
+  height: z.number().positive(),
+}).strict()
+export const hexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i)
+
+export const toneSchema = z.enum(['blue', 'purple', 'green', 'amber'])
+export const shapeKindSchema = z.enum([
+  'rectangle',
+  'rounded-rectangle',
+  'ellipse',
+  'diamond',
+  'cylinder',
+])
+export const fontFamilySchema = z.enum(['sans', 'serif', 'mono'])
+export const fontWeightSchema = z.enum(['normal', 'medium', 'semibold', 'bold'])
+export const textAlignSchema = z.enum(['left', 'center', 'right'])
+
+export const strokePatternSchema = z.enum(['solid', 'dashed', 'dotted', 'dash-dot'])
+export const endpointMarkerSchema = z.enum([
+  'none',
+  'arrow',
+  'filled-arrow',
+  'triangle',
+  'diamond',
+  'filled-diamond',
+  'circle',
+  'filled-circle',
+  'bar',
+  'crow-foot',
+])
+export const routingKindSchema = z.enum(['straight', 'curve', 'elbow', 'manual'])
+export const directionalitySchema = z.enum(['undirected', 'forward', 'reverse', 'bidirectional'])
+export const connectionLabelRoleSchema = z.enum([
+  'primary',
+  'secondary',
+  'source',
+  'target',
+  'sequence',
+  'condition',
+  'cardinality',
+])
+
+export const ICON_NAMES = [
+  'box',
+  'circle-dot',
+  'database',
+  'server',
+  'cloud',
+  'cpu',
+  'globe',
+  'shield',
+  'lock',
+  'key',
+  'user',
+  'users',
+  'file-text',
+  'folder',
+  'layers',
+  'git-branch',
+  'workflow',
+  'zap',
+  'clock',
+  'calendar',
+  'check-circle',
+  'alert-triangle',
+  'x-circle',
+  'info',
+  'help-circle',
+  'lightbulb',
+  'target',
+  'flag',
+  'star',
+  'bookmark',
+  'search',
+  'settings',
+  'mail',
+  'message-square',
+  'terminal',
+  'code',
+] as const
+
+export const iconNameSchema = z.enum(ICON_NAMES)
+export type IconName = z.infer<typeof iconNameSchema>
+
+export const shapeStyleSchema = z.object({
+  fill: hexColorSchema,
+  borderColor: hexColorSchema,
+  borderWidth: z.number().min(0).max(8),
+  borderPattern: strokePatternSchema,
+  cornerRadius: z.number().min(0).max(64).optional(),
+  textColor: hexColorSchema,
+  fontSize: z.number().min(10).max(48),
+  fontFamily: fontFamilySchema,
+  fontWeight: fontWeightSchema,
+  textAlign: textAlignSchema,
+}).strict()
+
+export const textStyleSchema = z.object({
+  textColor: hexColorSchema,
+  fontSize: z.number().min(10).max(64),
+  fontFamily: fontFamilySchema,
+  fontWeight: fontWeightSchema,
+  textAlign: textAlignSchema,
+}).strict()
+
+export const stickyStyleSchema = z.object({
+  backgroundColor: hexColorSchema,
+  textColor: hexColorSchema,
+  fontSize: z.number().min(10).max(36),
+  fontFamily: fontFamilySchema,
+  fontWeight: fontWeightSchema,
+  textAlign: textAlignSchema,
+}).strict()
+
+export const lineStyleSchema = z.object({
+  color: hexColorSchema,
+  width: z.number().min(1).max(8),
+  pattern: strokePatternSchema,
+  opacity: z.number().min(0.1).max(1),
+  startMarker: endpointMarkerSchema,
+  endMarker: endpointMarkerSchema,
+}).strict()
+
+export const containerStyleSchema = z.object({
+  fill: hexColorSchema,
+  borderColor: hexColorSchema,
+  borderWidth: z.number().min(1).max(6),
+  borderPattern: strokePatternSchema,
+  cornerRadius: z.number().min(0).max(48),
+  titleColor: hexColorSchema,
+}).strict()
+
+export const mindmapEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('mindmap'),
+  position: pointSchema,
+  title: z.string(),
+  notes: z.string().optional(),
+  tone: toneSchema,
+  color: hexColorSchema.optional(),
+}).strict()
+
+export const shapeEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('shape'),
+  shape: shapeKindSchema,
+  position: pointSchema,
+  size: sizeSchema,
+  text: z.string().optional(),
+  notes: z.string().optional(),
+  style: shapeStyleSchema,
+}).strict()
+
+export const textEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('text'),
+  position: pointSchema,
+  size: sizeSchema,
+  content: z.string(),
+  style: textStyleSchema,
+}).strict()
+
+export const stickyEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('sticky'),
+  position: pointSchema,
+  size: sizeSchema,
+  content: z.string(),
+  notes: z.string().optional(),
+  style: stickyStyleSchema,
+}).strict()
+
+export const lineEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('line'),
+  position: pointSchema,
+  end: pointSchema,
+  label: z.string().optional(),
+  style: lineStyleSchema,
+}).strict()
+
+export const freehandEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('freehand'),
+  position: pointSchema,
+  size: sizeSchema,
+  points: z.array(pointSchema).min(1),
+}).strict()
+
+export const iconEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('icon'),
+  position: pointSchema,
+  size: sizeSchema,
+  icon: iconNameSchema,
+  color: hexColorSchema,
+  label: z.string().optional(),
+  notes: z.string().optional(),
+}).strict()
+
+export const containerEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('container'),
+  position: pointSchema,
+  size: sizeSchema,
+  title: z.string(),
+  notes: z.string().optional(),
+  style: containerStyleSchema,
+}).strict()
+
+export const visualEntitySchema = z.discriminatedUnion('kind', [
+  mindmapEntitySchema,
+  shapeEntitySchema,
+  textEntitySchema,
+  stickyEntitySchema,
+  lineEntitySchema,
+  freehandEntitySchema,
+  iconEntitySchema,
+  containerEntitySchema,
+])
+
+export type Point = z.infer<typeof pointSchema>
+export type Size = z.infer<typeof sizeSchema>
+export type Tone = z.infer<typeof toneSchema>
+export type ShapeKind = z.infer<typeof shapeKindSchema>
+export type FontFamily = z.infer<typeof fontFamilySchema>
+export type FontWeight = z.infer<typeof fontWeightSchema>
+export type TextAlign = z.infer<typeof textAlignSchema>
+export type StrokePattern = z.infer<typeof strokePatternSchema>
+export type EndpointMarker = z.infer<typeof endpointMarkerSchema>
+export type RoutingKind = z.infer<typeof routingKindSchema>
+export type Directionality = z.infer<typeof directionalitySchema>
+export type ConnectionLabelRole = z.infer<typeof connectionLabelRoleSchema>
+
+export type ShapeStyle = z.infer<typeof shapeStyleSchema>
+export type TextStyle = z.infer<typeof textStyleSchema>
+export type StickyStyle = z.infer<typeof stickyStyleSchema>
+export type LineStyle = z.infer<typeof lineStyleSchema>
+export type ContainerStyle = z.infer<typeof containerStyleSchema>
+
+export type MindmapEntity = z.infer<typeof mindmapEntitySchema>
+export type ShapeEntity = z.infer<typeof shapeEntitySchema>
+export type TextEntity = z.infer<typeof textEntitySchema>
+export type StickyEntity = z.infer<typeof stickyEntitySchema>
+export type LineEntity = z.infer<typeof lineEntitySchema>
+export type FreehandEntity = z.infer<typeof freehandEntitySchema>
+export type IconEntity = z.infer<typeof iconEntitySchema>
+export type ContainerEntity = z.infer<typeof containerEntitySchema>
+export type VisualEntity = z.infer<typeof visualEntitySchema>
+export type EntityKind = VisualEntity['kind']
+
+export const linkStyleSchema = z.object({
+  pattern: strokePatternSchema,
+  routing: routingKindSchema,
+  color: hexColorSchema,
+  width: z.number().min(1).max(5),
+  opacity: z.number().min(0.1).max(1),
+  startMarker: endpointMarkerSchema,
+  endMarker: endpointMarkerSchema,
+}).strict()
+
+export const connectionSemanticsSchema = z.object({
+  type: z.string().optional(),
+  direction: directionalitySchema,
+  description: z.string().optional(),
+}).strict()
+
+export const connectionLabelSchema = z.object({
+  id: z.string().min(1),
+  text: z.string(),
+  role: connectionLabelRoleSchema,
+  placement: z.object({
+    t: z.number().min(0).max(1),
+    offset: z.number().min(-240).max(240),
+  }).strict(),
+}).strict()
+
+export type LinkStyle = z.infer<typeof linkStyleSchema>
+export type ConnectionSemantics = z.infer<typeof connectionSemanticsSchema>
+export type ConnectionLabel = z.infer<typeof connectionLabelSchema>
+
+export interface EntityCapabilities {
+  movable: boolean
+  resizable: boolean
+  connectable: boolean
+  textEditable: boolean
+  styleEditable: boolean
+  hierarchyParticipant: boolean
+  collapsible: boolean
+  aspectLocked: boolean
+}
+
+const CAPABILITIES: Record<EntityKind, EntityCapabilities> = {
+  mindmap: {
+    movable: true,
+    resizable: false,
+    connectable: true,
+    textEditable: true,
+    styleEditable: true,
+    hierarchyParticipant: true,
+    collapsible: true,
+    aspectLocked: false,
+  },
+  shape: {
+    movable: true,
+    resizable: true,
+    connectable: true,
+    textEditable: true,
+    styleEditable: true,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
+  text: {
+    movable: true,
+    resizable: true,
+    connectable: true,
+    textEditable: true,
+    styleEditable: true,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
+  sticky: {
+    movable: true,
+    resizable: true,
+    connectable: true,
+    textEditable: true,
+    styleEditable: true,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
+  line: {
+    movable: true,
+    resizable: false,
+    connectable: false,
+    textEditable: true,
+    styleEditable: true,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
+  freehand: {
+    movable: true,
+    resizable: false,
+    connectable: false,
+    textEditable: false,
+    styleEditable: false,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
+  icon: {
+    movable: true,
+    resizable: true,
+    connectable: true,
+    textEditable: true,
+    styleEditable: true,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: true,
+  },
+  container: {
+    movable: true,
+    resizable: true,
+    connectable: true,
+    textEditable: true,
+    styleEditable: true,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
+}
+
+export function getEntityCapabilities(entityOrKind: VisualEntity | EntityKind): EntityCapabilities {
+  return CAPABILITIES[typeof entityOrKind === 'string' ? entityOrKind : entityOrKind.kind]
+}
+
+export function isHierarchyParticipant(entityOrKind: VisualEntity | EntityKind): boolean {
+  return getEntityCapabilities(entityOrKind).hierarchyParticipant
+}
+
+export function isConnectableEntity(entityOrKind: VisualEntity | EntityKind): boolean {
+  return getEntityCapabilities(entityOrKind).connectable
+}
+
+export function isResizableEntity(entityOrKind: VisualEntity | EntityKind): boolean {
+  return getEntityCapabilities(entityOrKind).resizable
+}
+
+export const MINDMAP_CARD_SIZE: Size = { width: 178, height: 48 }
+
+export const DEFAULT_ENTITY_SIZES: Record<'shape' | 'text' | 'sticky' | 'icon' | 'container', Size> = {
+  shape: { width: 168, height: 84 },
+  text: { width: 220, height: 44 },
+  sticky: { width: 184, height: 132 },
+  icon: { width: 56, height: 56 },
+  container: { width: 380, height: 240 },
+}
+
+export const MIN_ENTITY_SIZES: Record<'shape' | 'text' | 'sticky' | 'icon' | 'container', Size> = {
+  shape: { width: 48, height: 36 },
+  text: { width: 72, height: 28 },
+  sticky: { width: 104, height: 76 },
+  icon: { width: 28, height: 28 },
+  container: { width: 160, height: 100 },
+}
+
+export const DEFAULT_SHAPE_STYLE: ShapeStyle = {
+  fill: '#252a32',
+  borderColor: '#7da5d4',
+  borderWidth: 1.5,
+  borderPattern: 'solid',
+  cornerRadius: 8,
+  textColor: '#e4e4e7',
+  fontSize: 13,
+  fontFamily: 'sans',
+  fontWeight: 'medium',
+  textAlign: 'center',
+}
+
+export const DEFAULT_TEXT_STYLE: TextStyle = {
+  textColor: '#e4e4e7',
+  fontSize: 15,
+  fontFamily: 'sans',
+  fontWeight: 'medium',
+  textAlign: 'left',
+}
+
+export const DEFAULT_STICKY_STYLE: StickyStyle = {
+  backgroundColor: '#2d281f',
+  textColor: '#ede4d2',
+  fontSize: 13,
+  fontFamily: 'sans',
+  fontWeight: 'normal',
+  textAlign: 'left',
+}
+
+export const DEFAULT_LINE_STYLE: LineStyle = {
+  color: '#8ab8be',
+  width: 2,
+  pattern: 'solid',
+  opacity: 1,
+  startMarker: 'none',
+  endMarker: 'filled-arrow',
+}
+
+export const DEFAULT_CONTAINER_STYLE: ContainerStyle = {
+  fill: '#161a20',
+  borderColor: '#414650',
+  borderWidth: 1.5,
+  borderPattern: 'dashed',
+  cornerRadius: 12,
+  titleColor: '#a1a1aa',
+}
+
+export const defaultRelationStyle: LinkStyle = {
+  pattern: 'dashed',
+  routing: 'curve',
+  color: '#b4a0ce',
+  width: 2,
+  opacity: 1,
+  startMarker: 'none',
+  endMarker: 'filled-arrow',
+}
+
+export const defaultHierarchyStyle: LinkStyle = {
+  pattern: 'solid',
+  routing: 'curve',
+  color: '#535b68',
+  width: 1.5,
+  opacity: 1,
+  startMarker: 'none',
+  endMarker: 'none',
+}
+
+export const defaultRelationSemantics: ConnectionSemantics = {
+  direction: 'forward',
+}
+
+export const defaultHierarchySemantics: ConnectionSemantics = {
+  type: 'hierarchy',
+  direction: 'forward',
+}
+
+export interface ConnectionPreset {
+  id: string
+  name: string
+  category: 'general' | 'architecture' | 'uml' | 'reasoning' | 'process'
+  /** Documents whether notation follows standard UML/ERD convention or Visual Workspace conventions. */
+  notation: 'general-convention' | 'application-convention' | 'uml-inspired' | 'erd-inspired'
+  description: string
+  semantics: ConnectionSemantics
+  style: LinkStyle
+}
+
+export const CONNECTION_PRESETS: readonly ConnectionPreset[] = [
+  {
+    id: 'association',
+    name: 'Association',
+    category: 'general',
+    notation: 'general-convention',
+    description: 'Undirected conceptual link without directional dominance.',
+    semantics: { type: 'association', direction: 'undirected' },
+    style: { pattern: 'solid', routing: 'curve', color: '#8b95a7', width: 2, opacity: 1, startMarker: 'none', endMarker: 'none' },
+  },
+  {
+    id: 'directed-flow',
+    name: 'Directed flow',
+    category: 'general',
+    notation: 'general-convention',
+    description: 'One-way progression, flow, or influence from source to target.',
+    semantics: { type: 'flow', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'curve', color: '#7da5d4', width: 2, opacity: 1, startMarker: 'none', endMarker: 'filled-arrow' },
+  },
+  {
+    id: 'bidirectional',
+    name: 'Bidirectional',
+    category: 'general',
+    notation: 'general-convention',
+    description: 'Symmetric mutual exchange or two-way dependency.',
+    semantics: { type: 'bidirectional', direction: 'bidirectional' },
+    style: { pattern: 'solid', routing: 'curve', color: '#8ab8be', width: 2, opacity: 1, startMarker: 'filled-arrow', endMarker: 'filled-arrow' },
+  },
+  {
+    id: 'sync-call',
+    name: 'Synchronous call',
+    category: 'architecture',
+    notation: 'application-convention',
+    description: 'Blocking request or direct synchronous invocation (Visual Workspace convention).',
+    semantics: { type: 'request', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'elbow', color: '#7da5d4', width: 2, opacity: 1, startMarker: 'none', endMarker: 'filled-arrow' },
+  },
+  {
+    id: 'async-event',
+    name: 'Async event',
+    category: 'architecture',
+    notation: 'application-convention',
+    description: 'Asynchronous message, queue publication, or event stream (Visual Workspace convention).',
+    semantics: { type: 'event', direction: 'forward' },
+    style: { pattern: 'dashed', routing: 'curve', color: '#b4a0ce', width: 2, opacity: 1, startMarker: 'none', endMarker: 'arrow' },
+  },
+  {
+    id: 'response',
+    name: 'Response',
+    category: 'architecture',
+    notation: 'application-convention',
+    description: 'Return payload or acknowledgment accompanying a separate request edge (Visual Workspace convention).',
+    semantics: { type: 'response', direction: 'forward' },
+    style: { pattern: 'dotted', routing: 'curve', color: '#86b5a0', width: 2, opacity: 1, startMarker: 'none', endMarker: 'arrow' },
+  },
+  {
+    id: 'dependency',
+    name: 'Dependency',
+    category: 'uml',
+    notation: 'uml-inspired',
+    description: 'UML-inspired dependency: source requires or relies on target.',
+    semantics: { type: 'dependency', direction: 'forward' },
+    style: { pattern: 'dashed', routing: 'straight', color: '#8b95a7', width: 2, opacity: 1, startMarker: 'none', endMarker: 'arrow' },
+  },
+  {
+    id: 'inheritance',
+    name: 'Inheritance',
+    category: 'uml',
+    notation: 'uml-inspired',
+    description: 'UML-inspired generalization with hollow triangle at parent target.',
+    semantics: { type: 'inheritance', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'elbow', color: '#7da5d4', width: 2, opacity: 1, startMarker: 'none', endMarker: 'triangle' },
+  },
+  {
+    id: 'realization',
+    name: 'Realization',
+    category: 'uml',
+    notation: 'uml-inspired',
+    description: 'UML-inspired interface implementation with dashed line and hollow triangle.',
+    semantics: { type: 'realization', direction: 'forward' },
+    style: { pattern: 'dashed', routing: 'elbow', color: '#8ab8be', width: 2, opacity: 1, startMarker: 'none', endMarker: 'triangle' },
+  },
+  {
+    id: 'aggregation',
+    name: 'Aggregation',
+    category: 'uml',
+    notation: 'uml-inspired',
+    description: 'UML-inspired whole-part relation with hollow diamond at container side.',
+    semantics: { type: 'aggregation', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'elbow', color: '#d0b078', width: 2, opacity: 1, startMarker: 'diamond', endMarker: 'none' },
+  },
+  {
+    id: 'composition',
+    name: 'Composition',
+    category: 'uml',
+    notation: 'uml-inspired',
+    description: 'UML-inspired strong ownership with filled diamond at owner side.',
+    semantics: { type: 'composition', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'elbow', color: '#d0b078', width: 2, opacity: 1, startMarker: 'filled-diamond', endMarker: 'none' },
+  },
+  {
+    id: 'causes',
+    name: 'Causes',
+    category: 'reasoning',
+    notation: 'application-convention',
+    description: 'Direct causal or enabling influence between concepts.',
+    semantics: { type: 'causation', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'curve', color: '#d0b078', width: 2, opacity: 1, startMarker: 'none', endMarker: 'filled-arrow' },
+  },
+  {
+    id: 'supports',
+    name: 'Supports',
+    category: 'reasoning',
+    notation: 'application-convention',
+    description: 'Evidence or argument supporting a target claim.',
+    semantics: { type: 'support', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'curve', color: '#86b5a0', width: 2, opacity: 1, startMarker: 'none', endMarker: 'circle' },
+  },
+  {
+    id: 'contradicts',
+    name: 'Contradicts',
+    category: 'reasoning',
+    notation: 'application-convention',
+    description: 'Tension, trade-off, or mutual contradiction between claims.',
+    semantics: { type: 'contradiction', direction: 'undirected' },
+    style: { pattern: 'dash-dot', routing: 'curve', color: '#cd8c8c', width: 2, opacity: 1, startMarker: 'bar', endMarker: 'bar' },
+  },
+  {
+    id: 'inhibits',
+    name: 'Inhibits / blocks',
+    category: 'reasoning',
+    notation: 'application-convention',
+    description: 'Blocking, mitigating, or inhibiting effect ending in a bar.',
+    semantics: { type: 'inhibition', direction: 'forward' },
+    style: { pattern: 'solid', routing: 'curve', color: '#cd8c8c', width: 2, opacity: 1, startMarker: 'none', endMarker: 'bar' },
+  },
+  {
+    id: 'branch-condition',
+    name: 'Branch condition',
+    category: 'process',
+    notation: 'application-convention',
+    description: 'Conditional branch leaving a decision diamond.',
+    semantics: { type: 'condition', direction: 'forward' },
+    style: { pattern: 'dashed', routing: 'elbow', color: '#d0b078', width: 2, opacity: 1, startMarker: 'none', endMarker: 'filled-arrow' },
+  },
+  {
+    id: 'one-to-many',
+    name: 'One-to-many',
+    category: 'process',
+    notation: 'erd-inspired',
+    description: 'ERD-inspired cardinality link between one source and many targets.',
+    semantics: { type: 'one-to-many', direction: 'undirected' },
+    style: { pattern: 'solid', routing: 'elbow', color: '#8ab8be', width: 2, opacity: 1, startMarker: 'bar', endMarker: 'crow-foot' },
+  },
+] as const
+
+export function getConnectionPreset(id: string): ConnectionPreset | undefined {
+  return CONNECTION_PRESETS.find(preset => preset.id === id)
+}
+
+export function getEntityText(entity: VisualEntity): string {
+  switch (entity.kind) {
+    case 'mindmap': return entity.title
+    case 'container': return entity.title
+    case 'shape': return entity.text ?? ''
+    case 'text': return entity.content
+    case 'sticky': return entity.content
+    case 'line': return entity.label ?? ''
+    case 'icon': return entity.label ?? entity.icon
+    case 'freehand': return ''
+  }
+}
+
+export function createDefaultEntity(
+  kind: Exclude<EntityKind, 'freehand'>,
+  id: string,
+  position: Point,
+  options?: {
+    shape?: ShapeKind
+    icon?: IconName
+    end?: Point
+    title?: string
+    tone?: Tone
+    color?: string
+  },
+): VisualEntity {
+  switch (kind) {
+    case 'mindmap':
+      return {
+        id,
+        kind: 'mindmap',
+        position,
+        title: options?.title ?? 'New node',
+        tone: options?.tone ?? 'blue',
+        ...(options?.color ? { color: options.color } : {}),
+      }
+    case 'shape': {
+      const shape = options?.shape ?? 'rectangle'
+      const defaultSize = shape === 'diamond'
+        ? { width: 152, height: 104 }
+        : shape === 'cylinder'
+          ? { width: 140, height: 108 }
+          : DEFAULT_ENTITY_SIZES.shape
+      return {
+        id,
+        kind: 'shape',
+        shape,
+        position,
+        size: defaultSize,
+        text: options?.title ?? (shape === 'diamond' ? 'Decision?' : shape === 'cylinder' ? 'Store' : 'Shape'),
+        style: {
+          ...DEFAULT_SHAPE_STYLE,
+          ...(shape === 'rounded-rectangle' ? { cornerRadius: 18 } : shape === 'rectangle' ? { cornerRadius: 4 } : {}),
+        },
+      }
+    }
+    case 'text':
+      return {
+        id,
+        kind: 'text',
+        position,
+        size: DEFAULT_ENTITY_SIZES.text,
+        content: options?.title ?? 'Text note',
+        style: { ...DEFAULT_TEXT_STYLE },
+      }
+    case 'sticky':
+      return {
+        id,
+        kind: 'sticky',
+        position,
+        size: DEFAULT_ENTITY_SIZES.sticky,
+        content: options?.title ?? 'Sticky note',
+        style: { ...DEFAULT_STICKY_STYLE },
+      }
+    case 'line':
+      return {
+        id,
+        kind: 'line',
+        position,
+        end: options?.end ?? { x: position.x + 180, y: position.y },
+        ...(options?.title ? { label: options.title } : {}),
+        style: { ...DEFAULT_LINE_STYLE },
+      }
+    case 'icon':
+      return {
+        id,
+        kind: 'icon',
+        position,
+        size: DEFAULT_ENTITY_SIZES.icon,
+        icon: options?.icon ?? 'box',
+        color: options?.color ?? '#7da5d4',
+        label: options?.title ?? 'Component',
+      }
+    case 'container':
+      return {
+        id,
+        kind: 'container',
+        position,
+        size: DEFAULT_ENTITY_SIZES.container,
+        title: options?.title ?? 'Section',
+        style: { ...DEFAULT_CONTAINER_STYLE },
+      }
+  }
+}

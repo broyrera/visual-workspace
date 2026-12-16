@@ -1,11 +1,28 @@
-import { computeBoardFingerprint, hierarchy, validateBoard, type Board, type DocumentMetadata, type DocumentSnapshot, type Link, type Point, type Viewport } from './domain.ts'
+import {
+  computeBoardFingerprint,
+  getEntityText,
+  hierarchy,
+  validateBoard,
+  type Board,
+  type DocumentMetadata,
+  type DocumentSnapshot,
+  type Link,
+  type Point,
+  type Viewport,
+  type VisualEntity,
+} from './domain.ts'
 import { executeCommand } from './commands.ts'
 import {
   MAX_PATCH_OPERATIONS,
   defaultCommandContext,
-  type CommandExecutionContext, type DocumentCommand,
-  type InteractionKind, type PreparedTransaction, type PrepareTransactionResult,
-  type TransactionCommitResult, type TransactionDiff, type TransactionRequest,
+  type CommandExecutionContext,
+  type DocumentCommand,
+  type InteractionKind,
+  type PreparedTransaction,
+  type PrepareTransactionResult,
+  type TransactionCommitResult,
+  type TransactionDiff,
+  type TransactionRequest,
 } from './command-types.ts'
 
 interface InternalPrepared {
@@ -74,75 +91,169 @@ function cloneAndFreeze<T>(value: T): T {
   return Object.freeze(copy) as T
 }
 
+function diffEntityFields(
+  prev: VisualEntity,
+  next: VisualEntity,
+  wasCollapsed: boolean,
+  isCollapsed: boolean,
+): { changedFields: string[]; before: Record<string, unknown>; after: Record<string, unknown> } {
+  const changedFields: string[] = []
+  const before: Record<string, unknown> = {}
+  const after: Record<string, unknown> = {}
+  const recordField = (field: string, prevVal: unknown, nextVal: unknown) => {
+    changedFields.push(field)
+    before[field] = prevVal
+    after[field] = nextVal
+  }
+
+  if (!samePoint(prev.position, next.position)) {
+    recordField('position', prev.position, next.position)
+  }
+  if (prev.kind !== next.kind) {
+    recordField('kind', prev.kind, next.kind)
+    return { changedFields, before, after }
+  }
+
+  if ('size' in prev && 'size' in next && !canonicalDeepEqual(prev.size, next.size)) {
+    recordField('size', prev.size, next.size)
+  }
+
+  switch (prev.kind) {
+    case 'mindmap': {
+      const curr = next as typeof prev
+      if (prev.title !== curr.title) recordField('title', prev.title, curr.title)
+      if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
+      if (prev.tone !== curr.tone) recordField('tone', prev.tone, curr.tone)
+      if (prev.color !== curr.color) recordField('color', prev.color ?? null, curr.color ?? null)
+      if (wasCollapsed !== isCollapsed) recordField('collapsed', wasCollapsed, isCollapsed)
+      break
+    }
+    case 'shape': {
+      const curr = next as typeof prev
+      if (prev.shape !== curr.shape) recordField('shape', prev.shape, curr.shape)
+      if (prev.text !== curr.text) recordField('text', prev.text ?? null, curr.text ?? null)
+      if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
+      if (!canonicalDeepEqual(prev.style, curr.style)) recordField('style', prev.style, curr.style)
+      break
+    }
+    case 'text': {
+      const curr = next as typeof prev
+      if (prev.content !== curr.content) recordField('content', prev.content, curr.content)
+      if (!canonicalDeepEqual(prev.style, curr.style)) recordField('style', prev.style, curr.style)
+      break
+    }
+    case 'sticky': {
+      const curr = next as typeof prev
+      if (prev.content !== curr.content) recordField('content', prev.content, curr.content)
+      if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
+      if (!canonicalDeepEqual(prev.style, curr.style)) recordField('style', prev.style, curr.style)
+      break
+    }
+    case 'line': {
+      const curr = next as typeof prev
+      if (!samePoint(prev.end, curr.end)) recordField('end', prev.end, curr.end)
+      if (prev.label !== curr.label) recordField('label', prev.label ?? null, curr.label ?? null)
+      if (!canonicalDeepEqual(prev.style, curr.style)) recordField('style', prev.style, curr.style)
+      break
+    }
+    case 'freehand': {
+      const curr = next as typeof prev
+      if (!canonicalDeepEqual(prev.points, curr.points)) recordField('points', prev.points, curr.points)
+      break
+    }
+    case 'icon': {
+      const curr = next as typeof prev
+      if (prev.icon !== curr.icon) recordField('icon', prev.icon, curr.icon)
+      if (prev.color !== curr.color) recordField('color', prev.color, curr.color)
+      if (prev.label !== curr.label) recordField('label', prev.label ?? null, curr.label ?? null)
+      if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
+      break
+    }
+    case 'container': {
+      const curr = next as typeof prev
+      if (prev.title !== curr.title) recordField('title', prev.title, curr.title)
+      if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
+      if (!canonicalDeepEqual(prev.style, curr.style)) recordField('style', prev.style, curr.style)
+      break
+    }
+  }
+  return { changedFields, before, after }
+}
+
 export function computeTransactionDiff(
   before: { board: Board; metadata: DocumentMetadata },
   after: { board: Board; metadata: DocumentMetadata },
   commands: DocumentCommand[] = [],
 ): TransactionDiff {
-  const beforeNodes = new Map(before.board.nodes.map(node => [node.id, node]))
-  const afterNodes = new Map(after.board.nodes.map(node => [node.id, node]))
+  const beforeEntities = new Map(before.board.entities.map(entity => [entity.id, entity]))
+  const afterEntities = new Map(after.board.entities.map(entity => [entity.id, entity]))
   const beforeParents = parentMap(before.board)
   const afterParents = parentMap(after.board)
   const beforeCollapsed = new Set(before.board.collapsed)
   const afterCollapsed = new Set(after.board.collapsed)
 
-  const addedNodes: TransactionDiff['addedNodes'] = []
-  const modifiedNodes: TransactionDiff['modifiedNodes'] = []
-  const deletedNodes: TransactionDiff['deletedNodes'] = []
+  const addedEntities: TransactionDiff['addedEntities'] = []
+  const modifiedEntities: TransactionDiff['modifiedEntities'] = []
+  const deletedEntities: TransactionDiff['deletedEntities'] = []
   const reparentedNodes: TransactionDiff['reparentedNodes'] = []
   const touchedNodeIds = new Set<string>()
 
-  for (const node of after.board.nodes) {
-    const prev = beforeNodes.get(node.id)
-    const nextParent = afterParents.get(node.id)
+  for (const entity of after.board.entities) {
+    const prev = beforeEntities.get(entity.id)
+    const nextParent = afterParents.get(entity.id)
+    const label = getEntityText(entity)
     if (!prev) {
-      addedNodes.push({ id: node.id, title: node.title, ...(nextParent ? { parent: nextParent } : {}), position: node.position })
-      touchedNodeIds.add(node.id)
+      addedEntities.push({
+        id: entity.id,
+        kind: entity.kind,
+        title: label,
+        ...(nextParent ? { parent: nextParent } : {}),
+        position: entity.position,
+        ...('size' in entity ? { size: entity.size } : {}),
+      })
+      touchedNodeIds.add(entity.id)
       continue
     }
-    const prevParent = beforeParents.get(node.id)
+    const prevParent = beforeParents.get(entity.id)
     if (prevParent !== nextParent) {
       reparentedNodes.push({
-        id: node.id,
-        title: node.title,
+        id: entity.id,
+        title: label,
         ...(prevParent ? { fromParent: prevParent } : {}),
         ...(nextParent ? { toParent: nextParent } : {}),
       })
-      touchedNodeIds.add(node.id)
+      touchedNodeIds.add(entity.id)
     }
 
-    const changedFields: string[] = []
-    const beforeFields: Record<string, unknown> = {}
-    const afterFields: Record<string, unknown> = {}
-    if (prev.title !== node.title) {
-      changedFields.push('title'); beforeFields.title = prev.title; afterFields.title = node.title
-    }
-    if (prev.notes !== node.notes) {
-      changedFields.push('notes'); beforeFields.notes = prev.notes ?? null; afterFields.notes = node.notes ?? null
-    }
-    if (prev.tone !== node.tone) {
-      changedFields.push('tone'); beforeFields.tone = prev.tone; afterFields.tone = node.tone
-    }
-    if (prev.color !== node.color) {
-      changedFields.push('color'); beforeFields.color = prev.color ?? null; afterFields.color = node.color ?? null
-    }
-    if (!samePoint(prev.position, node.position)) {
-      changedFields.push('position'); beforeFields.position = prev.position; afterFields.position = node.position
-    }
-    if (beforeCollapsed.has(node.id) !== afterCollapsed.has(node.id)) {
-      changedFields.push('collapsed'); beforeFields.collapsed = beforeCollapsed.has(node.id); afterFields.collapsed = afterCollapsed.has(node.id)
-    }
+    const { changedFields, before: beforeFields, after: afterFields } = diffEntityFields(
+      prev,
+      entity,
+      beforeCollapsed.has(entity.id),
+      afterCollapsed.has(entity.id),
+    )
     if (changedFields.length) {
-      modifiedNodes.push({ id: node.id, title: node.title, changedFields, before: beforeFields, after: afterFields })
-      touchedNodeIds.add(node.id)
+      modifiedEntities.push({
+        id: entity.id,
+        kind: entity.kind,
+        title: label,
+        changedFields,
+        before: beforeFields,
+        after: afterFields,
+      })
+      touchedNodeIds.add(entity.id)
     }
   }
 
-  for (const prev of before.board.nodes) {
-    if (!afterNodes.has(prev.id)) {
+  for (const prev of before.board.entities) {
+    if (!afterEntities.has(prev.id)) {
       const prevParent = beforeParents.get(prev.id)
-      deletedNodes.push({ id: prev.id, title: prev.title, ...(prevParent ? { parent: prevParent } : {}) })
-      if (prevParent && afterNodes.has(prevParent)) touchedNodeIds.add(prevParent)
+      deletedEntities.push({
+        id: prev.id,
+        kind: prev.kind,
+        title: getEntityText(prev),
+        ...(prevParent ? { parent: prevParent } : {}),
+      })
+      if (prevParent && afterEntities.has(prevParent)) touchedNodeIds.add(prevParent)
     }
   }
 
@@ -159,8 +270,8 @@ export function computeTransactionDiff(
     const prev = beforeLinks.get(edge.id)
     if (!prev) {
       addedConnections.push({ id: edge.id, kind: edge.kind, source: edge.source, target: edge.target, title: edge.title })
-      if (afterNodes.has(edge.source)) touchedNodeIds.add(edge.source)
-      if (afterNodes.has(edge.target)) touchedNodeIds.add(edge.target)
+      if (afterEntities.has(edge.source)) touchedNodeIds.add(edge.source)
+      if (afterEntities.has(edge.target)) touchedNodeIds.add(edge.target)
       continue
     }
     const changedFields: string[] = []
@@ -184,8 +295,14 @@ export function computeTransactionDiff(
     if (prev.category !== edge.category) {
       changedFields.push('category'); beforeFields.category = prev.category; afterFields.category = edge.category
     }
+    if (!canonicalDeepEqual(prev.semantics, edge.semantics)) {
+      changedFields.push('semantics'); beforeFields.semantics = prev.semantics; afterFields.semantics = edge.semantics
+    }
     if (!canonicalDeepEqual(prev.style, edge.style)) {
       changedFields.push('style'); beforeFields.style = prev.style; afterFields.style = edge.style
+    }
+    if (!canonicalDeepEqual(prev.labels ?? [], edge.labels ?? [])) {
+      changedFields.push('labels'); beforeFields.labels = prev.labels ?? []; afterFields.labels = edge.labels ?? []
     }
     if (!canonicalDeepEqual(prev.geometry, edge.geometry)) {
       changedFields.push('geometry'); beforeFields.geometry = prev.geometry ?? null; afterFields.geometry = edge.geometry ?? null
@@ -196,7 +313,7 @@ export function computeTransactionDiff(
     if (changedFields.length) {
       modifiedConnections.push({ id: edge.id, kind: edge.kind, title: edge.title, changedFields, before: beforeFields, after: afterFields })
       for (const nodeId of [prev.source, prev.target, edge.source, edge.target]) {
-        if (afterNodes.has(nodeId)) touchedNodeIds.add(nodeId)
+        if (afterEntities.has(nodeId)) touchedNodeIds.add(nodeId)
       }
     }
   }
@@ -204,33 +321,16 @@ export function computeTransactionDiff(
   for (const prev of before.board.connections) {
     if (!afterLinks.has(prev.id)) {
       deletedConnections.push({ id: prev.id, kind: prev.kind, source: prev.source, target: prev.target, title: prev.title })
-      if (afterNodes.has(prev.source)) touchedNodeIds.add(prev.source)
-      if (afterNodes.has(prev.target)) touchedNodeIds.add(prev.target)
+      if (afterEntities.has(prev.source)) touchedNodeIds.add(prev.source)
+      if (afterEntities.has(prev.target)) touchedNodeIds.add(prev.target)
     }
-  }
-
-  const beforeStrokes = new Map(before.board.strokes.map(stroke => [stroke.id, stroke]))
-  const afterStrokes = new Map(after.board.strokes.map(stroke => [stroke.id, stroke]))
-  const addedStrokes: string[] = []
-  const modifiedStrokes: string[] = []
-  const deletedStrokes: string[] = []
-
-  for (const stroke of after.board.strokes) {
-    const prev = beforeStrokes.get(stroke.id)
-    if (!prev) addedStrokes.push(stroke.id)
-    else if (!canonicalDeepEqual(prev, stroke)) {
-      modifiedStrokes.push(stroke.id)
-    }
-  }
-  for (const stroke of before.board.strokes) {
-    if (!afterStrokes.has(stroke.id)) deletedStrokes.push(stroke.id)
   }
 
   const metadataChanges = before.metadata.title !== after.metadata.title
     ? { titleBefore: before.metadata.title, titleAfter: after.metadata.title }
     : undefined
 
-  // Compute topmost surviving ancestor/root for touched nodes.
+  // Compute topmost surviving ancestor/root for touched entities.
   const afterGraph = hierarchy(after.board)
   const subtreeRoots = new Set<string>()
   for (const id of touchedNodeIds) {
@@ -247,15 +347,15 @@ export function computeTransactionDiff(
   if (commands.some(cmd => cmd.type === 'replaceDocument')) {
     destructiveOperations.push({
       kind: 'replace_document',
-      summary: `Replaces the active board (${before.board.nodes.length} nodes) with ${after.board.nodes.length} imported nodes`,
-      count: before.board.nodes.length,
+      summary: `Replaces the active board (${before.board.entities.length} entities) with ${after.board.entities.length} imported entities`,
+      count: before.board.entities.length,
     })
   } else {
-    if (deletedNodes.length) {
+    if (deletedEntities.length) {
       destructiveOperations.push({
-        kind: 'delete_nodes',
-        summary: `Deletes ${deletedNodes.length} node(s)`,
-        count: deletedNodes.length,
+        kind: 'delete_entities',
+        summary: `Deletes ${deletedEntities.length} entity(s)`,
+        count: deletedEntities.length,
       })
     }
     if (deletedConnections.length) {
@@ -263,13 +363,6 @@ export function computeTransactionDiff(
         kind: 'delete_connections',
         summary: `Deletes ${deletedConnections.length} connection(s)`,
         count: deletedConnections.length,
-      })
-    }
-    if (deletedStrokes.length) {
-      destructiveOperations.push({
-        kind: 'delete_strokes',
-        summary: `Deletes ${deletedStrokes.length} stroke(s)`,
-        count: deletedStrokes.length,
       })
     }
   }
@@ -285,16 +378,13 @@ export function computeTransactionDiff(
 
   return cloneAndFreeze({
     isNoOp,
-    addedNodes,
-    modifiedNodes,
-    deletedNodes,
+    addedEntities,
+    modifiedEntities,
+    deletedEntities,
     reparentedNodes,
     addedConnections,
     modifiedConnections,
     deletedConnections,
-    addedStrokes,
-    modifiedStrokes,
-    deletedStrokes,
     ...(metadataChanges ? { metadataChanges } : {}),
     affectedSubtrees: [...subtreeRoots],
     destructiveOperations,

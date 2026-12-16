@@ -1,12 +1,12 @@
 import ELK from 'elkjs'
-import { hierarchy, type Board, type Point } from './domain.ts'
+import { hierarchy, isHierarchyParticipant, type Board, type Point } from './domain.ts'
 import type { Direction, LayoutPlan, LayoutProvider, LayoutRequest } from './layout.ts'
 
 const cardSize = { width: 178, height: 48 }
 
 function orderNodes(board: Board, inLayout: Set<string>) {
   const graph = hierarchy(board)
-  const nodes = board.nodes.filter(node => inLayout.has(node.id))
+  const nodes = board.entities.filter(entity => isHierarchyParticipant(entity) && inLayout.has(entity.id))
   const ordered: typeof nodes = []
   const pending = nodes.filter(node => !inLayout.has(graph.parents.get(node.id) ?? '')).reverse()
   const byId = new Map(nodes.map(node => [node.id, node]))
@@ -27,11 +27,15 @@ export function createNodeElkLayoutProvider(): LayoutProvider {
     async compute(board: Board, request: LayoutRequest, dimensions = new Map(), signal?: AbortSignal): Promise<LayoutPlan> {
       signal?.throwIfAborted()
       const graph = hierarchy(board)
-      const visible = board.nodes.filter(node => graph.representative(node.id) === node.id)
+      const visible = board.entities.filter(entity =>
+        isHierarchyParticipant(entity) && graph.representative(entity.id) === entity.id)
       const inLayout = new Set(
         request.scope === 'all'
           ? visible.map(node => node.id)
-          : request.entityIds ?? [],
+          : (request.entityIds ?? []).filter(id => {
+              const entity = graph.entities.get(id)
+              return !!entity && isHierarchyParticipant(entity)
+            }),
       )
       const ordered = orderNodes(board, inLayout)
       if (!ordered.length) return { positions: new Map(), warnings: [], fallbackUsed: false }
