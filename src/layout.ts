@@ -17,7 +17,7 @@ export interface LayoutRequest {
 }
 
 export interface LayoutPlan {
-  positions: Record<string, Point>
+  positions: Map<string, Point>
   warnings: string[]
   fallbackUsed: boolean
   reason?: string
@@ -45,7 +45,7 @@ export const browserElkLayoutProvider: LayoutProvider = {
       signal,
     )
     return {
-      positions: Object.fromEntries(positions),
+      positions,
       warnings: [],
       fallbackUsed: false,
     }

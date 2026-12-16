@@ -24,7 +24,8 @@ Envelope versions are independent from canonical `Board` (`version: 2`):
 
 - **`schemas/document.schema.json` (`visual-workspace-document`, version `1`)**: Lossless export wrapping `metadata`, SHA-256 `fingerprint`, `exportedAt`, canonical `Board` v2, and optional `viewport`. Preserves IDs, positions, hierarchy, relations, notes, styles, manual routing geometry, strokes, `collapsed`, and `openNotes`.
 - **`schemas/exchange.schema.json` (`visual-workspace`, version `1`)**: Compact AI exchange format (`title?`, `direction?`, `nodes`, `relations?`). **Not lossless**: omits freehand `strokes`, manual connection `geometry`, hierarchy link labels/notes, `openNotes`, and `viewport`. Preserves stable IDs, sibling order, multiple roots, optional explicit `position`, `tone`/`color`, `collapsed`, and semantic relations.
-- **`schemas/context.schema.json` (`visual-workspace-context`, version `1`)**: Scoped export for `board`, `selection`, `subtree`, or `neighborhood` (`1-hop`). Includes `documentId`, `title`, SHA-256 `fingerprint`, `nodes` with local `childCount`/`descendantCount`, internal `relations` with both endpoints inside scope, and `boundaryConnections` describing structural and semantic links crossing the scope boundary without dangling internal references. Supports `includeNotes` and `includeGeometry` options.
+- **`schemas/context.schema.json` (`visual-workspace-context`, version `1`)**: Scoped export for `board`, `selection`, `subtree`, or `neighborhood` (`1-hop`). Includes `documentId`, `title`, SHA-256 `fingerprint`, `nodes` with local `childCount`/`descendantCount`, internal `relations` with both endpoints inside scope, internal `hierarchyConnections` exposing stable structural link IDs, titles, notes, and styles separately from semantic relations, and `boundaryConnections` describing structural and semantic links crossing the scope boundary without dangling internal references. Supports `includeNotes` and `includeGeometry` options.
+  - **Phase 7.2 readiness**: `ContextExport` provides stable node IDs, internal hierarchy link IDs (`hierarchyConnections`), semantic relation IDs (`relations`), and content `fingerprint`. Phase 7.2 will pair `documentId` + `fingerprint` / `editorRevision` with `DocumentPatch` operations targeting nodes, hierarchy links, and semantic relations by ID.
 
 ### Semantic invariants not expressible in JSON Schema
 
@@ -40,12 +41,13 @@ JSON Schema validates structural shapes, types, strict keys (`additionalProperti
 ## Compiler, Layout Provider, and Import Safety
 
 - `compileExchange` accepts an injectable `LayoutProvider` (`compute(board, request, dimensions?, signal?) => Promise<LayoutPlan>`):
+  - `LayoutPlan.positions` uses `Map<string, Point>`, and explicit ID allocation reserves all incoming `node.id` and explicit `relation.id` values via `Set`/`Map` and `Object.defineProperty` before allocating generated hierarchy or anonymous relation IDs—preventing prototype collisions (`__proto__`, `constructor`, `toString`) and preventing generated IDs from displacing explicit IDs.
   - Browser UI uses `browserElkLayoutProvider` (existing ELK Web Worker in `src/layout.ts`).
   - Node tests and benchmarks use `createNodeElkLayoutProvider` (`src/elk-node.ts`).
-  - When ELK is unavailable or throws a non-abort runtime error, `deterministicTreeFallback` places unpositioned nodes and explicitly sets `usedFallbackLayout: true` with a `layout_fallback` warning. Cancellation via `AbortSignal` always rejects without falling back.
-  - Note: ELK's `considerModelOrder` / `forceNodeModelOrder` options are applied for trees/subgraphs up to 250 nodes; larger connected single trees omit model-order forcing after measurements showed 1,000-node ternary tree ELK runtime dropping from ~45–64 s to ~0.7 s.
-- Explicit `position` values on compact nodes are preserved; in `append` mode, unpositioned nodes are laid out and shifted clear of existing board items and positioned incoming nodes using `BoxIndex`.
-- `executeImportCommit` checks `documentId` and `editorRevision` before and inside an atomic Zustand `commitImport` state transition, revalidates the candidate board, requires `saveRecoveryBackup` to succeed before `replace` (aborting replacement on backup failure), commits as a single undoable history entry, and schedules persistence.
+  - Provider `warnings` are propagated (`layout_warning` or `layout_fallback`). If an injected provider throws a non-abort error or returns missing/non-finite positions for unpositioned nodes, `deterministicTreeFallback` is used and `usedFallbackLayout: true` + `layout_fallback` warnings are emitted. Cancellation via `AbortSignal` always rejects without falling back.
+  - Note: ELK's `considerModelOrder` / `forceNodeModelOrder` options are applied for trees/subgraphs up to 250 nodes; larger connected single trees omit model-order forcing after measurements showed 1,000-node ternary tree ELK runtime dropping from ~45–64 s to ~0.7 s (trade-off: sibling visual order is not strictly forced on >250-node single trees).
+- **Mixed explicit and automatic positions**: Explicit `position` values on compact nodes are always preserved (emitting a `position_overlap` warning if explicit positions overlap each other or existing content in `append` mode). Unpositioned nodes are shifted clear of both existing board items and explicitly positioned incoming nodes in both `replace` and `append` modes using `BoxIndex`.
+- **Storage migration & atomic import**: `openBoardWithStore` (`src/storage.ts`) normalizes the latest stored record inside the Dexie migration transaction so concurrent tab updates are never overwritten by stale pre-transaction snapshots. `executeImportCommit` checks `documentId` and `editorRevision` before and inside an atomic Zustand `commitImport` transition, aborts replacement if `saveRecoveryBackup` fails, commits as one undoable entry, and `back()`/`forward()` clear transient selection/focus/inspector state when crossing document identity boundaries (and prune deleted entity references within the same document).
 
 ## Resolved `openNotes` Visibility Inconsistency
 
@@ -57,26 +59,27 @@ Per the Phase 7.1 scope, editor interactions outside `commands.ts` and `executeI
 
 ## Verification and Benchmarks
 
-- `npm run typecheck`, `npm run lint`, `npm run schemas:check`, `npm test` (27 unit tests), `npm run build`, and `npm run test:browser` (31 Chromium Playwright tests, including `tests/exchange.spec.ts`) all passed after the final edit.
+- `npm run typecheck`, `npm run lint`, `npm run schemas:check`, `npm test` (33 unit tests), `npm run build`, and `npm run test:browser` (31 Chromium Playwright tests, including `tests/exchange.spec.ts`) all passed after the final edit.
 - Production benchmark (`benchmarks/exchange.mjs` against `vite preview` + headless Chromium at `1440x900`, seed `410` from `benchmarks/fixture.mjs`, single run per size):
 
 | Metric | 100 / 30 | 1,000 / 300 | 5,000 / 1,500 |
 |---|---:|---:|---:|
 | Full JSON bytes | 37,876 | 381,932 | 1,938,957 |
 | Compact JSON bytes | 13,366 | 137,258 | 703,762 |
-| JSON parse, ms | 0.4 | 3.8 | 17.3 |
-| Schema validation, ms | 12.9 | 17.3 | 42.2 |
-| Semantic validation, ms | 2.2 | 7.2 | 19.2 |
-| SHA-256 fingerprint, ms | 1.5 | 11.6 | 50.6 |
-| ELK layout (Node), ms | 253.5 | 417.7 | 1,266.1 |
-| Compact compile total, ms | 257.6 | 429.0 | 1,332.4 |
-| In-memory import commit, ms | 1.9 | 4.5 | 27.3 |
-| Browser import-to-canvas ready, ms | 112.2 | 207.6 | 486.6 |
+| JSON parse, ms | 0.4 | 3.9 | 17.0 |
+| Schema validation, ms | 11.8 | 18.2 | 41.5 |
+| Semantic validation, ms | 2.2 | 7.0 | 18.4 |
+| SHA-256 fingerprint, ms | 1.4 | 12.2 | 50.8 |
+| ELK layout (Node), ms | 258.1 | 412.2 | 1,218.3 |
+| Compact compile total, ms | 263.2 | 425.6 | 1,302.9 |
+| In-memory import commit, ms | 2.1 | 4.4 | 19.5 |
+| Browser import-to-canvas ready, ms | 112.0 | 209.1 | 469.3 |
 | Mounted React Flow nodes after import | 34 | 50 | 50 |
 | DOM elements after import | 539 | 756 | 761 |
 
 ## Known Limitations
 
+- **Semantic-only layout in compact compilation**: `compileExchange` prepares a hierarchy-only `preBoard` (`kind: 'hierarchy'`) before compiling semantic `relations`. For relationship-only process flows or directed graphs without structural `parent` links (such as `examples/process-flow.json`), unpositioned nodes are treated as independent roots by the tree/hierarchy layout rather than ordered along semantic edges. Supporting general directed/layered graph layout for semantic relationships—without conflating them with structural hierarchy—belongs to Phase 5.2.
 - Single-board IndexedDB slot (`local-board`) remains in use until Phase 6; `replace` import backs up the prior board to IndexedDB's `recovery` table rather than creating multiple switchable boards.
 - Firefox, mobile viewports, and live external MCP transport remain outside Phase 7.1 scope.
-- `vite build` continues to emit Rollup `"use client"` ignored-directive notices from dependencies and a chunk-size warning for the main editor bundle (`766.56 kB` / `246.71 kB` gzip) and ELK worker (`1,613.73 kB`).
+- `vite build` continues to emit Rollup `"use client"` ignored-directive notices from dependencies and a chunk-size warning for the main editor bundle (`768.96 kB` / `247.39 kB` gzip) and ELK worker (`1,613.73 kB`).

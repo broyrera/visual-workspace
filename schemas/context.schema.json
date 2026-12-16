@@ -269,6 +269,85 @@
         "additionalProperties": false
       }
     },
+    "hierarchyConnections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "style": {
+            "type": "object",
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "enum": [
+                  "solid",
+                  "dashed",
+                  "dotted"
+                ]
+              },
+              "routing": {
+                "type": "string",
+                "enum": [
+                  "straight",
+                  "curve",
+                  "elbow"
+                ]
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "arrows": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "end",
+                  "both"
+                ]
+              }
+            },
+            "required": [
+              "pattern",
+              "routing",
+              "color",
+              "width",
+              "arrows"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
     "boundaryConnections": {
       "type": "array",
       "items": {
@@ -356,6 +435,7 @@
     "focusIds",
     "nodes",
     "relations",
+    "hierarchyConnections",
     "boundaryConnections",
     "omitted"
   ],

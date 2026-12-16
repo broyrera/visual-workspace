@@ -15,6 +15,7 @@ import {
 } from './exchange.ts'
 import type { LayoutProvider } from './layout.ts'
 import { seed } from './seed.ts'
+import { openBoardWithStore, storageKey, type BoardStoreAdapter, type StoredSnapshot } from './storage.ts'
 
 const sampleMeta = createMetadata(
   'Product foundations',
@@ -346,4 +347,331 @@ test('JSON Schemas stay synchronized with Zod definitions and all examples valid
       assert.fail(`Unknown example format in ${name}`)
     }
   }
+})
+
+test('ID allocation handles reserved JS keys safely and prioritizes explicit incoming IDs', async () => {
+  const reserved = {
+    format: 'visual-workspace' as const,
+    version: 1 as const,
+    nodes: [
+      { id: '__proto__', title: 'Proto Root' },
+      { id: 'constructor', parent: '__proto__', title: 'Constructor Child' },
+      { id: 'toString', parent: '__proto__', title: 'ToString Child' },
+    ],
+    relations: [
+      { id: '__proto__-constructor', source: 'constructor', target: 'toString', title: 'Explicit edge ID' },
+      { id: 'valueOf', source: '__proto__', target: 'toString', title: 'ValueOf link' },
+    ],
+  }
+  const first = await compileExchange(reserved, { mode: 'replace', layoutProvider: createNodeElkLayoutProvider() })
+  assert.equal(first.ok, true)
+  if (!first.ok) return
+  assert.equal(first.board.nodes.length, 3)
+  // Explicit relation ID '__proto__-constructor' must not be displaced by generated hierarchy edge
+  const explicitRel = first.board.connections.find(c => c.kind === 'relation' && c.title === 'Explicit edge ID')
+  assert.equal(explicitRel?.id, '__proto__-constructor')
+  const generatedHierarchy = first.board.connections.find(c => c.kind === 'hierarchy' && c.target === 'constructor')
+  assert.equal(generatedHierarchy?.id, '__proto__-constructor-2')
+  assert.equal(Object.keys(first.idMapping).length, 0)
+
+  // Appending reserved keys onto the same board remaps them safely without prototype pollution
+  const appended = await compileExchange(reserved, {
+    existingDocument: first.board,
+    mode: 'append',
+    layoutProvider: createNodeElkLayoutProvider(),
+  })
+  assert.equal(appended.ok, true)
+  if (!appended.ok) return
+  assert.equal(Object.getOwnPropertyDescriptor(appended.idMapping, '__proto__')?.value, '__proto__-2')
+  assert.equal(Object.getOwnPropertyDescriptor(appended.idMapping, 'constructor')?.value, 'constructor-2')
+  assert.equal(Object.getOwnPropertyDescriptor(appended.idMapping, 'toString')?.value, 'toString-2')
+  assert.equal(Object.getOwnPropertyDescriptor(appended.idMapping, '__proto__-constructor')?.value, '__proto__-constructor-3')
+})
+
+test('mixed explicit and automatic positions preserve intent, warn on explicit overlap, and avoid placing auto nodes on explicit ones', async () => {
+  // Replace mode with mixed positions: explicit nodes keep positions, auto nodes avoid explicit ones
+  const mixedReplace = await compileExchange({
+    format: 'visual-workspace',
+    version: 1,
+    nodes: [
+      { id: 'explicit-a', title: 'Explicit A', position: { x: 0, y: 0 } },
+      { id: 'explicit-b', title: 'Explicit B', position: { x: 20, y: 10 } },
+      { id: 'auto-1', title: 'Auto 1' },
+      { id: 'auto-2', parent: 'auto-1', title: 'Auto 2' },
+    ],
+  }, { mode: 'replace', layoutProvider: createNodeElkLayoutProvider() })
+  assert.equal(mixedReplace.ok, true)
+  if (!mixedReplace.ok) return
+  assert.deepEqual(mixedReplace.board.nodes.find(n => n.id === 'explicit-a')?.position, { x: 0, y: 0 })
+  assert.deepEqual(mixedReplace.board.nodes.find(n => n.id === 'explicit-b')?.position, { x: 20, y: 10 })
+  assert.ok(mixedReplace.warnings.some(w => w.code === 'position_overlap' && w.entityId === 'explicit-b'))
+
+  const auto1 = mixedReplace.board.nodes.find(n => n.id === 'auto-1')!
+  const auto2 = mixedReplace.board.nodes.find(n => n.id === 'auto-2')!
+  const overlapsExplicit = (pos: { x: number; y: number }) =>
+    [{ x: 0, y: 0 }, { x: 20, y: 10 }].some(exp =>
+      pos.x < exp.x + 178 && pos.x + 178 > exp.x && pos.y < exp.y + 48 && pos.y + 48 > exp.y)
+  assert.equal(overlapsExplicit(auto1.position), false)
+  assert.equal(overlapsExplicit(auto2.position), false)
+
+  // Append into populated board with mixed positions
+  const mixedAppend = await compileExchange({
+    format: 'visual-workspace',
+    version: 1,
+    nodes: [
+      { id: 'overlap-existing', title: 'Overlap Existing', position: seed.nodes[0].position },
+      { id: 'auto-appended', title: 'Auto Appended' },
+    ],
+  }, { existingDocument: seed, mode: 'append', layoutProvider: createNodeElkLayoutProvider() })
+  assert.equal(mixedAppend.ok, true)
+  if (!mixedAppend.ok) return
+  assert.deepEqual(mixedAppend.board.nodes.find(n => n.id === 'overlap-existing')?.position, seed.nodes[0].position)
+  assert.ok(mixedAppend.warnings.some(w => w.code === 'position_overlap' && w.entityId === 'overlap-existing'))
+  const autoAppended = mixedAppend.board.nodes.find(n => n.id === 'auto-appended')!
+  const collidesWithSeed = seed.nodes.some(n =>
+    autoAppended.position.x < n.position.x + 178 && autoAppended.position.x + 178 > n.position.x &&
+    autoAppended.position.y < n.position.y + 48 && autoAppended.position.y + 48 > n.position.y)
+  assert.equal(collidesWithSeed, false)
+})
+
+test('layout provider warnings propagate and incomplete or invalid provider plans trigger fallback', async () => {
+  const withWarning: LayoutProvider = {
+    async compute(board) {
+      return {
+        positions: new Map(board.nodes.map((n, i) => [n.id, { x: i * 250, y: 0 }])),
+        warnings: ['Provider adjusted spacing'],
+        fallbackUsed: false,
+      }
+    },
+  }
+  const warnRes = await compileExchange({
+    format: 'visual-workspace',
+    version: 1,
+    nodes: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }],
+  }, { mode: 'replace', layoutProvider: withWarning })
+  assert.equal(warnRes.ok, true)
+  if (!warnRes.ok) return
+  assert.equal(warnRes.usedFallbackLayout, false)
+  assert.ok(warnRes.warnings.some(w => w.code === 'layout_warning' && w.message === 'Provider adjusted spacing'))
+
+  const incompleteProvider: LayoutProvider = {
+    async compute() {
+      return {
+        positions: new Map([['a', { x: 10, y: 20 }], ['b', { x: Number.NaN, y: 0 }]]),
+        warnings: [],
+        fallbackUsed: false,
+      }
+    },
+  }
+  const incompleteRes = await compileExchange({
+    format: 'visual-workspace',
+    version: 1,
+    nodes: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', parent: 'b', title: 'C' }],
+  }, { mode: 'replace', layoutProvider: incompleteProvider })
+  assert.equal(incompleteRes.ok, true)
+  if (!incompleteRes.ok) return
+  assert.equal(incompleteRes.usedFallbackLayout, true)
+  assert.ok(incompleteRes.warnings.some(w => w.code === 'layout_fallback' && w.message.includes('b, c')))
+  const posB = incompleteRes.board.nodes.find(n => n.id === 'b')!.position
+  const posC = incompleteRes.board.nodes.find(n => n.id === 'c')!.position
+  assert.notDeepEqual(posB, posC)
+})
+
+test('storage migration normalizes latest concurrent record inside transaction', async () => {
+  let row: StoredSnapshot | undefined = {
+    id: storageKey,
+    board: seed,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    revision: 1,
+  }
+  const newerBoard: Board = {
+    ...seed,
+    nodes: seed.nodes.map(n => n.id === 'workspace' ? { ...n, title: 'Concurrent Newer Title' } : n),
+  }
+  const newerViewport = { x: 120, y: 80, zoom: 1.25 }
+  let mutatedBetweenReads = false
+
+  const store: BoardStoreAdapter = {
+    async get() { return row },
+    async add(record) { row = record },
+    async put(record) { row = record },
+    async runMigration(fn) {
+      // Simulate another tab updating board/viewport/revision before this transaction runs
+      if (!mutatedBetweenReads) {
+        mutatedBetweenReads = true
+        row = { id: storageKey, board: newerBoard, viewport: newerViewport, revision: 2 }
+      }
+      return fn()
+    },
+    isConstraintError: () => false,
+  }
+
+  const opened = await openBoardWithStore(store, () => null)
+  assert.equal(opened.revision, 2)
+  assert.deepEqual(opened.viewport, newerViewport)
+  assert.equal(opened.board.nodes.find(n => n.id === 'workspace')?.title, 'Concurrent Newer Title')
+  assert.equal(row?.board.nodes.find(n => n.id === 'workspace')?.title, 'Concurrent Newer Title')
+  assert.ok(row?.metadata?.id)
+
+  // If another tab already completed metadata migration before the transaction, adopt its metadata
+  const existingMeta = createMetadata('Shared Title', 'concurrent-doc-id')
+  let reads = 0
+  const raceStore: BoardStoreAdapter = {
+    async get() {
+      reads++
+      return reads === 1
+        ? { id: storageKey, board: seed, viewport: { x: 0, y: 0, zoom: 1 }, revision: 1 }
+        : { id: storageKey, metadata: existingMeta, board: newerBoard, viewport: newerViewport, revision: 3 }
+    },
+    async add() {},
+    async put() { assert.fail('Should not overwrite concurrent migrated record') },
+    async runMigration(fn) { return fn() },
+    isConstraintError: () => false,
+  }
+  const raced = await openBoardWithStore(raceStore, () => null)
+  assert.equal(raced.metadata.id, 'concurrent-doc-id')
+  assert.equal(raced.revision, 3)
+  assert.equal(raced.board.nodes.find(n => n.id === 'workspace')?.title, 'Concurrent Newer Title')
+})
+
+test('context export exposes internal hierarchy connection IDs, labels, notes, and styles', async () => {
+  const boardWithHierarchyMeta: Board = {
+    ...seed,
+    connections: seed.connections.map(edge =>
+      edge.id === 'workspace-canvas'
+        ? { ...edge, title: 'contains', notes: 'Core rendering subsystem' }
+        : edge),
+  }
+  const ctx = await exportContext(boardWithHierarchyMeta, sampleMeta, {
+    scope: 'subtree',
+    focusIds: ['workspace'],
+    includeNotes: true,
+    includeGeometry: true,
+  })
+  const hc = ctx.hierarchyConnections.find(edge => edge.id === 'workspace-canvas')
+  assert.ok(hc)
+  assert.equal(hc?.source, 'workspace')
+  assert.equal(hc?.target, 'canvas')
+  assert.equal(hc?.title, 'contains')
+  assert.equal(hc?.notes, 'Core rendering subsystem')
+  assert.ok(hc?.style)
+
+  const compactCtx = await exportContext(boardWithHierarchyMeta, sampleMeta, {
+    scope: 'subtree',
+    focusIds: ['workspace'],
+    includeNotes: false,
+    includeGeometry: false,
+  })
+  const strippedHc = compactCtx.hierarchyConnections.find(edge => edge.id === 'workspace-canvas')
+  assert.equal(strippedHc?.notes, undefined)
+  assert.equal(strippedHc?.style, undefined)
+})
+
+test('async backup mutation race, undo/redo preview invalidation, and transient state pruning', async () => {
+  const editor = createEditor(seed, sampleMeta, sampleViewport)
+  const docB = await exportDocument({
+    metadata: createMetadata('Document B', 'doc-b-id', '2026-12-16T01:00:00.000Z'),
+    board: { ...seed, collapsed: ['workspace'] },
+    viewport: { x: 10, y: 10, zoom: 1 },
+  })
+  const prep = await prepareImport(JSON.stringify(docB), {
+    mode: 'replace',
+    current: editor.getState().history.present,
+    baseEditorRevision: editor.getState().editorRevision,
+  })
+  assert.equal(prep.ok, true)
+  if (!prep.ok) return
+
+  // Mutate active document while async backupBeforeReplace is in flight
+  const raceResult = await executeImportCommit(prep.prepared, {
+    getCurrent: () => ({
+      documentId: editor.getState().history.present.metadata.id,
+      editorRevision: editor.getState().editorRevision,
+      snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
+    }),
+    backupBeforeReplace: async () => {
+      editor.getState().change(b => ({ ...b, collapsed: ['canvas'] }))
+    },
+    commit: editor.getState().commitImport,
+  })
+  assert.equal(raceResult.ok, false)
+  if (!raceResult.ok) assert.equal(raceResult.issue.code, 'revision_conflict')
+  assert.deepEqual(editor.getState().history.present.board.collapsed, ['canvas'])
+
+  // Undo invalidates a preview opened before undo
+  const prepAfterEdit = await prepareImport(JSON.stringify(docB), {
+    mode: 'replace',
+    current: editor.getState().history.present,
+    baseEditorRevision: editor.getState().editorRevision,
+  })
+  assert.equal(prepAfterEdit.ok, true)
+  if (!prepAfterEdit.ok) return
+
+  editor.getState().back()
+  const staleAfterUndo = await executeImportCommit(prepAfterEdit.prepared, {
+    getCurrent: () => ({
+      documentId: editor.getState().history.present.metadata.id,
+      editorRevision: editor.getState().editorRevision,
+      snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
+    }),
+    backupBeforeReplace: async () => {},
+    commit: editor.getState().commitImport,
+  })
+  assert.equal(staleAfterUndo.ok, false)
+  if (!staleAfterUndo.ok) assert.equal(staleAfterUndo.issue.code, 'revision_conflict')
+
+  // Redo also invalidates a preview opened at the undone state
+  const prepAtUndone = await prepareImport(JSON.stringify(docB), {
+    mode: 'replace',
+    current: editor.getState().history.present,
+    baseEditorRevision: editor.getState().editorRevision,
+  })
+  assert.equal(prepAtUndone.ok, true)
+  if (!prepAtUndone.ok) return
+  editor.getState().forward()
+  const staleAfterRedo = await executeImportCommit(prepAtUndone.prepared, {
+    getCurrent: () => ({
+      documentId: editor.getState().history.present.metadata.id,
+      editorRevision: editor.getState().editorRevision,
+      snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
+    }),
+    backupBeforeReplace: async () => {},
+    commit: editor.getState().commitImport,
+  })
+  assert.equal(staleAfterRedo.ok, false)
+
+  // Commit valid import, set transient selection/focus in Document B, then undo back to Document A
+  const freshPrep = await prepareImport(JSON.stringify(docB), {
+    mode: 'replace',
+    current: editor.getState().history.present,
+    baseEditorRevision: editor.getState().editorRevision,
+  })
+  assert.equal(freshPrep.ok, true)
+  if (!freshPrep.ok) return
+  const ok = await executeImportCommit(freshPrep.prepared, {
+    getCurrent: () => ({
+      documentId: editor.getState().history.present.metadata.id,
+      editorRevision: editor.getState().editorRevision,
+      snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
+    }),
+    backupBeforeReplace: async () => {},
+    commit: editor.getState().commitImport,
+  })
+  assert.equal(ok.ok, true)
+  editor.setState({
+    selected: ['workspace'],
+    focus: { kind: 'edge', id: 'model-schema' },
+    inspector: true,
+    routing: 'model-schema',
+    source: 'canvas',
+  })
+
+  // Undo across document identity boundary clears transient selection/focus/inspector/routing/source
+  editor.getState().back()
+  assert.equal(editor.getState().history.present.metadata.id, sampleMeta.id)
+  assert.deepEqual(editor.getState().selected, [])
+  assert.equal(editor.getState().focus, null)
+  assert.equal(editor.getState().inspector, false)
+  assert.equal(editor.getState().routing, null)
+  assert.equal(editor.getState().source, null)
 })

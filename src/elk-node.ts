@@ -34,7 +34,7 @@ export function createNodeElkLayoutProvider(): LayoutProvider {
           : request.entityIds ?? [],
       )
       const ordered = orderNodes(board, inLayout)
-      if (!ordered.length) return { positions: {}, warnings: [], fallbackUsed: false }
+      if (!ordered.length) return { positions: new Map(), warnings: [], fallbackUsed: false }
 
       const elk = new ELK()
       const direction: Direction = request.direction
@@ -68,9 +68,9 @@ export function createNodeElkLayoutProvider(): LayoutProvider {
               }),
             ])
           : await running
-        const positions: Record<string, Point> = {}
+        const positions = new Map<string, Point>()
         for (const child of result.children ?? []) {
-          positions[child.id] = { x: child.x ?? 0, y: child.y ?? 0 }
+          positions.set(child.id, { x: child.x ?? 0, y: child.y ?? 0 })
         }
         return { positions, warnings: [], fallbackUsed: false }
       } finally {

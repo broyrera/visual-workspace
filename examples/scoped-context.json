@@ -37,6 +37,20 @@
     }
   ],
   "relations": [],
+  "hierarchyConnections": [
+    {
+      "id": "canvas-coordinates",
+      "source": "canvas",
+      "target": "coordinates",
+      "title": ""
+    },
+    {
+      "id": "canvas-navigation",
+      "source": "canvas",
+      "target": "navigation",
+      "title": ""
+    }
+  ],
   "boundaryConnections": [
     {
       "id": "workspace-canvas",

@@ -33,6 +33,46 @@ type Editor = {
   forward: () => void
 }
 
+function reconcileTransientState(
+  state: Pick<Editor, 'focus' | 'selected' | 'source' | 'target' | 'routing' | 'inspector'>,
+  previous: DocumentState,
+  next: DocumentState,
+) {
+  if (next.metadata.id !== previous.metadata.id) {
+    return {
+      focus: null,
+      selected: [] as string[],
+      source: null,
+      target: null,
+      routing: null,
+      inspector: false,
+    }
+  }
+  const entityIds = new Set([
+    ...next.board.nodes.map(node => node.id),
+    ...next.board.strokes.map(stroke => stroke.id),
+  ])
+  const nodeIds = new Set(next.board.nodes.map(node => node.id))
+  const linkIds = new Set(next.board.connections.map(link => link.id))
+
+  const focus = state.focus
+    ? (state.focus.kind === 'node'
+        ? (nodeIds.has(state.focus.id) ? state.focus : null)
+        : (linkIds.has(state.focus.id) ? state.focus : null))
+    : null
+  const selected = state.selected.filter(id => entityIds.has(id))
+  const source = state.source && nodeIds.has(state.source) ? state.source : null
+  const target = state.target
+    ? (state.target.kind === 'reparent'
+        ? (nodeIds.has(state.target.id) ? state.target : null)
+        : (linkIds.has(state.target.id) ? state.target : null))
+    : null
+  const routing = state.routing && linkIds.has(state.routing) ? state.routing : null
+  const inspector = state.inspector && focus?.kind === 'edge'
+
+  return { focus, selected, source, target, routing, inspector }
+}
+
 export function createEditor(board: Board, metadata: DocumentMetadata, viewport: Viewport) {
   let revisionCounter = 0
   const nextRevision = () => `rev-${++revisionCounter}`
@@ -113,15 +153,21 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
     },
     back: () => set(state => {
       const nextHistory = undo(state.history)
-      return nextHistory === state.history
-        ? state
-        : { history: nextHistory, editorRevision: nextRevision() }
+      if (nextHistory === state.history) return state
+      return {
+        history: nextHistory,
+        editorRevision: nextRevision(),
+        ...reconcileTransientState(state, state.history.present, nextHistory.present),
+      }
     }),
     forward: () => set(state => {
       const nextHistory = redo(state.history)
-      return nextHistory === state.history
-        ? state
-        : { history: nextHistory, editorRevision: nextRevision() }
+      if (nextHistory === state.history) return state
+      return {
+        history: nextHistory,
+        editorRevision: nextRevision(),
+        ...reconcileTransientState(state, state.history.present, nextHistory.present),
+      }
     }),
   }))
 }

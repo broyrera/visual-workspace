@@ -9,7 +9,7 @@ export const legacyKey = 'visual-workspace:poc:v1'
 export const storageKey = 'local-board'
 export const initialViewport: Viewport = { x: 0, y: 0, zoom: 1 }
 export type Snapshot = { board: Board; viewport: Viewport; metadata?: DocumentMetadata }
-type StoredSnapshot = {
+export type StoredSnapshot = {
   id: string
   metadata?: DocumentMetadata
   board: Board
@@ -26,6 +26,14 @@ type Recovery = {
   savedAt: number
 }
 
+export interface BoardStoreAdapter {
+  get: () => Promise<StoredSnapshot | undefined>
+  add: (record: StoredSnapshot) => Promise<void>
+  put: (record: StoredSnapshot) => Promise<void>
+  runMigration: <T>(fn: () => Promise<T>) => Promise<T>
+  isConstraintError: (error: unknown) => boolean
+}
+
 const db = new Dexie('visual-workspace')
 db.version(1).stores({ boards: 'id' })
 db.version(2).stores({ boards: 'id', recovery: 'id' })
@@ -40,51 +48,85 @@ function normalizeStored(saved: StoredSnapshot): { board: Board; viewport: Viewp
   return { board: validated.board, viewport, metadata: meta.success ? meta.data : undefined }
 }
 
-export async function openBoard() {
-  const saved = await boards.get(storageKey)
-  if (saved) {
-    const normalized = normalizeStored(saved)
-    let metadata = normalized.metadata
-    if (!metadata) {
-      const migrated = createMetadata(DEFAULT_BOARD_TITLE)
-      metadata = await db.transaction('rw', boards, async () => {
-        const current = await boards.get(storageKey)
-        if (!current) return migrated
-        const currentMeta = metadataSchema.safeParse(current.metadata)
-        if (currentMeta.success) return currentMeta.data
-        await boards.put({ ...current, board: normalized.board, viewport: normalized.viewport, metadata: migrated })
-        return migrated
-      })
-    }
+async function resolveSavedSnapshot(store: BoardStoreAdapter, initial: StoredSnapshot) {
+  const initialNorm = normalizeStored(initial)
+  if (initialNorm.metadata) {
     return {
-      metadata,
-      board: normalized.board,
-      viewport: normalized.viewport,
-      revision: saved.revision ?? 0,
+      metadata: initialNorm.metadata,
+      board: initialNorm.board,
+      viewport: initialNorm.viewport,
+      revision: initial.revision ?? 0,
       restored: true,
       error: false,
     }
   }
-  const legacy = localStorage.getItem(legacyKey)
+  const migrated = await store.runMigration(async () => {
+    const current = await store.get()
+    if (!current) {
+      return {
+        metadata: createMetadata(DEFAULT_BOARD_TITLE),
+        board: initialNorm.board,
+        viewport: initialNorm.viewport,
+        revision: initial.revision ?? 0,
+      }
+    }
+    const currentNorm = normalizeStored(current)
+    if (currentNorm.metadata) {
+      return {
+        metadata: currentNorm.metadata,
+        board: currentNorm.board,
+        viewport: currentNorm.viewport,
+        revision: current.revision ?? 0,
+      }
+    }
+    const metadata = createMetadata(DEFAULT_BOARD_TITLE)
+    await store.put({
+      ...current,
+      board: currentNorm.board,
+      viewport: currentNorm.viewport,
+      metadata,
+    })
+    return {
+      metadata,
+      board: currentNorm.board,
+      viewport: currentNorm.viewport,
+      revision: current.revision ?? 0,
+    }
+  })
+  return { ...migrated, restored: true, error: false }
+}
+
+export async function openBoardWithStore(
+  store: BoardStoreAdapter,
+  readLegacy: () => string | null,
+) {
+  const saved = await store.get()
+  if (saved) return resolveSavedSnapshot(store, saved)
+
+  const legacy = readLegacy()
   const snapshot = legacy ? decode(legacy) : { board: seed, viewport: initialViewport }
   const metadata = createMetadata(DEFAULT_BOARD_TITLE)
   try {
-    await boards.add({ id: storageKey, metadata, ...snapshot, revision: 0 })
+    await store.add({ id: storageKey, metadata, ...snapshot, revision: 0 })
   } catch (error) {
-    if (!(error instanceof Dexie.ConstraintError)) throw error
-    const concurrent = await boards.get(storageKey)
+    if (!store.isConstraintError(error)) throw error
+    const concurrent = await store.get()
     if (!concurrent) throw error
-    const normalized = normalizeStored(concurrent)
-    return {
-      metadata: normalized.metadata ?? createMetadata(DEFAULT_BOARD_TITLE),
-      board: normalized.board,
-      viewport: normalized.viewport,
-      revision: concurrent.revision ?? 0,
-      restored: true,
-      error: false,
-    }
+    return resolveSavedSnapshot(store, concurrent)
   }
   return { metadata, ...snapshot, revision: 0, restored: !!legacy, error: false }
+}
+
+const dexieBoardStore: BoardStoreAdapter = {
+  get: () => boards.get(storageKey),
+  add: async record => { await boards.add(record) },
+  put: async record => { await boards.put(record) },
+  runMigration: fn => db.transaction('rw', boards, fn),
+  isConstraintError: error => error instanceof Dexie.ConstraintError,
+}
+
+export function openBoard() {
+  return openBoardWithStore(dexieBoardStore, () => localStorage.getItem(legacyKey))
 }
 
 // The read and conditional write share a transaction across tabs.

@@ -89,6 +89,14 @@ export const contextExportSchema = z.object({
     style: linkStyleSchema.optional(),
     geometry: geometrySchema.optional(),
   }).strict()),
+  hierarchyConnections: z.array(z.object({
+    id: z.string().min(1),
+    source: z.string().min(1),
+    target: z.string().min(1),
+    title: z.string(),
+    notes: z.string().optional(),
+    style: linkStyleSchema.optional(),
+  }).strict()),
   boundaryConnections: z.array(z.object({
     id: z.string().min(1),
     kind: connectionSchema.shape.kind,
@@ -114,7 +122,13 @@ export type ContextScope = z.infer<typeof contextScopeSchema>
 export type ContextExport = z.infer<typeof contextExportSchema>
 
 export interface ImportWarning {
-  code: 'fingerprint_mismatch' | 'id_remapped' | 'layout_fallback' | 'viewport_ignored_on_append'
+  code:
+    | 'fingerprint_mismatch'
+    | 'id_remapped'
+    | 'layout_fallback'
+    | 'layout_warning'
+    | 'position_overlap'
+    | 'viewport_ignored_on_append'
   message: string
   entityId?: string
 }
@@ -287,13 +301,23 @@ export async function exportContext(
     })
 
   const relations: ContextExport['relations'] = []
+  const hierarchyConnections: ContextExport['hierarchyConnections'] = []
   const boundaryConnections: ContextExport['boundaryConnections'] = []
 
   for (const edge of board.connections) {
     const sourceIn = included.has(edge.source)
     const targetIn = included.has(edge.target)
     if (sourceIn && targetIn) {
-      if (edge.kind === 'relation') {
+      if (edge.kind === 'hierarchy') {
+        hierarchyConnections.push({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          title: edge.title,
+          ...(includeNotes && edge.notes ? { notes: edge.notes } : {}),
+          ...(includeGeometry ? { style: edge.style } : {}),
+        })
+      } else {
         relations.push({
           id: edge.id,
           source: edge.source,
@@ -332,6 +356,7 @@ export async function exportContext(
     focusIds: validFocus,
     nodes,
     relations,
+    hierarchyConnections,
     boundaryConnections,
     omitted: {
       notes: !includeNotes,
@@ -370,7 +395,7 @@ export function deterministicTreeFallback(board: Board, request: LayoutRequest):
     span.set(id, Math.max(1, total))
   }
 
-  const positions: Record<string, Point> = {}
+  const positions = new Map<string, Point>()
   const placeStack: Array<{ id: string; depth: number; slotStart: number }> = []
   let rootSlot = 0
   for (const root of graph.roots) {
@@ -387,7 +412,7 @@ export function deterministicTreeFallback(board: Board, request: LayoutRequest):
         : request.direction === 'LEFT' ? { x: -main, y: cross }
           : request.direction === 'DOWN' ? { x: cross, y: main }
             : { x: cross, y: -main }
-    positions[id] = point
+    positions.set(id, point)
     let childSlot = slotStart
     const children = graph.children.get(id) ?? []
     const queued: typeof placeStack = []
@@ -424,11 +449,15 @@ function findNonOverlappingOffset(existing: Box[], incoming: Box[]): Point {
   const existingBounds = enclosing(existing)!
   const incomingBounds = enclosing(incoming)!
   const gap = 96
-  const candidates: Point[] = [
-    { x: existingBounds.x + existingBounds.width + gap - incomingBounds.x, y: existingBounds.y - incomingBounds.y },
-    { x: existingBounds.x - incomingBounds.x, y: existingBounds.y + existingBounds.height + gap - incomingBounds.y },
-  ]
-  for (let step = 1; step <= 24; step++) {
+  const candidates: Point[] = []
+  for (let row = 0; row <= 8; row++) {
+    const dyBase = row === 0 ? 0 : row * (incomingBounds.height + gap)
+    candidates.push(
+      { x: existingBounds.x + existingBounds.width + gap - incomingBounds.x, y: existingBounds.y - incomingBounds.y + dyBase },
+      { x: existingBounds.x - incomingBounds.x + dyBase, y: existingBounds.y + existingBounds.height + gap - incomingBounds.y },
+    )
+  }
+  for (let step = 2; step <= 24; step++) {
     candidates.push(
       { x: existingBounds.x + existingBounds.width + gap * step - incomingBounds.x, y: existingBounds.y - incomingBounds.y },
       { x: existingBounds.x - incomingBounds.x, y: existingBounds.y + existingBounds.height + gap * step - incomingBounds.y },
@@ -437,7 +466,11 @@ function findNonOverlappingOffset(existing: Box[], incoming: Box[]): Point {
   return candidates.find(offset => !overlapsExisting(offset.x, offset.y)) ?? candidates[0]
 }
 
-function allocateId(desired: string, used: Set<string>, mapping: Record<string, string>) {
+function setSafeEntry(record: Record<string, string>, key: string, value: string) {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
+function allocateExplicitId(desired: string, used: Set<string>, mapping: Record<string, string>) {
   if (!used.has(desired)) {
     used.add(desired)
     return desired
@@ -446,7 +479,19 @@ function allocateId(desired: string, used: Set<string>, mapping: Record<string, 
   while (used.has(`${desired}-${suffix}`)) suffix++
   const allocated = `${desired}-${suffix}`
   used.add(allocated)
-  mapping[desired] = allocated
+  setSafeEntry(mapping, desired, allocated)
+  return allocated
+}
+
+function allocateGeneratedId(desired: string, used: Set<string>) {
+  if (!used.has(desired)) {
+    used.add(desired)
+    return desired
+  }
+  let suffix = 2
+  while (used.has(`${desired}-${suffix}`)) suffix++
+  const allocated = `${desired}-${suffix}`
+  used.add(allocated)
   return allocated
 }
 
@@ -577,7 +622,7 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
   const unpositioned = exchange.nodes.filter(node => !node.position)
   const warnings: ImportWarning[] = []
   let usedFallbackLayout = false
-  let laidOutPositions: Record<string, Point> = {}
+  let laidOutPositions = new Map<string, Point>()
 
   if (unpositioned.length) {
     const request: LayoutRequest = {
@@ -600,14 +645,37 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
       }
     } else {
       plan = deterministicTreeFallback(preBoard, request)
-      warnings.push({
-        code: 'layout_fallback',
-        message: 'No ELK layout provider supplied; deterministic fallback placement was used.',
-      })
     }
     options.signal?.throwIfAborted()
-    usedFallbackLayout = plan.fallbackUsed
-    laidOutPositions = plan.positions
+
+    for (const msg of plan.warnings) {
+      if (!warnings.some(w => w.message === msg)) {
+        warnings.push({
+          code: plan.fallbackUsed ? 'layout_fallback' : 'layout_warning',
+          message: msg,
+        })
+      }
+    }
+
+    const invalidIds = unpositioned
+      .filter(node => {
+        const pos = plan.positions.get(node.id)
+        return !pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)
+      })
+      .map(node => node.id)
+
+    if (invalidIds.length) {
+      const fallback = deterministicTreeFallback(preBoard, request)
+      usedFallbackLayout = true
+      laidOutPositions = fallback.positions
+      warnings.push({
+        code: 'layout_fallback',
+        message: `Layout provider returned incomplete or invalid positions for node(s): ${invalidIds.join(', ')}; deterministic fallback placement was used.`,
+      })
+    } else {
+      usedFallbackLayout = plan.fallbackUsed
+      laidOutPositions = plan.positions
+    }
   }
 
   const existing = options.mode === 'append' ? options.existingDocument : undefined
@@ -623,28 +691,55 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
   const idMapping: Record<string, string> = {}
   const mapNodeId = new Map<string, string>()
   for (const node of exchange.nodes) {
-    mapNodeId.set(node.id, allocateId(node.id, usedIds, idMapping))
+    mapNodeId.set(node.id, allocateExplicitId(node.id, usedIds, idMapping))
   }
 
-  const explicitPositions = new Map<string, Point>()
+  // Reserve explicitly requested relation IDs before generating hierarchy or anonymous relation IDs.
+  const explicitRelationIds = new Map<number, string>()
+  ;(exchange.relations ?? []).forEach((relation, index) => {
+    if (relation.id) {
+      explicitRelationIds.set(index, allocateExplicitId(relation.id, usedIds, idMapping))
+    }
+  })
+
+  const explicitItems: Array<{ id: string; title: string; box: Box }> = []
   const unpositionedBoxes: Array<{ id: string; box: Box }> = []
   const initialPositions = new Map<string, Point>()
 
   for (const node of exchange.nodes) {
     const nextId = mapNodeId.get(node.id)!
-    const pos = node.position ?? laidOutPositions[node.id] ?? { x: 0, y: 0 }
+    const pos = node.position ?? laidOutPositions.get(node.id)!
     initialPositions.set(nextId, pos)
     if (node.position) {
-      explicitPositions.set(nextId, node.position)
+      explicitItems.push({ id: nextId, title: node.title, box: { ...node.position, ...CARD_SIZE } })
     } else {
       unpositionedBoxes.push({ id: nextId, box: { ...pos, ...CARD_SIZE } })
     }
   }
 
-  if (existing && unpositionedBoxes.length) {
+  const existingBoxes = existing ? boardBoxes(existing) : []
+
+  // Warn on overlaps involving explicitly positioned nodes while preserving their exact coordinates.
+  if (explicitItems.length) {
+    const overlapIndex = new BoxIndex()
+    for (const box of existingBoxes) overlapIndex.add(box)
+    for (const item of explicitItems) {
+      if (overlapIndex.intersects(item.box, 0)) {
+        warnings.push({
+          code: 'position_overlap',
+          entityId: item.id,
+          message: `Explicit position for node "${item.title}" (${item.id}) overlaps another node or existing content.`,
+        })
+      }
+      overlapIndex.add(item.box)
+    }
+  }
+
+  // Shift automatically positioned nodes clear of existing content and explicitly positioned nodes.
+  if (unpositionedBoxes.length && (existingBoxes.length || explicitItems.length)) {
     const obstacles: Box[] = [
-      ...boardBoxes(existing),
-      ...[...explicitPositions.values()].map(pos => ({ ...pos, ...CARD_SIZE })),
+      ...existingBoxes,
+      ...explicitItems.map(item => item.box),
     ]
     const shift = findNonOverlappingOffset(obstacles, unpositionedBoxes.map(item => item.box))
     if (shift.x || shift.y) {
@@ -680,7 +775,7 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
     if (!node.parent) continue
     const source = mapNodeId.get(node.parent)!
     const target = mapNodeId.get(node.id)!
-    const id = allocateId(`${source}-${target}`, usedIds, idMapping)
+    const id = allocateGeneratedId(`${source}-${target}`, usedIds)
     compiledConnections.push({
       id,
       source,
@@ -695,8 +790,7 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
   ;(exchange.relations ?? []).forEach((relation, index) => {
     const source = mapNodeId.get(relation.source)!
     const target = mapNodeId.get(relation.target)!
-    const desiredId = relation.id ?? `rel-${index + 1}-${source}-${target}`
-    const id = allocateId(desiredId, usedIds, idMapping)
+    const id = explicitRelationIds.get(index) ?? allocateGeneratedId(`rel-${index + 1}-${source}-${target}`, usedIds)
     compiledConnections.push({
       id,
       source,
@@ -930,9 +1024,9 @@ export async function prepareImport(
   const remappedIds: Record<string, string> = {}
   const idMap = new Map<string, string>()
 
-  for (const node of importedBoard.nodes) idMap.set(node.id, allocateId(node.id, usedIds, remappedIds))
-  for (const stroke of importedBoard.strokes) idMap.set(stroke.id, allocateId(stroke.id, usedIds, remappedIds))
-  for (const edge of importedBoard.connections) idMap.set(edge.id, allocateId(edge.id, usedIds, remappedIds))
+  for (const node of importedBoard.nodes) idMap.set(node.id, allocateExplicitId(node.id, usedIds, remappedIds))
+  for (const stroke of importedBoard.strokes) idMap.set(stroke.id, allocateExplicitId(stroke.id, usedIds, remappedIds))
+  for (const edge of importedBoard.connections) idMap.set(edge.id, allocateExplicitId(edge.id, usedIds, remappedIds))
 
   for (const [oldId, newId] of Object.entries(remappedIds)) {
     warnings.push({
