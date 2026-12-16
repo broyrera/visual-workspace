@@ -1,0 +1,443 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Visual Workspace Scoped Context Export",
+  "description": "Scoped context export with boundary relationship metadata and zero dangling internal links.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "visual-workspace-context"
+    },
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "documentId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "fingerprint": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "board",
+        "selection",
+        "subtree",
+        "neighborhood"
+      ]
+    },
+    "focusIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "notes": {
+            "type": "string"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "blue",
+              "purple",
+              "green",
+              "amber"
+            ]
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-f]{6}$"
+          },
+          "collapsed": {
+            "type": "boolean"
+          },
+          "childCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "descendantCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "tone",
+          "collapsed",
+          "childCount",
+          "descendantCount"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "style": {
+            "type": "object",
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "enum": [
+                  "solid",
+                  "dashed",
+                  "dotted"
+                ]
+              },
+              "routing": {
+                "type": "string",
+                "enum": [
+                  "straight",
+                  "curve",
+                  "elbow"
+                ]
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "arrows": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "end",
+                  "both"
+                ]
+              }
+            },
+            "required": [
+              "pattern",
+              "routing",
+              "color",
+              "width",
+              "arrows"
+            ],
+            "additionalProperties": false
+          },
+          "geometry": {
+            "type": "object",
+            "properties": {
+              "control": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "waypoints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "label": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "note": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target",
+          "title",
+          "category"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "hierarchyConnections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "style": {
+            "type": "object",
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "enum": [
+                  "solid",
+                  "dashed",
+                  "dotted"
+                ]
+              },
+              "routing": {
+                "type": "string",
+                "enum": [
+                  "straight",
+                  "curve",
+                  "elbow"
+                ]
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "arrows": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "end",
+                  "both"
+                ]
+              }
+            },
+            "required": [
+              "pattern",
+              "routing",
+              "color",
+              "width",
+              "arrows"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "boundaryConnections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "hierarchy",
+              "relation"
+            ]
+          },
+          "insideId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outsideId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outsideTitle": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "incoming",
+              "outgoing"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "insideId",
+          "outsideId",
+          "outsideTitle",
+          "direction",
+          "title",
+          "category"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "omitted": {
+      "type": "object",
+      "properties": {
+        "notes": {
+          "type": "boolean"
+        },
+        "geometry": {
+          "type": "boolean"
+        },
+        "strokes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "notes",
+        "geometry",
+        "strokes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "documentId",
+    "title",
+    "fingerprint",
+    "scope",
+    "focusIds",
+    "nodes",
+    "relations",
+    "hierarchyConnections",
+    "boundaryConnections",
+    "omitted"
+  ],
+  "additionalProperties": false
+}

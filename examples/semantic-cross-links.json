@@ -1,0 +1,67 @@
+{
+  "format": "visual-workspace",
+  "version": 1,
+  "title": "Understanding Authentication",
+  "direction": "RIGHT",
+  "nodes": [
+    {
+      "id": "authentication",
+      "title": "Authentication",
+      "tone": "blue"
+    },
+    {
+      "id": "session-auth",
+      "parent": "authentication",
+      "title": "Session-Based Auth",
+      "tone": "green"
+    },
+    {
+      "id": "session-store",
+      "parent": "session-auth",
+      "title": "Server Session Store",
+      "tone": "green"
+    },
+    {
+      "id": "token-auth",
+      "parent": "authentication",
+      "title": "Token-Based Auth",
+      "tone": "purple"
+    },
+    {
+      "id": "access-token",
+      "parent": "token-auth",
+      "title": "Short-Lived Access Token",
+      "tone": "purple"
+    },
+    {
+      "id": "refresh-token",
+      "parent": "token-auth",
+      "title": "Refresh Token Rotation",
+      "tone": "purple"
+    }
+  ],
+  "relations": [
+    {
+      "id": "compare-approaches",
+      "source": "session-auth",
+      "target": "token-auth",
+      "title": "Alternative approaches",
+      "category": "comparison",
+      "style": { "arrows": "both", "pattern": "dashed" }
+    },
+    {
+      "id": "refresh-renews-access",
+      "source": "refresh-token",
+      "target": "access-token",
+      "title": "Renews on expiry",
+      "category": "depends_on"
+    },
+    {
+      "id": "access-triggers-refresh",
+      "source": "access-token",
+      "target": "refresh-token",
+      "title": "Expires -> rotate",
+      "category": "triggers"
+    }
+  ]
+}

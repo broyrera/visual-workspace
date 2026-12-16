@@ -1,0 +1,65 @@
+{
+  "format": "visual-workspace",
+  "version": 1,
+  "title": "Decision Science Knowledge Map",
+  "direction": "RIGHT",
+  "nodes": [
+    {
+      "id": "decision-making",
+      "title": "Decision Making",
+      "tone": "blue"
+    },
+    {
+      "id": "heuristics",
+      "parent": "decision-making",
+      "title": "Cognitive Heuristics",
+      "tone": "amber"
+    },
+    {
+      "id": "anchoring",
+      "parent": "heuristics",
+      "title": "Anchoring Bias",
+      "tone": "amber"
+    },
+    {
+      "id": "availability",
+      "parent": "heuristics",
+      "title": "Availability Heuristic",
+      "tone": "amber"
+    },
+    {
+      "id": "debiasing",
+      "parent": "decision-making",
+      "title": "Debiasing Practices",
+      "tone": "green"
+    },
+    {
+      "id": "premortem",
+      "parent": "debiasing",
+      "title": "Pre-mortem Analysis",
+      "tone": "green"
+    },
+    {
+      "id": "base-rates",
+      "parent": "debiasing",
+      "title": "Outside-View Base Rates",
+      "tone": "green"
+    }
+  ],
+  "relations": [
+    {
+      "id": "counters-anchoring",
+      "source": "base-rates",
+      "target": "anchoring",
+      "title": "Mitigates",
+      "category": "mitigates"
+    },
+    {
+      "id": "counters-availability",
+      "source": "premortem",
+      "target": "availability",
+      "title": "Broadens scenarios",
+      "category": "mitigates"
+    }
+  ]
+}

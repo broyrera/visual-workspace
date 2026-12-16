@@ -1,0 +1,71 @@
+{
+  "format": "visual-workspace-context",
+  "version": 1,
+  "documentId": "00000000-0000-4000-8000-000000000001",
+  "title": "Product foundations",
+  "fingerprint": "a6c6c0c060531c97ae304094f83bd4db7828325bcb78ce8c4d8e1e3f61126c26",
+  "scope": "subtree",
+  "focusIds": [
+    "canvas"
+  ],
+  "nodes": [
+    {
+      "id": "canvas",
+      "title": "Canvas engine",
+      "tone": "blue",
+      "collapsed": false,
+      "childCount": 2,
+      "descendantCount": 2
+    },
+    {
+      "id": "coordinates",
+      "title": "Shared coordinates",
+      "parent": "canvas",
+      "tone": "blue",
+      "collapsed": false,
+      "childCount": 0,
+      "descendantCount": 0
+    },
+    {
+      "id": "navigation",
+      "title": "Pan & zoom",
+      "parent": "canvas",
+      "tone": "blue",
+      "collapsed": false,
+      "childCount": 0,
+      "descendantCount": 0
+    }
+  ],
+  "relations": [],
+  "hierarchyConnections": [
+    {
+      "id": "canvas-coordinates",
+      "source": "canvas",
+      "target": "coordinates",
+      "title": ""
+    },
+    {
+      "id": "canvas-navigation",
+      "source": "canvas",
+      "target": "navigation",
+      "title": ""
+    }
+  ],
+  "boundaryConnections": [
+    {
+      "id": "workspace-canvas",
+      "kind": "hierarchy",
+      "insideId": "canvas",
+      "outsideId": "workspace",
+      "outsideTitle": "Visual workspace",
+      "direction": "incoming",
+      "title": "",
+      "category": ""
+    }
+  ],
+  "omitted": {
+    "notes": false,
+    "geometry": true,
+    "strokes": 0
+  }
+}

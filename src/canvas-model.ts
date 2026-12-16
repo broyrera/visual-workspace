@@ -25,7 +25,9 @@ function indexBoard(board: Board) {
   const visible = board.nodes.filter(node => graph.representative(node.id) === node.id)
   const links = project(board, graph)
   return { graph, visible, links, incident: incidentIndex(links),
-    linksById: new Map(links.map(link => [link.id, link])), collapsed: new Set(board.collapsed) }
+    linksById: new Map(links.map(link => [link.id, link])),
+    collapsed: new Set(board.collapsed),
+    openNotes: new Set(board.openNotes) }
 }
 
 function sameGeometry(previous: Board, board: Board) {
@@ -174,7 +176,7 @@ export function createCanvasProjection() {
           target: end ? { ...committed.input.target, ...end } : committed.input.target, choice: committed.result.choice }
         return { input, result: routeRelationship(input) }
       }) : committed
-      const open = interaction.notePreview === link.id
+      const open = index.openNotes.has(link.id) || interaction.notePreview === link.id
       const edge = reuse(edgeCache, nextEdges, link.id, [live, link.style, open ? link.notes : undefined,
         focused, dim, routing === link.id, open, events], (): WorkspaceEdge => relationView(link, live, focused, dim, routing === link.id, open, events))
       routes.set(link.id, live.input)
