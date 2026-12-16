@@ -1070,8 +1070,6 @@ function BoardView({ initial }: { initial: Initial }) {
           chooseShape={nextShape => set({ shapeKind: nextShape })}
           create={() => newNode()}
           layout={() => openLayout()}
-          focus={singleEntity ? () => focusNode(singleEntity.id) : undefined}
-          notes={notesTarget ? () => openNotes(notesTarget.item, notesTarget.id) : undefined}
         />
         <Panel position="bottom-left" className="nav-dock" aria-label="History and viewport controls">
           <button aria-label="Undo" title={hint('undo')} disabled={!history.past.length} onClick={back}><Undo2 size={15} /></button>

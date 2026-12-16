@@ -81,8 +81,9 @@ test('creates sticky, text, icon, frame, and line primitives and persists across
   await page.getByLabel('Text content').fill('Architecture Overview')
   await page.getByLabel('Text content').blur()
 
-  // Icon
-  await page.getByRole('button', { name: 'Icon', exact: true }).click()
+  // Icon (via Visual Primitive Palette)
+  await page.getByRole('button', { name: 'Choose shape kind' }).click()
+  await page.getByRole('menuitem', { name: 'Icon' }).click()
   await createByClick(page, 'icon', 360, 140)
   await page.getByLabel('Icon choice').selectOption('shield')
   await page.getByLabel('Icon label').fill('WAF')
