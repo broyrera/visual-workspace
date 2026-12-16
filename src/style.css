@@ -193,4 +193,8 @@ summary { cursor: pointer; }
 .exchange-warnings { margin: 6px 0 0; padding-left: 16px; color: #d0b078; font-size: 11px; }
 .exchange-alert.warning { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-color: #7c6745; background: #1f1b14; color: #e2c58d; }
 .exchange-status { color: #86b5a0; font-size: 12px; margin: 8px 0 0; }
+.diff-line { font-size: 12px; margin: 3px 0 0; color: #cfd5df; }
+.diff-before { color: #e2a4a4; text-decoration: line-through; }
+.diff-after { color: #86b5a0; }
+.destructive-list { margin-top: 8px; }
 @media (max-width: 620px) { .topbar-btn { padding: 4px 7px; font-size: 11px; } }

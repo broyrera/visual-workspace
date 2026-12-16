@@ -1,0 +1,51 @@
+{
+  "format": "visual-workspace-patch",
+  "version": 1,
+  "documentId": "00000000-0000-4000-8000-000000000102",
+  "baseFingerprint": "48a7230c07e8a0f433bb410b1e238544c0a0be319abacefb0a42f0c78e932136",
+  "operations": [
+    {
+      "op": "node.create",
+      "id": "resend-email",
+      "title": "Resend Verification",
+      "position": {
+        "x": 260,
+        "y": 220
+      },
+      "tone": "amber"
+    },
+    {
+      "op": "connection.create",
+      "id": "verification-timeout",
+      "kind": "relation",
+      "source": "verify-email",
+      "target": "resend-email",
+      "title": "Token expired",
+      "category": "recovery",
+      "style": {
+        "pattern": "dashed",
+        "color": "#d0b078",
+        "arrows": "end"
+      }
+    },
+    {
+      "op": "connection.update",
+      "id": "step-2-3",
+      "changes": {
+        "title": "Email confirmed",
+        "style": {
+          "color": "#86b5a0",
+          "width": 2
+        }
+      }
+    },
+    {
+      "op": "node.move",
+      "id": "first-milestone",
+      "position": {
+        "x": 780,
+        "y": 120
+      }
+    }
+  ]
+}

@@ -1,8 +1,14 @@
 import { createStore } from 'zustand/vanilla'
 import {
-  record, undo, redo,
+  record, undo, redo, validateBoard,
   type Board, type DocumentMetadata, type History, type Viewport,
 } from './domain.ts'
+import { executeCommand } from './commands.ts'
+import {
+  defaultCommandContext,
+  type CommandExecutionContext, type CommandIssue, type CommandResult,
+  type DocumentCommand, type InteractionKind,
+} from './command-types.ts'
 
 export type Tool = 'select' | 'pan' | 'connect' | 'draw'
 export type Focus = { kind: 'node' | 'edge'; id: string }
@@ -12,6 +18,7 @@ export type DocumentState = { board: Board; metadata: DocumentMetadata }
 type Editor = {
   history: History<DocumentState>
   editorRevision: string
+  activeInteraction: InteractionKind | null
   viewport: Viewport
   tool: Tool
   focus: Focus | null
@@ -20,15 +27,23 @@ type Editor = {
   target: Target | null
   routing: string | null
   inspector: boolean
-  change: (update: (board: Board) => Board) => void
-  editPresent: (update: (board: Board) => Board, coalesce: boolean) => void
-  renameDocument: (title: string) => void
-  commitImport: (
+  beginInteraction: (kind: InteractionKind) => void
+  endInteraction: () => void
+  dispatchCommand: (
+    command: DocumentCommand,
+    options?: { coalesce?: boolean; context?: CommandExecutionContext },
+  ) => CommandResult
+  dispatchTransaction: (
+    commands: DocumentCommand[],
+    options?: { nextViewport?: Viewport; context?: CommandExecutionContext },
+  ) => { ok: true; nextState: DocumentState; affectedIds: string[]; createdIds: string[] } | { ok: false; issues: CommandIssue[] }
+  commitPreparedTransaction: (
     expectedDocumentId: string,
     expectedEditorRevision: string,
     next: DocumentState,
     viewport?: Viewport,
-  ) => boolean
+    options?: { allowDuringInteraction?: boolean; isNoOp?: boolean; clearSelection?: boolean },
+  ) => { ok: true; editorRevision: string } | { ok: false; code: 'revision_conflict' | 'interaction_active' }
   back: () => void
   forward: () => void
 }
@@ -80,6 +95,7 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
   return createStore<Editor>(set => ({
     history: { present: { board, metadata }, past: [], future: [] },
     editorRevision: 'rev-0',
+    activeInteraction: null,
     viewport,
     tool: 'select',
     focus: null,
@@ -88,68 +104,105 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
     target: null,
     routing: null,
     inspector: false,
-    change: update => set(state => {
-      const current = state.history.present
-      const nextBoard = update(current.board)
-      if (nextBoard === current.board) return state
-      const nextState: DocumentState = {
-        board: nextBoard,
-        metadata: { ...current.metadata, updatedAt: new Date().toISOString() },
-      }
-      return {
-        history: record(state.history, nextState),
-        editorRevision: nextRevision(),
-      }
-    }),
-    editPresent: (update, coalesce) => set(state => {
-      const current = state.history.present
-      const nextBoard = update(current.board)
-      if (nextBoard === current.board) return state
-      const nextState: DocumentState = {
-        board: nextBoard,
-        metadata: { ...current.metadata, updatedAt: new Date().toISOString() },
-      }
-      return {
-        history: coalesce
-          ? { ...state.history, present: nextState }
-          : record(state.history, nextState),
-        editorRevision: nextRevision(),
-      }
-    }),
-    renameDocument: title => set(state => {
-      const trimmed = title.trim()
-      const current = state.history.present
-      if (!trimmed || trimmed === current.metadata.title) return state
-      const nextState: DocumentState = {
-        board: current.board,
-        metadata: { ...current.metadata, title: trimmed, updatedAt: new Date().toISOString() },
-      }
-      return {
-        history: record(state.history, nextState),
-        editorRevision: nextRevision(),
-      }
-    }),
-    commitImport: (expectedDocumentId, expectedEditorRevision, next, nextViewport) => {
-      let committed = false
+    beginInteraction: kind => set(state => (
+      state.activeInteraction === kind ? state : { activeInteraction: kind }
+    )),
+    endInteraction: () => set(state => (
+      state.activeInteraction === null ? state : { activeInteraction: null }
+    )),
+    dispatchCommand: (command, options) => {
+      let outcome!: CommandResult
       set(state => {
-        if (state.history.present.metadata.id !== expectedDocumentId ||
-            state.editorRevision !== expectedEditorRevision) {
-          return state
-        }
-        committed = true
+        const current = state.history.present
+        const result = executeCommand(current, command, options?.context ?? defaultCommandContext)
+        outcome = result
+        if (!result.ok || result.nextState === current) return state
         return {
-          history: record(state.history, next),
+          history: options?.coalesce
+            ? { ...state.history, present: result.nextState }
+            : record(state.history, result.nextState),
           editorRevision: nextRevision(),
-          ...(nextViewport ? { viewport: nextViewport } : {}),
-          focus: null,
-          selected: [],
-          source: null,
-          target: null,
-          routing: null,
-          inspector: false,
+          ...reconcileTransientState(state, current, result.nextState),
         }
       })
-      return committed
+      return outcome
+    },
+    dispatchTransaction: (commands, options) => {
+      let outcome!:
+        | { ok: true; nextState: DocumentState; affectedIds: string[]; createdIds: string[] }
+        | { ok: false; issues: CommandIssue[] }
+      set(state => {
+        const current = state.history.present
+        let candidate = current
+        const affected = new Set<string>()
+        const created = new Set<string>()
+        const ctx = options?.context ?? defaultCommandContext
+        for (let i = 0; i < commands.length; i++) {
+          const result = executeCommand(candidate, commands[i], ctx)
+          if (!result.ok) {
+            outcome = {
+              ok: false,
+              issues: result.issues.map(item => ({ ...item, operationIndex: i })),
+            }
+            return state
+          }
+          candidate = result.nextState
+          for (const id of result.affectedIds) affected.add(id)
+          for (const id of result.createdIds) created.add(id)
+        }
+        const validated = validateBoard(candidate.board)
+        if (!validated.ok) {
+          outcome = { ok: false, issues: validated.issues }
+          return state
+        }
+        const finalState: DocumentState = { board: validated.board, metadata: candidate.metadata }
+        outcome = {
+          ok: true,
+          nextState: finalState,
+          affectedIds: [...affected],
+          createdIds: [...created],
+        }
+        if (finalState === current && !options?.nextViewport) return state
+        return {
+          history: finalState === current ? state.history : record(state.history, finalState),
+          editorRevision: nextRevision(),
+          ...(options?.nextViewport ? { viewport: options.nextViewport } : {}),
+          ...reconcileTransientState(state, current, finalState),
+        }
+      })
+      return outcome
+    },
+    commitPreparedTransaction: (expectedDocumentId, expectedEditorRevision, next, nextViewport, options) => {
+      let result: { ok: true; editorRevision: string } | { ok: false; code: 'revision_conflict' | 'interaction_active' } = {
+        ok: false,
+        code: 'revision_conflict',
+      }
+      set(state => {
+        if (state.activeInteraction && !options?.allowDuringInteraction) {
+          result = { ok: false, code: 'interaction_active' }
+          return state
+        }
+        if (state.history.present.metadata.id !== expectedDocumentId ||
+            state.editorRevision !== expectedEditorRevision) {
+          result = { ok: false, code: 'revision_conflict' }
+          return state
+        }
+        if (options?.isNoOp && !nextViewport) {
+          result = { ok: true, editorRevision: state.editorRevision }
+          return state
+        }
+        const nextRev = nextRevision()
+        result = { ok: true, editorRevision: nextRev }
+        return {
+          history: record(state.history, next),
+          editorRevision: nextRev,
+          ...(nextViewport ? { viewport: nextViewport } : {}),
+          ...(options?.clearSelection
+            ? { focus: null, selected: [], source: null, target: null, routing: null, inspector: false }
+            : reconcileTransientState(state, state.history.present, next)),
+        }
+      })
+      return result
     },
     back: () => set(state => {
       const nextHistory = undo(state.history)

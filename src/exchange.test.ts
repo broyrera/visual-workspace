@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { z } from 'zod'
 import {
-  MAX_DOCUMENT_BYTES, createMetadata, toggle, validateBoard, type Board,
+  MAX_DOCUMENT_BYTES, createMetadata, validateBoard, type Board,
 } from './domain.ts'
 import { createEditor } from './editor-state.ts'
 import { createNodeElkLayoutProvider } from './elk-node.ts'
@@ -14,6 +14,7 @@ import {
   fullDocumentExportSchema, prepareImport,
 } from './exchange.ts'
 import type { LayoutProvider } from './layout.ts'
+import { patchSchema } from './patch.ts'
 import { seed } from './seed.ts'
 import { openBoardWithStore, storageKey, type BoardStoreAdapter, type StoredSnapshot } from './storage.ts'
 
@@ -227,13 +228,13 @@ test('import commit enforces revision checks, aborts on backup failure, and crea
       snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
     }),
     backupBeforeReplace: async () => { throw new Error('QuotaExceeded') },
-    commit: editor.getState().commitImport,
+    commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(backupFail.ok, false)
   assert.equal(editor.getState().history.present.board, seed)
 
   // Mutating the board while preview is open triggers revision_conflict
-  editor.getState().change(b => ({ ...b, openNotes: toggle(b.openNotes, 'model-schema') }))
+  editor.getState().dispatchCommand({ type: 'setNoteOpen', id: 'model-schema', open: true })
   const staleCommit = await executeImportCommit(prep.prepared, {
     getCurrent: () => ({
       documentId: editor.getState().history.present.metadata.id,
@@ -241,7 +242,7 @@ test('import commit enforces revision checks, aborts on backup failure, and crea
       snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
     }),
     backupBeforeReplace: async () => {},
-    commit: editor.getState().commitImport,
+    commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(staleCommit.ok, false)
   if (!staleCommit.ok) assert.equal(staleCommit.issue.code, 'revision_conflict')
@@ -264,7 +265,7 @@ test('import commit enforces revision checks, aborts on backup failure, and crea
       snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
     }),
     backupBeforeReplace: async () => {},
-    commit: editor.getState().commitImport,
+    commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(committed.ok, true)
   assert.equal(editor.getState().history.present.metadata.title, 'New Board')
@@ -316,6 +317,7 @@ test('JSON Schemas stay synchronized with Zod definitions and all examples valid
     ['schemas/document.schema.json', fullDocumentExportSchema],
     ['schemas/exchange.schema.json', compactExchangeSchema],
     ['schemas/context.schema.json', contextExportSchema],
+    ['schemas/patch.schema.json', patchSchema],
   ] as const
 
   for (const [file, schema] of schemaPairs) {
@@ -343,6 +345,9 @@ test('JSON Schemas stay synchronized with Zod definitions and all examples valid
     } else if (payload.format === 'visual-workspace-context') {
       const parsed = contextExportSchema.safeParse(payload)
       assert.equal(parsed.success, true, `Example ${name} failed context schema`)
+    } else if (payload.format === 'visual-workspace-patch') {
+      const parsed = patchSchema.safeParse(payload)
+      assert.equal(parsed.success, true, `Example ${name} failed patch schema`)
     } else {
       assert.fail(`Unknown example format in ${name}`)
     }
@@ -590,9 +595,9 @@ test('async backup mutation race, undo/redo preview invalidation, and transient 
       snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
     }),
     backupBeforeReplace: async () => {
-      editor.getState().change(b => ({ ...b, collapsed: ['canvas'] }))
+      editor.getState().dispatchCommand({ type: 'setCollapsed', id: 'canvas', collapsed: true })
     },
-    commit: editor.getState().commitImport,
+    commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(raceResult.ok, false)
   if (!raceResult.ok) assert.equal(raceResult.issue.code, 'revision_conflict')
@@ -615,7 +620,7 @@ test('async backup mutation race, undo/redo preview invalidation, and transient 
       snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
     }),
     backupBeforeReplace: async () => {},
-    commit: editor.getState().commitImport,
+    commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(staleAfterUndo.ok, false)
   if (!staleAfterUndo.ok) assert.equal(staleAfterUndo.issue.code, 'revision_conflict')
@@ -636,7 +641,7 @@ test('async backup mutation race, undo/redo preview invalidation, and transient 
       snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
     }),
     backupBeforeReplace: async () => {},
-    commit: editor.getState().commitImport,
+    commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(staleAfterRedo.ok, false)
 
@@ -655,7 +660,7 @@ test('async backup mutation race, undo/redo preview invalidation, and transient 
       snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
     }),
     backupBeforeReplace: async () => {},
-    commit: editor.getState().commitImport,
+    commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(ok.ok, true)
   editor.setState({

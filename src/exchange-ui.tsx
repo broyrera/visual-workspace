@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Copy, Download, FileUp } from 'lucide-react'
 import { Dialog } from './editor-ui'
 import type { Board, DocumentMetadata, DocumentSnapshot, ValidationIssue, Viewport } from './domain'
+import type {
+  CommandIssue, InteractionKind, PreparedTransaction, TransactionDiff,
+} from './command-types'
 import type { DocumentState } from './editor-state'
 import {
   computeBoardFingerprint,
@@ -14,8 +17,10 @@ import {
   type PreparedImport,
 } from './exchange'
 import { browserElkLayoutProvider } from './layout'
+import { preparePatchTransaction } from './patch'
+import { commitTransaction } from './transactions'
 
-export type ExchangeTab = 'export' | 'import' | 'context'
+export type ExchangeTab = 'export' | 'import' | 'patch' | 'context'
 
 function downloadJson(filename: string, payload: unknown) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' }))
@@ -30,6 +35,41 @@ function slug(title: string) {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visual-workspace'
 }
 
+function DiffPreview({ diff }: { diff: TransactionDiff }) {
+  if (diff.isNoOp) {
+    return <div className="exchange-preview" aria-label="Patch preview">
+      <p><strong>No-op patch</strong> · Candidate document matches the active board.</p>
+    </div>
+  }
+  return <div className="exchange-preview" aria-label="Patch preview">
+    <p>
+      <strong>Changes ready</strong> · +{diff.addedNodes.length} / ~{diff.modifiedNodes.length} / -{diff.deletedNodes.length} nodes ·
+      {' '}+{diff.addedConnections.length} / ~{diff.modifiedConnections.length} / -{diff.deletedConnections.length} links
+    </p>
+    {diff.metadataChanges && <p className="diff-line">
+      Title: <span className="diff-before">{diff.metadataChanges.titleBefore}</span> →{' '}
+      <span className="diff-after">{diff.metadataChanges.titleAfter}</span>
+    </p>}
+    {diff.reparentedNodes.map(item => <p key={`rep-${item.id}`} className="diff-line">
+      Reparent <strong>{item.title}</strong>: {item.fromParent ?? 'root'} → {item.toParent ?? 'root'}
+    </p>)}
+    {diff.modifiedNodes.map(item => <p key={`mod-n-${item.id}`} className="diff-line">
+      Update <strong>{item.title}</strong> ({item.changedFields.join(', ')})
+    </p>)}
+    {diff.modifiedConnections.map(item => <p key={`mod-c-${item.id}`} className="diff-line">
+      Update {item.kind} <strong>{item.title || item.id}</strong> ({item.changedFields.join(', ')})
+    </p>)}
+    {diff.affectedSubtrees.length > 0 && <p className="exchange-hint">
+      Affected subtree roots: {diff.affectedSubtrees.join(', ')}
+    </p>}
+    {diff.destructiveOperations.length > 0 && <ul className="exchange-issues destructive-list" aria-label="Destructive operations">
+      {diff.destructiveOperations.map((item, index) => <li key={index}>
+        <strong>Destructive:</strong> {item.summary}
+      </li>)}
+    </ul>}
+  </div>
+}
+
 export function ExchangeDialog({
   initialTab,
   snapshot,
@@ -37,18 +77,29 @@ export function ExchangeDialog({
   selectedNodeIds,
   getCurrent,
   backupBeforeReplace,
-  commitImport,
-  onImported,
+  commitPreparedTransaction,
+  onApplied,
   close,
 }: {
   initialTab: ExchangeTab
   snapshot: DocumentSnapshot
   editorRevision: string
   selectedNodeIds: string[]
-  getCurrent: () => { documentId: string; editorRevision: string; snapshot: DocumentSnapshot }
+  getCurrent: () => {
+    documentId: string
+    editorRevision: string
+    activeInteraction: InteractionKind | null
+    snapshot: DocumentSnapshot
+  }
   backupBeforeReplace: (current: DocumentSnapshot) => Promise<void>
-  commitImport: (expectedDocumentId: string, expectedEditorRevision: string, next: DocumentState, viewport?: Viewport) => boolean
-  onImported: (mode: 'replace' | 'append', viewport?: Viewport) => void
+  commitPreparedTransaction: (
+    expectedDocumentId: string,
+    expectedEditorRevision: string,
+    next: DocumentState,
+    viewport?: Viewport,
+    options?: { allowDuringInteraction?: boolean; isNoOp?: boolean; clearSelection?: boolean },
+  ) => { ok: true; editorRevision: string } | { ok: false; code: 'revision_conflict' | 'interaction_active' }
+  onApplied: (message: string, viewport?: Viewport) => void
   close: () => void
 }) {
   const [tab, setTab] = useState<ExchangeTab>(initialTab)
@@ -62,6 +113,11 @@ export function ExchangeDialog({
   const [issues, setIssues] = useState<ValidationIssue[]>([])
   const [prepared, setPrepared] = useState<PreparedImport | null>(null)
   const prepareAbort = useRef<AbortController | null>(null)
+
+  // Patch state
+  const [patchText, setPatchText] = useState('')
+  const [patchIssues, setPatchIssues] = useState<CommandIssue[]>([])
+  const [preparedPatch, setPreparedPatch] = useState<PreparedTransaction | null>(null)
 
   // Context export state
   const [scope, setScope] = useState<ContextScope>(selectedNodeIds.length ? 'subtree' : 'board')
@@ -96,6 +152,10 @@ export function ExchangeDialog({
   const isStale = !!prepared && (
     prepared.baseDocumentId !== snapshot.metadata.id ||
     prepared.baseEditorRevision !== editorRevision
+  )
+  const isPatchStale = !!preparedPatch && (
+    preparedPatch.baseDocumentId !== snapshot.metadata.id ||
+    preparedPatch.baseEditorRevision !== editorRevision
   )
 
   async function runPreview(sourceText = rawJson, nextMode = mode) {
@@ -148,13 +208,65 @@ export function ExchangeDialog({
       const result = await executeImportCommit(prepared, {
         getCurrent,
         backupBeforeReplace,
-        commit: commitImport,
+        commit: (docId, rev, next, vp, opts) =>
+          commitPreparedTransaction(docId, rev, next, vp, { ...opts, clearSelection: true }),
       })
       if (!result.ok) {
         setIssues([result.issue])
         return
       }
-      onImported(prepared.mode, prepared.nextViewport)
+      onApplied(
+        prepared.mode === 'replace' ? 'Board replaced from import' : 'Imported items appended to board',
+        prepared.nextViewport,
+      )
+      close()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runPatchPreview(sourceText = patchText) {
+    if (!sourceText.trim()) {
+      setPatchIssues([{ code: 'invalid_json', path: 'root', message: 'Paste patch JSON or choose a patch file to preview.' }])
+      setPreparedPatch(null)
+      return
+    }
+    setBusy(true)
+    setStatusMessage('')
+    try {
+      const current = getCurrent()
+      const res = await preparePatchTransaction(sourceText, {
+        ...current.snapshot,
+        editorRevision: current.editorRevision,
+      })
+      if (!res.ok) {
+        setPatchIssues(res.issues)
+        setPreparedPatch(null)
+      } else {
+        setPatchIssues([])
+        setPreparedPatch(res.prepared)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function applyPatch() {
+    if (!preparedPatch || isPatchStale) return
+    setBusy(true)
+    setPatchIssues([])
+    try {
+      const res = await commitTransaction(preparedPatch, {
+        getCurrent,
+        backupBeforeReplace,
+        commit: (docId, rev, next, vp, opts) =>
+          commitPreparedTransaction(docId, rev, next, vp, { ...opts, clearSelection: false }),
+      })
+      if (!res.ok) {
+        setPatchIssues(res.issues)
+        return
+      }
+      onApplied(res.diff.isNoOp ? 'Patch had no changes' : `Patch applied (${preparedPatch.commandCount} operations)`)
       close()
     } finally {
       setBusy(false)
@@ -196,12 +308,14 @@ export function ExchangeDialog({
   const meta: DocumentMetadata = snapshot.metadata
   const board: Board = snapshot.board
 
-  return <Dialog title="Import & Export" close={close}>
+  return <Dialog title="Import, Export & Patch" close={close}>
     <div className="exchange-tabs" role="tablist" aria-label="Interoperability actions">
       <button type="button" role="tab" aria-selected={tab === 'export'} className={tab === 'export' ? 'primary' : ''}
         onClick={() => setTab('export')}>Export</button>
       <button type="button" role="tab" aria-selected={tab === 'import'} className={tab === 'import' ? 'primary' : ''}
         onClick={() => setTab('import')}>Import</button>
+      <button type="button" role="tab" aria-selected={tab === 'patch'} className={tab === 'patch' ? 'primary' : ''}
+        onClick={() => setTab('patch')}>Patch</button>
       <button type="button" role="tab" aria-selected={tab === 'context'} className={tab === 'context' ? 'primary' : ''}
         onClick={() => setTab('context')}>Context</button>
     </div>
@@ -291,6 +405,49 @@ export function ExchangeDialog({
           {prepared.warnings.map((warning, index) => <li key={index}>{warning.message}</li>)}
         </ul>}
       </div>}
+    </div>}
+
+    {tab === 'patch' && <div className="exchange-section">
+      <label className="file-picker">Load patch JSON file
+        <input type="file" accept=".json,application/json" onChange={event => {
+          const file = event.target.files?.[0]
+          if (!file) return
+          void file.text().then(text => {
+            setPatchText(text)
+            void runPatchPreview(text)
+          })
+        }} />
+      </label>
+      <label>Patch JSON (`visual-workspace-patch` v1)
+        <textarea rows={7} value={patchText} placeholder='Paste "visual-workspace-patch" JSON…'
+          onChange={event => {
+            setPatchText(event.target.value)
+            setPreparedPatch(null)
+            setPatchIssues([])
+          }} />
+      </label>
+      <div className="dialog-actions">
+        <button type="button" disabled={busy || !patchText.trim()} onClick={() => void runPatchPreview()}>
+          <FileUp size={14} /> {busy ? 'Validating…' : 'Preview patch'}
+        </button>
+        {preparedPatch && <button type="button" className="primary" disabled={busy || isPatchStale} onClick={() => void applyPatch()}>
+          Apply patch
+        </button>}
+        <button type="button" onClick={close}>Cancel</button>
+      </div>
+
+      {isPatchStale && <div className="exchange-alert warning" role="alert">
+        The active board changed while this patch preview was open.
+        <button type="button" onClick={() => void runPatchPreview()}>Refresh preview</button>
+      </div>}
+
+      {patchIssues.length > 0 && <ul className="exchange-issues" role="alert" aria-label="Patch validation errors">
+        {patchIssues.map((issue, index) => <li key={index}>
+          <strong>{issue.code}</strong> ({issue.operationIndex !== undefined ? `op[${issue.operationIndex}] · ` : ''}{issue.path}): {issue.message}
+        </li>)}
+      </ul>}
+
+      {preparedPatch && <DiffPreview diff={preparedPatch.diff} />}
     </div>}
 
     {tab === 'context' && <div className="exchange-section">
