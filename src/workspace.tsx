@@ -20,10 +20,9 @@ import {
 import {
   AudioLines,
   CircleHelp,
-  GitFork,
+  LayoutGrid,
   Maximize,
   Minus,
-  Network,
   Pencil,
   Plus,
   Redo2,
@@ -231,7 +230,7 @@ function BoardView({ initial }: { initial: Initial }) {
   const [canvasModel] = useState(createCanvasProjection)
   const [editor] = useState(() => createEditor(initial.board, initial.metadata, initial.viewport))
   const {
-    history, editorRevision, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector,
+    history, editorRevision, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned,
     beginInteraction, endInteraction, dispatchCommand, dispatchTransaction, commitPreparedTransaction, back, forward,
   } = useStore(editor)
   const set = editor.setState
@@ -910,8 +909,11 @@ function BoardView({ initial }: { initial: Initial }) {
     if (dialog) return false
     switch (action) {
       case 'select': case 'pan': case 'connect': case 'draw':
-      case 'shape': case 'text': case 'sticky': case 'line':
+      case 'shape': case 'text': case 'sticky': case 'line': case 'container':
         choose(action); return true
+      case 'inspect':
+        if (!activeLink && !activePrimitive) return false
+        set({ inspector: !inspector }); return true
       case 'notes': if (!notesTarget) return false; openNotes(notesTarget.item, notesTarget.id); return true
       case 'create': newNode(); return true
       case 'menu': {
@@ -977,10 +979,11 @@ function BoardView({ initial }: { initial: Initial }) {
 
   return <main className="workspace">
     <header className="topbar">
-      <div className="brand"><span className="brand-icon"><Network size={17} /></span>Visual Workspace</div>
+      <div className="brand"><span className="brand-icon"><LayoutGrid size={15} /></span>Visual Workspace</div>
       <div className="board-name">
         <span className="breadcrumb">Workspace</span><span className="slash">/</span>
         <span>{metadata.title}</span>
+        <span className="board-meta">· {board.entities.length} {board.entities.length === 1 ? 'item' : 'items'}</span>
         <button type="button" className="icon rename-board" aria-label="Rename board" title="Rename board"
           onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
       </div>
@@ -1059,11 +1062,7 @@ function BoardView({ initial }: { initial: Initial }) {
         }}>
         <EdgeLayer edges={scene.edges} select={pickEdge} detail={scene.detail} active={held ?? active?.id}
           sparse={model.nodes.length < 40} />
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="#333845" />
-        <Panel position="top-left" className="board-info">
-          <span className="board-icon"><GitFork size={17} /></span>
-          <div><strong>{metadata.title}</strong><div className="subtle">{board.entities.length} items · {model.routes.size} visible {model.routes.size === 1 ? 'link' : 'links'}</div></div>
-        </Panel>
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="var(--ui-grid-dot)" />
         <Toolbar
           active={pan ? 'pan' : tool}
           shapeKind={shapeKind}
@@ -1074,18 +1073,17 @@ function BoardView({ initial }: { initial: Initial }) {
           focus={singleEntity ? () => focusNode(singleEntity.id) : undefined}
           notes={notesTarget ? () => openNotes(notesTarget.item, notesTarget.id) : undefined}
         />
-        <Panel position="bottom-left" className="zoom-bar">
-          <button aria-label="Zoom out" onClick={() => void flow.zoomOut()}><Minus size={16} /></button>
+        <Panel position="bottom-left" className="nav-dock" aria-label="History and viewport controls">
+          <button aria-label="Undo" title={hint('undo')} disabled={!history.past.length} onClick={back}><Undo2 size={15} /></button>
+          <button aria-label="Redo" title={hint('redo')} disabled={!history.future.length} onClick={forward}><Redo2 size={15} /></button>
+          <span className="divider" />
+          <button aria-label="Zoom out" title="Zoom out" onClick={() => void flow.zoomOut()}><Minus size={15} /></button>
           <span>{Math.round(viewport.zoom * 100)}%</span>
-          <button aria-label="Zoom in" onClick={() => void flow.zoomIn()}><Plus size={16} /></button>
+          <button aria-label="Zoom in" title="Zoom in" onClick={() => void flow.zoomIn()}><Plus size={15} /></button>
+          <button aria-label="Fit board" title="Fit board" onClick={fit}><Maximize size={14} /></button>
           <button aria-label="Show minimap" aria-pressed={showMinimap} title="Toggle minimap" onClick={() => setShowMinimap(value => !value)}>⊡</button>
-          <button aria-label="Fit board" onClick={fit}><Maximize size={15} /></button>
         </Panel>
-        {showMinimap && <BoardMinimap items={mapItems} />}
-        <Panel position="top-right" className="history">
-          <button aria-label="Undo" title={hint('undo')} disabled={!history.past.length} onClick={back}><Undo2 size={16} /></button>
-          <button aria-label="Redo" title={hint('redo')} disabled={!history.future.length} onClick={forward}><Redo2 size={16} /></button>
-        </Panel>
+        {showMinimap && board.entities.length > 0 && <BoardMinimap items={mapItems} />}
         <Drawing active={tool === 'draw' && !pan} commit={stroke => { dispatchCommand({ type: 'createEntity', entity: stroke }) }} />
         <PrimitiveCreator
           active={CREATION_TOOLS.has(tool) && !pan}
@@ -1093,7 +1091,7 @@ function BoardView({ initial }: { initial: Initial }) {
           shapeKind={shapeKind}
           commit={entity => {
             dispatchCommand({ type: 'createEntity', entity })
-            set({ selected: [entity.id], focus: null, tool: 'select', inspector: true })
+            set({ selected: [entity.id], focus: null, tool: 'select', inspector: inspectorPinned })
           }}
           cancel={() => set({ tool: 'select' })}
         />

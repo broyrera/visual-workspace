@@ -41,6 +41,7 @@ type Editor = {
   target: Target | null
   routing: string | null
   inspector: boolean
+  inspectorPinned: boolean
   beginInteraction: (kind: InteractionKind) => void
   endInteraction: () => void
   dispatchCommand: (
@@ -63,7 +64,7 @@ type Editor = {
 }
 
 function reconcileTransientState(
-  state: Pick<Editor, 'focus' | 'selected' | 'source' | 'target' | 'routing' | 'inspector'>,
+  state: Pick<Editor, 'focus' | 'selected' | 'source' | 'target' | 'routing' | 'inspector' | 'inspectorPinned'>,
   previous: DocumentState,
   next: DocumentState,
 ) {
@@ -75,6 +76,7 @@ function reconcileTransientState(
       target: null,
       routing: null,
       inspector: false,
+      inspectorPinned: false,
     }
   }
   const entityIds = new Set(next.board.entities.map(entity => entity.id))
@@ -94,7 +96,7 @@ function reconcileTransientState(
         : (linkIds.has(state.target.id) ? state.target : null))
     : null
   const routing = state.routing && linkIds.has(state.routing) ? state.routing : null
-  const inspector = state.inspector && (focus?.kind === 'edge' || (selected.length === 1 && entityIds.has(selected[0])))
+  const inspector = (state.inspector || state.inspectorPinned) && (focus?.kind === 'edge' || (selected.length === 1 && entityIds.has(selected[0])))
 
   return { focus, selected, source, target, routing, inspector }
 }
@@ -116,6 +118,7 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
     target: null,
     routing: null,
     inspector: false,
+    inspectorPinned: false,
     beginInteraction: kind => set(state => (
       state.activeInteraction === kind ? state : { activeInteraction: kind }
     )),

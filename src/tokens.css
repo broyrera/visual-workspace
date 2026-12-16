@@ -1,0 +1,51 @@
+/*
+ * Application chrome design tokens.
+ * User-authored canvas entities persist their own explicit hex colors independently of UI chrome.
+ */
+:root {
+  color-scheme: dark;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-synthesis: none;
+
+  /* Canvas & surfaces */
+  --ui-bg-canvas: #0f1217;
+  --ui-grid-dot: #262c37;
+  --ui-surface-header: #141820;
+  --ui-surface-panel: #171b23;
+  --ui-surface-elevated: #1e2430;
+  --ui-surface-hover: #252c3a;
+  --ui-surface-input: #101319;
+
+  /* Borders & dividers */
+  --ui-border-subtle: #272d38;
+  --ui-border-strong: #374050;
+  --ui-divider: #2b323f;
+
+  /* Text hierarchy */
+  --ui-text-primary: #e6e8ec;
+  --ui-text-secondary: #adb5c4;
+  --ui-text-muted: #768092;
+
+  /* Selection, focus & semantic accents */
+  --ui-accent: #7da5d4;
+  --ui-accent-surface: #253449;
+  --ui-accent-border: #4d6b91;
+  --ui-accent-text: #d3e5fa;
+  --ui-relation-accent: #b4a0ce;
+  --ui-success: #86b5a0;
+  --ui-warning: #d0b078;
+  --ui-danger: #cd8c8c;
+
+  /* Radii & elevation */
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 9px;
+  --ui-radius-lg: 12px;
+  --ui-shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --ui-shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  /* Layout metrics */
+  --ui-header-height: 46px;
+  --ui-footer-height: 26px;
+  --ui-rail-width: 46px;
+  --ui-inspector-width: 280px;
+}

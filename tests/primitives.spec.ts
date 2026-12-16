@@ -197,7 +197,7 @@ test('importing a 1,000-entity mixed primitive document preserves viewport culli
   await expect(page.getByLabel('Import preview')).toContainText('1000', { timeout: 15000 })
   await page.getByRole('button', { name: 'Backup & replace board' }).click()
 
-  await expect(page.locator('.board-info')).toContainText('1000 items')
+  await expect(page.locator('.board-name')).toContainText('1000 items')
   const mountedNodes = await page.locator('.react-flow__node').count()
   expect(mountedNodes).toBeGreaterThan(0)
   expect(mountedNodes).toBeLessThan(150)
