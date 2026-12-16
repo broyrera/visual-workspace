@@ -7,10 +7,10 @@
     "createdAt": "2026-12-16T00:00:00.000Z",
     "updatedAt": "2026-12-16T00:00:00.000Z"
   },
-  "fingerprint": "f052b8eeb0baa2fc5619d1db021a2d856117ebe5f241ff062c6eb81d2049344d",
+  "fingerprint": "1fa21448b900e4b7c3cc0c6e84c5ab923d052c08f3b95b2f04d54ed255497a51",
   "exportedAt": "2026-12-16T00:00:00.000Z",
   "document": {
-    "version": 3,
+    "version": 4,
     "entities": [
       {
         "id": "workspace",

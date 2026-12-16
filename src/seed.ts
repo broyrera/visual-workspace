@@ -19,7 +19,7 @@ const hierarchy = (source: string, target: string): Link => ({
 })
 
 export const seed: Board = {
-  version: 3,
+  version: 4,
   entities: [
     { id: 'workspace', kind: 'mindmap', title: 'Visual workspace', tone: 'blue', position: { x: 85, y: 244 } },
     { id: 'canvas', kind: 'mindmap', title: 'Canvas engine', tone: 'blue', position: { x: 352, y: 120 } },

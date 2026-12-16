@@ -51,8 +51,10 @@ test('executeCommand covers all command families, clearing semantics, reserved k
   }, ctx)
   assert.equal(createdChild.ok, true)
   if (!createdChild.ok) return
-  assert.equal(createdChild.nextState.board.entities.find(n => n.id === 'constructor')?.position.x,
-    createdProto.nextState.board.entities.find(n => n.id === '__proto__')!.position.x + 260)
+  const childEntity = createdChild.nextState.board.entities.find(n => n.id === 'constructor')
+  const protoEntity = createdProto.nextState.board.entities.find(n => n.id === '__proto__')
+  assert.equal(childEntity?.kind === 'mindmap' ? childEntity.position.x : undefined,
+    (protoEntity?.kind === 'mindmap' ? protoEntity.position.x : 0) + 260)
 
   // updateNode: omitted fields stay untouched, explicit null clears optional fields
   const updated = executeCommand(createdChild.nextState, {
@@ -317,7 +319,7 @@ test('patch compiler validates schemas, metadata conflicts, fingerprints, and bu
 
   const badVersion = compilePatch({
     format: 'visual-workspace-patch',
-    version: 2,
+    version: 3,
     documentId: meta.id,
     baseFingerprint: fp,
     operations: [{ op: 'node.move', id: 'model', position: { x: 1, y: 2 } }],
@@ -434,7 +436,8 @@ test('transaction previews are detached and deeply immutable', async () => {
     commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(committed.ok, true)
-  assert.equal(editor.getState().history.present.board.entities.find(n => n.id === 'det-node')?.position.x, 42)
+  const detNode = editor.getState().history.present.board.entities.find(n => n.id === 'det-node')
+  assert.equal(detNode && detNode.kind !== 'line' ? detNode.position.x : undefined, 42)
   assert.equal(editor.getState().history.present.board.connections.find(c => c.id === 'model-schema')?.style.color, '#7da5d4')
 })
 
@@ -465,7 +468,7 @@ test('authoritative no-op detection catches stroke points, connection kind, orde
 
   // Same nodes/connections/metadata except connection kind and array order
   const isolated: Board = {
-    version: 3,
+    version: 4,
     entities: [
       { id: 'n1', kind: 'mindmap', position: { x: 0, y: 0 }, title: 'One', tone: 'blue' },
       { id: 'n2', kind: 'mindmap', position: { x: 200, y: 0 }, title: 'Two', tone: 'green' },
@@ -512,7 +515,7 @@ test('authoritative no-op detection catches stroke points, connection kind, orde
   const pastBefore = editor.getState().history.past.length
   const revertedTx = editor.getState().dispatchTransaction([
     { type: 'moveNodes', moves: [{ id: 'model', position: { x: 500, y: 500 } }] },
-    { type: 'moveNodes', moves: [{ id: 'model', position: baseWithStroke.entities.find(n => n.id === 'model')!.position }] },
+    { type: 'moveNodes', moves: [{ id: 'model', position: (baseWithStroke.entities.find(n => n.id === 'model') as MindmapEntity).position }] },
   ], { context: ctx })
   assert.equal(revertedTx.ok, true)
   assert.equal(editor.getState().editorRevision, revBefore)

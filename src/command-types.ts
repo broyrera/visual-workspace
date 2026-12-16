@@ -1,8 +1,11 @@
 import { z } from 'zod'
 import {
+  anchorSpecSchema,
+  compositionLayoutPreferencesSchema,
   connectionLabelSchema,
   connectionSchema,
   connectionSemanticsSchema,
+  connectorEndpointSchema,
   containerStyleSchema,
   directionalitySchema,
   documentSchema,
@@ -73,10 +76,15 @@ export const entityPatchSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({
     kind: z.literal('line'),
-    position: pointSchema.optional(),
-    end: pointSchema.optional(),
+    start: connectorEndpointSchema.optional(),
+    end: connectorEndpointSchema.optional(),
     label: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+    category: z.string().nullable().optional(),
+    semantics: partialConnectionSemanticsSchema.nullable().optional(),
     style: lineStyleSchema.partial().strict().optional(),
+    labels: z.array(connectionLabelSchema).nullable().optional(),
+    geometry: geometryPatchSchema.nullable().optional(),
   }).strict(),
   z.object({
     kind: z.literal('icon'),
@@ -89,7 +97,14 @@ export const entityPatchSchema = z.discriminatedUnion('kind', [
     kind: z.literal('container'),
     title: z.string().optional(),
     notes: z.string().nullable().optional(),
+    padding: z.number().finite().min(0).max(160).nullable().optional(),
+    layout: compositionLayoutPreferencesSchema.nullable().optional(),
     style: containerStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('group'),
+    name: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
   }).strict(),
 ])
 
@@ -110,8 +125,9 @@ export const moveEntitiesCommandSchema = z.object({
   type: z.literal('moveEntities'),
   moves: z.array(z.object({
     id: z.string().min(1),
-    position: pointSchema,
+    position: pointSchema.optional(),
     end: pointSchema.optional(),
+    delta: pointSchema.optional(),
   }).strict()).min(1),
 }).strict()
 
@@ -189,6 +205,8 @@ export const createConnectionCommandSchema = z.object({
   kind: connectionSchema.shape.kind.default('relation'),
   source: z.string().min(1),
   target: z.string().min(1),
+  sourceAnchor: anchorSpecSchema.optional(),
+  targetAnchor: anchorSpecSchema.optional(),
   title: z.string().optional(),
   notes: z.string().optional(),
   category: z.string().optional(),
@@ -197,6 +215,9 @@ export const createConnectionCommandSchema = z.object({
   style: partialLinkStyleSchema.optional(),
   labels: z.array(connectionLabelSchema).optional(),
   geometry: geometrySchema.optional(),
+  parentId: z.string().min(1).optional(),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
 }).strict()
 
 export const updateConnectionCommandSchema = z.object({
@@ -217,6 +238,33 @@ export const reconnectConnectionCommandSchema = z.object({
   id: z.string().min(1),
   source: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
+  sourceAnchor: anchorSpecSchema.nullable().optional(),
+  targetAnchor: anchorSpecSchema.nullable().optional(),
+}).strict()
+
+export const createConnectorCommandSchema = z.object({
+  type: z.literal('createConnector'),
+  id: z.string().min(1).optional(),
+  start: connectorEndpointSchema,
+  end: connectorEndpointSchema,
+  title: z.string().optional(),
+  notes: z.string().optional(),
+  category: z.string().optional(),
+  preset: z.string().min(1).optional(),
+  semantics: connectionSemanticsSchema.partial().strict().optional(),
+  style: partialLinkStyleSchema.optional(),
+  labels: z.array(connectionLabelSchema).optional(),
+  geometry: geometrySchema.optional(),
+  parentId: z.string().min(1).optional(),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+}).strict()
+
+export const setConnectorEndpointCommandSchema = z.object({
+  type: z.literal('setConnectorEndpoint'),
+  id: z.string().min(1),
+  handle: z.enum(['start', 'end']),
+  endpoint: connectorEndpointSchema,
 }).strict()
 
 export const reverseConnectionCommandSchema = z.object({
@@ -269,6 +317,62 @@ export const setNoteOpenCommandSchema = z.object({
   open: z.boolean(),
 }).strict()
 
+export const fitContainerCommandSchema = z.object({
+  type: z.literal('fitContainer'),
+  id: z.string().min(1),
+  padding: z.number().finite().min(0).max(160).optional(),
+}).strict()
+
+export const groupEntitiesCommandSchema = z.object({
+  type: z.literal('groupEntities'),
+  ids: z.array(z.string().min(1)).min(1),
+  id: z.string().min(1).optional(),
+  name: z.string().optional(),
+  parentId: z.string().min(1).optional(),
+}).strict()
+
+export const ungroupEntityCommandSchema = z.object({
+  type: z.literal('ungroupEntity'),
+  id: z.string().min(1),
+}).strict()
+
+export const setCompositionParentCommandSchema = z.object({
+  type: z.literal('setCompositionParent'),
+  ids: z.array(z.string().min(1)).min(1),
+  parentId: z.string().min(1).nullable(),
+}).strict()
+
+export const setCompositionFlagsCommandSchema = z.object({
+  type: z.literal('setCompositionFlags'),
+  ids: z.array(z.string().min(1)).min(1),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+}).strict()
+
+export const reorderEntitiesCommandSchema = z.object({
+  type: z.literal('reorderEntities'),
+  ids: z.array(z.string().min(1)).min(1),
+  action: z.enum(['bring-forward', 'send-backward', 'bring-to-front', 'send-to-back']),
+}).strict()
+
+export const alignEntitiesCommandSchema = z.object({
+  type: z.literal('alignEntities'),
+  ids: z.array(z.string().min(1)).min(2),
+  alignment: z.enum(['left', 'center', 'right', 'top', 'middle', 'bottom']),
+}).strict()
+
+export const distributeEntitiesCommandSchema = z.object({
+  type: z.literal('distributeEntities'),
+  ids: z.array(z.string().min(1)).min(3),
+  axis: z.enum(['horizontal', 'vertical']),
+}).strict()
+
+export const matchEntitySizeCommandSchema = z.object({
+  type: z.literal('matchEntitySize'),
+  ids: z.array(z.string().min(1)).min(2),
+  dimension: z.enum(['width', 'height', 'both']),
+}).strict()
+
 export const applyLayoutPositionsCommandSchema = z.object({
   type: z.literal('applyLayoutPositions'),
   positions: z.array(z.object({ id: z.string().min(1), position: pointSchema }).strict()),
@@ -319,6 +423,8 @@ export const documentCommandSchema = z.discriminatedUnion('type', [
   createConnectionCommandSchema,
   updateConnectionCommandSchema,
   reconnectConnectionCommandSchema,
+  createConnectorCommandSchema,
+  setConnectorEndpointCommandSchema,
   reverseConnectionCommandSchema,
   setConnectionGeometryCommandSchema,
   deleteConnectionsCommandSchema,
@@ -327,6 +433,15 @@ export const documentCommandSchema = z.discriminatedUnion('type', [
   deleteStrokesCommandSchema,
   setCollapsedCommandSchema,
   setNoteOpenCommandSchema,
+  groupEntitiesCommandSchema,
+  ungroupEntityCommandSchema,
+  setCompositionParentCommandSchema,
+  setCompositionFlagsCommandSchema,
+  reorderEntitiesCommandSchema,
+  alignEntitiesCommandSchema,
+  distributeEntitiesCommandSchema,
+  matchEntitySizeCommandSchema,
+  fitContainerCommandSchema,
   applyLayoutPositionsCommandSchema,
   pasteFragmentCommandSchema,
   renameDocumentCommandSchema,
@@ -342,6 +457,7 @@ export type CommandIssueCode =
   | 'missing_entity'
   | 'invalid_command'
   | 'invalid_precondition'
+  | 'locked'
   | 'interaction_active'
   | 'fingerprint_conflict'
   | 'metadata_conflict'

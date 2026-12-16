@@ -1,9 +1,9 @@
 {
   "format": "visual-workspace-context",
-  "version": 1,
+  "version": 2,
   "documentId": "00000000-0000-4000-8000-000000000001",
   "title": "Product foundations",
-  "fingerprint": "f052b8eeb0baa2fc5619d1db021a2d856117ebe5f241ff062c6eb81d2049344d",
+  "fingerprint": "1fa21448b900e4b7c3cc0c6e84c5ab923d052c08f3b95b2f04d54ed255497a51",
   "scope": "subtree",
   "focusIds": [
     "canvas"
@@ -71,7 +71,7 @@
     }
   ],
   "omitted": {
-    "notes": false,
+    "notes": true,
     "geometry": true
   }
 }

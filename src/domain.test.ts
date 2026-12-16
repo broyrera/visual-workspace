@@ -39,7 +39,7 @@ test('validated storage round trip preserves collapse, notes, strokes and viewpo
     ],
   }
   assert.deepEqual(decode(JSON.stringify({ board, viewport })), { board, viewport })
-  assert.throws(() => decode(JSON.stringify({ board: { ...board, version: 4 }, viewport })))
+  assert.throws(() => decode(JSON.stringify({ board: { ...board, version: 5 }, viewport })))
 })
 
 test('rejects structural cycles and multiple parents', () => {

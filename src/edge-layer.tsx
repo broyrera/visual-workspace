@@ -2,16 +2,17 @@ import { memo, useId, useState } from 'react'
 import { ViewportPortal } from '@xyflow/react'
 import type { EndpointMarker } from './domain'
 import {
+  ConnectorEdge,
   HierarchyLine,
   MarkerSvgDef,
-  Relationship,
   markerIdFor,
   type HierarchyEdge,
+  type LineEdge,
   type WorkspaceEdge,
 } from './renderers'
 import type { Detail } from './viewport'
 
-export type SceneEdge = HierarchyEdge | WorkspaceEdge
+export type SceneEdge = HierarchyEdge | WorkspaceEdge | LineEdge
 
 const EdgeItem = memo(function EdgeItem({
   edge,
@@ -21,27 +22,28 @@ const EdgeItem = memo(function EdgeItem({
   endMarkerId,
 }: {
   edge: SceneEdge
-  select: (id: string) => void
+  select: (id: string, additive?: boolean) => void
   showLabel: boolean
   startMarkerId?: string
   endMarkerId?: string
 }) {
   const [hovered, setHovered] = useState(false)
-  const name = edge.type === 'relationship' ? edge.data?.link.title : edge.data?.title
-  return <g className={`react-flow__edge scene-edge ${edge.type}`} data-id={edge.id} data-testid={`rf__edge-${edge.id}`}
-    role="group" tabIndex={0} aria-label={name || (edge.type === 'hierarchy' ? 'Child link' : 'Relationship')}
+  const name = edge.type !== 'hierarchy' ? edge.data?.connector.title : edge.data?.title
+  const selectedLine = edge.type === 'connector-line' && Boolean(edge.data?.selected)
+  return <g className={`react-flow__edge scene-edge ${edge.type} ${selectedLine ? 'selected' : ''}`} data-id={edge.id} data-testid={`rf__edge-${edge.id}`}
+    role="group" tabIndex={0} aria-label={name || (edge.type === 'hierarchy' ? 'Child link' : edge.type === 'connector-line' ? 'Line' : 'Relationship')}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     onFocus={() => setHovered(true)} onBlur={() => setHovered(false)}
     onClick={event => {
-      if (event.target instanceof SVGElement) select(edge.id)
+      if (event.target instanceof SVGElement) select(edge.id, event.shiftKey)
     }}
     onKeyDown={event => {
       if (event.currentTarget !== event.target || (event.key !== 'Enter' && event.key !== ' ')) return
-      event.preventDefault(); select(edge.id)
+      event.preventDefault(); select(edge.id, event.shiftKey)
     }}>
     {edge.type === 'hierarchy'
       ? <HierarchyLine edge={edge} showLabel={showLabel} hovered={hovered} />
-      : <Relationship
+      : <ConnectorEdge
           id={edge.id}
           data={edge.data}
           markerStart={startMarkerId ? `url(#${startMarkerId})` : undefined}
@@ -53,7 +55,7 @@ const EdgeItem = memo(function EdgeItem({
 })
 
 export function EdgeLayer({ edges, select, detail, sparse, active }: {
-  edges: SceneEdge[]; select: (id: string) => void; detail: Detail; sparse: boolean; active?: string
+  edges: SceneEdge[]; select: (id: string, additive?: boolean) => void; detail: Detail; sparse: boolean; active?: string
 }) {
   const prefix = useId().replace(/:/g, '')
   const markerDefs = new Map<string, { id: string; marker: EndpointMarker; color: string; opacity: number }>()
@@ -67,8 +69,8 @@ export function EdgeLayer({ edges, select, detail, sparse, active }: {
   }
 
   for (const edge of edges) {
-    if (edge.type !== 'relationship' || !edge.data) continue
-    const { style } = edge.data.link
+    if (edge.type === 'hierarchy' || !edge.data) continue
+    const { style } = edge.data.connector
     const opacity = style.opacity ?? 1
     registerMarker(style.startMarker, style.color, opacity)
     registerMarker(style.endMarker, style.color, opacity)
@@ -82,7 +84,7 @@ export function EdgeLayer({ edges, select, detail, sparse, active }: {
         ))}
       </defs>
       {edges.map(edge => {
-        const style = edge.type === 'relationship' && edge.data ? edge.data.link.style : undefined
+        const style = edge.type !== 'hierarchy' && edge.data ? edge.data.connector.style : undefined
         const opacity = style?.opacity ?? 1
         const startMarkerId = style && style.startMarker !== 'none'
           ? markerIdFor(prefix, style.startMarker, style.color, opacity)
@@ -90,7 +92,7 @@ export function EdgeLayer({ edges, select, detail, sparse, active }: {
         const endMarkerId = style && style.endMarker !== 'none'
           ? markerIdFor(prefix, style.endMarker, style.color, opacity)
           : undefined
-        const showLabel = edge.id === active || !!edge.data?.focused || detail !== 'overview' || (sparse && edge.type === 'relationship')
+        const showLabel = edge.id === active || !!edge.data?.focused || (edge.type === 'connector-line' && !!edge.data?.selected) || detail !== 'overview' || (sparse && edge.type !== 'hierarchy')
         return <EdgeItem
           key={edge.id}
           edge={edge}

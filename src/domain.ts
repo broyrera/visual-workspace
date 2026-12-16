@@ -1,21 +1,38 @@
 import { z } from 'zod'
 import {
+  anchorSpecSchema,
+  compositionMemberFields,
   connectionLabelSchema,
   connectionSemanticsSchema,
+  containerStyleSchema,
   defaultHierarchySemantics,
   defaultRelationStyle,
+  endpointMarkerSchema,
+  geometrySchema,
   getEntityCapabilities,
   hexColorSchema,
+  iconNameSchema,
+  isCompositionParent,
   isConnectableEntity,
   isHierarchyParticipant,
   linkStyleSchema,
   pointSchema,
+  shapeKindSchema,
+  shapeStyleSchema,
+  sizeSchema,
+  stickyStyleSchema,
+  strokePatternSchema,
+  textStyleSchema,
   toneSchema,
   visualEntitySchema,
+  type AnchorSpec,
+  type CompositionLayoutMode,
+  type CompositionLayoutPreferences,
   type ConnectionLabel,
   type ConnectionLabelRole,
   type ConnectionPreset,
   type ConnectionSemantics,
+  type ConnectorEndpoint,
   type ContainerEntity,
   type ContainerStyle,
   type Directionality,
@@ -25,6 +42,8 @@ import {
   type FontFamily,
   type FontWeight,
   type FreehandEntity,
+  type Geometry,
+  type GroupEntity,
   type IconEntity,
   type IconName,
   type LineEntity,
@@ -49,6 +68,7 @@ import {
 
 export {
   CONNECTION_PRESETS,
+  DEFAULT_CONTAINER_PADDING,
   DEFAULT_CONTAINER_STYLE,
   DEFAULT_ENTITY_SIZES,
   DEFAULT_LINE_STYLE,
@@ -58,11 +78,19 @@ export {
   ICON_NAMES,
   MINDMAP_CARD_SIZE,
   MIN_ENTITY_SIZES,
+  anchorSpecSchema,
+  compositionLayoutModeSchema,
+  compositionLayoutPreferencesSchema,
+  compositionMemberFields,
   connectionLabelRoleSchema,
   connectionLabelSchema,
   connectionSemanticsSchema,
+  connectorEndpointSchema,
   containerEntitySchema,
   containerStyleSchema,
+  defaultVisualConnectorSemantics,
+  geometrySchema,
+  groupEntitySchema,
   createDefaultEntity,
   defaultHierarchySemantics,
   defaultHierarchyStyle,
@@ -79,6 +107,7 @@ export {
   hexColorSchema,
   iconEntitySchema,
   iconNameSchema,
+  isCompositionParent,
   isConnectableEntity,
   isHierarchyParticipant,
   isResizableEntity,
@@ -103,10 +132,14 @@ export {
 } from './entities.ts'
 
 export type {
+  AnchorSpec,
+  CompositionLayoutMode,
+  CompositionLayoutPreferences,
   ConnectionLabel,
   ConnectionLabelRole,
   ConnectionPreset,
   ConnectionSemantics,
+  ConnectorEndpoint,
   ContainerEntity,
   ContainerStyle,
   Directionality,
@@ -116,6 +149,8 @@ export type {
   FontFamily,
   FontWeight,
   FreehandEntity,
+  Geometry,
+  GroupEntity,
   IconEntity,
   IconName,
   LineEntity,
@@ -141,17 +176,12 @@ export type {
 export const DEFAULT_BOARD_TITLE = 'Product foundations'
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
-export const geometrySchema = z.object({
-  control: pointSchema.optional(),
-  waypoints: z.array(pointSchema).optional(),
-  label: pointSchema.optional(),
-  note: pointSchema.optional(),
-}).strict()
-
 export const connectionSchema = z.object({
   id: z.string().min(1),
   source: z.string().min(1),
   target: z.string().min(1),
+  sourceAnchor: anchorSpecSchema.optional(),
+  targetAnchor: anchorSpecSchema.optional(),
   kind: z.enum(['hierarchy', 'relation']),
   title: z.string(),
   notes: z.string(),
@@ -160,10 +190,11 @@ export const connectionSchema = z.object({
   style: linkStyleSchema,
   labels: z.array(connectionLabelSchema).optional(),
   geometry: geometrySchema.optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const documentSchema = z.object({
-  version: z.literal(3),
+  version: z.literal(4),
   entities: z.array(visualEntitySchema),
   connections: z.array(connectionSchema),
   collapsed: z.array(z.string().min(1)),
@@ -208,6 +239,122 @@ export const legacyStrokeSchema = z.object({
   height: z.number().positive(),
 }).strict()
 
+export const legacyV3LineStyleSchema = z.object({
+  color: hexColorSchema,
+  width: z.number().min(1).max(8),
+  pattern: strokePatternSchema,
+  opacity: z.number().min(0.1).max(1),
+  startMarker: endpointMarkerSchema,
+  endMarker: endpointMarkerSchema,
+}).strict()
+
+export const legacyV3LinkStyleSchema = z.object({
+  pattern: strokePatternSchema,
+  routing: z.enum(['straight', 'curve', 'elbow', 'manual']),
+  color: hexColorSchema,
+  width: z.number().min(1).max(5),
+  opacity: z.number().min(0.1).max(1),
+  startMarker: endpointMarkerSchema,
+  endMarker: endpointMarkerSchema,
+}).strict()
+
+export const legacyV3LineEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('line'),
+  position: pointSchema,
+  end: pointSchema,
+  label: z.string().optional(),
+  style: legacyV3LineStyleSchema,
+}).strict()
+
+export const legacyV3EntitySchema = z.discriminatedUnion('kind', [
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('mindmap'),
+    position: pointSchema,
+    title: z.string(),
+    notes: z.string().optional(),
+    tone: toneSchema,
+    color: hexColorSchema.optional(),
+  }).strict(),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('shape'),
+    shape: shapeKindSchema,
+    position: pointSchema,
+    size: sizeSchema,
+    text: z.string().optional(),
+    notes: z.string().optional(),
+    style: shapeStyleSchema,
+  }).strict(),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('text'),
+    position: pointSchema,
+    size: sizeSchema,
+    content: z.string(),
+    style: textStyleSchema,
+  }).strict(),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('sticky'),
+    position: pointSchema,
+    size: sizeSchema,
+    content: z.string(),
+    notes: z.string().optional(),
+    style: stickyStyleSchema,
+  }).strict(),
+  legacyV3LineEntitySchema,
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('freehand'),
+    position: pointSchema,
+    size: sizeSchema,
+    points: z.array(pointSchema).min(1),
+  }).strict(),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('icon'),
+    position: pointSchema,
+    size: sizeSchema,
+    icon: iconNameSchema,
+    color: hexColorSchema,
+    label: z.string().optional(),
+    notes: z.string().optional(),
+  }).strict(),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('container'),
+    position: pointSchema,
+    size: sizeSchema,
+    title: z.string(),
+    notes: z.string().optional(),
+    style: containerStyleSchema,
+  }).strict(),
+])
+
+export const legacyV3ConnectionSchema = z.object({
+  id: z.string().min(1),
+  source: z.string().min(1),
+  target: z.string().min(1),
+  kind: z.enum(['hierarchy', 'relation']),
+  title: z.string(),
+  notes: z.string(),
+  category: z.string(),
+  semantics: connectionSemanticsSchema,
+  style: legacyV3LinkStyleSchema,
+  labels: z.array(connectionLabelSchema).optional(),
+  geometry: geometrySchema.optional(),
+}).strict()
+
+export const legacyV3DocumentSchema = z.object({
+  version: z.literal(3),
+  entities: z.array(legacyV3EntitySchema),
+  connections: z.array(legacyV3ConnectionSchema),
+  collapsed: z.array(z.string().min(1)),
+  openNotes: z.array(z.string().min(1)),
+}).strict()
+
 export const legacyDocumentSchema = z.object({
   version: z.literal(2),
   nodes: z.array(legacyNodeSchema),
@@ -232,7 +379,7 @@ export const metadataSchema = z.object({
 
 export type Board = z.infer<typeof documentSchema>
 export type LegacyBoardV2 = z.infer<typeof legacyDocumentSchema>
-export type Geometry = z.infer<typeof geometrySchema>
+export type LegacyBoardV3 = z.infer<typeof legacyV3DocumentSchema>
 export type Link = z.infer<typeof connectionSchema>
 export type Stroke = FreehandEntity
 export type Viewport = z.infer<typeof viewportSchema>
@@ -471,7 +618,7 @@ function migrateLegacyV2Connection(edge: z.infer<typeof legacyConnectionSchema>)
 export function migrateBoard(
   input: unknown,
   options: { allowV1?: boolean; prefix?: string } = {},
-): { ok: true; board: Board; sourceVersion: 1 | 2 | 3 } | { ok: false; issues: ValidationIssue[] } {
+): { ok: true; board: Board; sourceVersion: 1 | 2 | 3 | 4 } | { ok: false; issues: ValidationIssue[] } {
   const prefix = options.prefix ?? ''
   const pathOf = (sub: string) => (prefix ? `${prefix}.${sub}` : sub)
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -481,12 +628,38 @@ export function migrateBoard(
     }
   }
   const raw = input as Record<string, unknown>
-  if (raw.version === 3) {
+  if (raw.version === 4) {
     const parsed = documentSchema.safeParse(raw)
     if (!parsed.success) {
       return { ok: false, issues: mapZodIssues(parsed.error.issues, prefix) }
     }
-    return { ok: true, board: parsed.data, sourceVersion: 3 }
+    return { ok: true, board: parsed.data, sourceVersion: 4 }
+  }
+
+  if (raw.version === 3) {
+    const parsed = legacyV3DocumentSchema.safeParse(raw)
+    if (!parsed.success) {
+      return { ok: false, issues: mapZodIssues(parsed.error.issues, prefix) }
+    }
+    const v3 = parsed.data
+    const migrated: Board = {
+      version: 4,
+      entities: v3.entities.map((entity): VisualEntity => {
+        if (entity.kind !== 'line') return entity
+        return {
+          id: entity.id,
+          kind: 'line',
+          start: { kind: 'free', point: entity.position },
+          end: { kind: 'free', point: entity.end },
+          ...(entity.label !== undefined ? { label: entity.label } : {}),
+          style: { ...entity.style, routing: 'straight' },
+        }
+      }),
+      connections: v3.connections,
+      collapsed: [...v3.collapsed],
+      openNotes: [...v3.openNotes],
+    }
+    return { ok: true, board: migrated, sourceVersion: 3 }
   }
 
   if (raw.version === 1 && !options.allowV1) {
@@ -515,7 +688,7 @@ export function migrateBoard(
     }
     const legacy = parsed.data
     const migrated: Board = {
-      version: 3,
+      version: 4,
       entities: [
         ...legacy.nodes.map((node): MindmapEntity => ({
           id: node.id,
@@ -564,13 +737,13 @@ export function validateBoard(
     }
   }
   const raw = input as Record<string, unknown>
-  if (raw.version === 2 && options.allowLegacy === false) {
+  if ((raw.version === 2 || raw.version === 3) && options.allowLegacy === false) {
     return {
       ok: false,
       issues: [{
         code: 'unsupported_version',
         path: pathOf('version'),
-        message: 'Unsupported document version: 2',
+        message: `Unsupported document version: ${String(raw.version)}`,
       }],
     }
   }
@@ -592,8 +765,100 @@ export function validateBoard(
   const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
   const parents = new Map<string, string>()
   const relationIds = new Set<string>()
+  const lineIds = new Set<string>()
+
+  board.entities.forEach((entity, index) => {
+    if (entity.kind === 'line') {
+      lineIds.add(entity.id)
+      const checkEndpoint = (endpoint: ConnectorEndpoint, side: 'start' | 'end') => {
+        if (endpoint.kind !== 'entity') return
+        const target = entityMap.get(endpoint.entityId)
+        if (!target) {
+          issues.push({
+            code: 'missing_endpoint',
+            path: pathOf(`entities[${index}].${side}.entityId`),
+            entityId: entity.id,
+            message: `Line "${entity.id}" ${side} references missing entity "${endpoint.entityId}"`,
+          })
+        } else if (!isConnectableEntity(target)) {
+          issues.push({
+            code: 'schema_error',
+            path: pathOf(`entities[${index}].${side}.entityId`),
+            entityId: endpoint.entityId,
+            message: `Entity "${endpoint.entityId}" of kind "${target.kind}" cannot be a connector endpoint`,
+          })
+        }
+      }
+      checkEndpoint(entity.start, 'start')
+      checkEndpoint(entity.end, 'end')
+      if (entity.start.kind === 'entity' && entity.end.kind === 'entity') {
+        issues.push({
+          code: 'schema_error',
+          path: pathOf(`entities[${index}]`),
+          entityId: entity.id,
+          message: `Connector "${entity.id}" has both endpoints attached and must be stored in connections[]`,
+        })
+      }
+    }
+    if (entity.parentId !== undefined) {
+      if (entity.parentId === entity.id) {
+        issues.push({
+          code: 'unknown_parent',
+          path: pathOf(`entities[${index}].parentId`),
+          entityId: entity.id,
+          message: `Entity "${entity.id}" cannot reference itself as visual parentId`,
+        })
+      } else {
+        const parent = entityMap.get(entity.parentId)
+        if (!parent || !isCompositionParent(parent)) {
+          issues.push({
+            code: 'unknown_parent',
+            path: pathOf(`entities[${index}].parentId`),
+            entityId: entity.id,
+            message: `Entity "${entity.id}" references invalid visual parent "${entity.parentId}"`,
+          })
+        } else {
+          const seen = new Set<string>([entity.id])
+          let cur: string | undefined = parent.id
+          while (cur !== undefined) {
+            if (seen.has(cur)) {
+              issues.push({
+                code: 'hierarchy_cycle',
+                path: pathOf(`entities[${index}].parentId`),
+                entityId: entity.id,
+                message: `Visual parentId cycle detected at "${entity.id}"`,
+              })
+              break
+            }
+            seen.add(cur)
+            cur = entityMap.get(cur)?.parentId
+          }
+        }
+      }
+    }
+  })
 
   board.connections.forEach((edge, index) => {
+    if (edge.parentId !== undefined) {
+      if (edge.kind === 'hierarchy') {
+        issues.push({
+          code: 'schema_error',
+          path: pathOf(`connections[${index}].parentId`),
+          entityId: edge.id,
+          message: `Hierarchy connection "${edge.id}" cannot belong to a visual composition parentId`,
+        })
+      } else {
+        const parent = entityMap.get(edge.parentId)
+        if (!parent || !isCompositionParent(parent)) {
+          issues.push({
+            code: 'unknown_parent',
+            path: pathOf(`connections[${index}].parentId`),
+            entityId: edge.id,
+            message: `Connection "${edge.id}" references invalid visual parent "${edge.parentId}"`,
+          })
+        }
+      }
+    }
     if (edge.labels?.length) {
       const labelIds = new Set<string>()
       edge.labels.forEach((label, labelIndex) => {
@@ -701,12 +966,12 @@ export function validateBoard(
     }
   })
   board.openNotes.forEach((id, index) => {
-    if (!relationIds.has(id)) {
+    if (!relationIds.has(id) && !lineIds.has(id)) {
       issues.push({
         code: 'invalid_view_ref',
         path: pathOf(`openNotes[${index}]`),
         entityId: id,
-        message: `Unknown relation ID "${id}" in openNotes list`,
+        message: `Unknown connector ID "${id}" in openNotes list`,
       })
     }
   })

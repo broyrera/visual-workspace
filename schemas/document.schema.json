@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Visual Workspace Full Document Export",
-  "description": "Lossless versioned document export envelope wrapping canonical Board v2 and Viewport.",
+  "description": "Lossless versioned document export envelope wrapping canonical Board v4 and Viewport.",
   "type": "object",
   "properties": {
     "format": {
@@ -56,7 +56,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 3
+          "const": 4
         },
         "entities": {
           "type": "array",
@@ -107,6 +107,16 @@
                   "color": {
                     "type": "string",
                     "pattern": "^#[0-9a-f]{6}$"
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -256,6 +266,16 @@
                       "textAlign"
                     ],
                     "additionalProperties": false
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -362,6 +382,16 @@
                       "textAlign"
                     ],
                     "additionalProperties": false
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -476,6 +506,16 @@
                       "textAlign"
                     ],
                     "additionalProperties": false
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -499,53 +539,284 @@
                     "type": "string",
                     "const": "line"
                   },
-                  "position": {
-                    "type": "object",
-                    "properties": {
-                      "x": {
-                        "type": "number"
+                  "start": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "free"
+                          },
+                          "point": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "point"
+                        ],
+                        "additionalProperties": false
                       },
-                      "y": {
-                        "type": "number"
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "entity"
+                          },
+                          "entityId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "anchor": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "mode": {
+                                    "type": "string",
+                                    "const": "auto"
+                                  }
+                                },
+                                "required": [
+                                  "mode"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "mode": {
+                                    "type": "string",
+                                    "const": "perimeter"
+                                  },
+                                  "nx": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "ny": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  }
+                                },
+                                "required": [
+                                  "mode",
+                                  "nx",
+                                  "ny"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "entityId"
+                        ],
+                        "additionalProperties": false
                       }
-                    },
-                    "required": [
-                      "x",
-                      "y"
-                    ],
-                    "additionalProperties": false
+                    ]
                   },
                   "end": {
-                    "type": "object",
-                    "properties": {
-                      "x": {
-                        "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "free"
+                          },
+                          "point": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "point"
+                        ],
+                        "additionalProperties": false
                       },
-                      "y": {
-                        "type": "number"
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "entity"
+                          },
+                          "entityId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "anchor": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "mode": {
+                                    "type": "string",
+                                    "const": "auto"
+                                  }
+                                },
+                                "required": [
+                                  "mode"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "mode": {
+                                    "type": "string",
+                                    "const": "perimeter"
+                                  },
+                                  "nx": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "ny": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  }
+                                },
+                                "required": [
+                                  "mode",
+                                  "nx",
+                                  "ny"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "entityId"
+                        ],
+                        "additionalProperties": false
                       }
-                    },
-                    "required": [
-                      "x",
-                      "y"
-                    ],
-                    "additionalProperties": false
+                    ]
                   },
                   "label": {
                     "type": "string"
                   },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "type": "string"
+                  },
+                  "semantics": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "undirected",
+                          "forward",
+                          "reverse",
+                          "bidirectional"
+                        ]
+                      },
+                      "description": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "direction"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "primary",
+                            "secondary",
+                            "source",
+                            "target",
+                            "sequence",
+                            "condition",
+                            "cardinality"
+                          ]
+                        },
+                        "placement": {
+                          "type": "object",
+                          "properties": {
+                            "t": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "offset": {
+                              "type": "number",
+                              "minimum": -240,
+                              "maximum": 240
+                            }
+                          },
+                          "required": [
+                            "t",
+                            "offset"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "text",
+                        "role",
+                        "placement"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
                   "style": {
                     "type": "object",
                     "properties": {
-                      "color": {
-                        "type": "string",
-                        "pattern": "^#[0-9a-f]{6}$"
-                      },
-                      "width": {
-                        "type": "number",
-                        "minimum": 1,
-                        "maximum": 8
-                      },
                       "pattern": {
                         "type": "string",
                         "enum": [
@@ -554,6 +825,24 @@
                           "dotted",
                           "dash-dot"
                         ]
+                      },
+                      "routing": {
+                        "type": "string",
+                        "enum": [
+                          "straight",
+                          "curve",
+                          "elbow",
+                          "manual"
+                        ]
+                      },
+                      "color": {
+                        "type": "string",
+                        "pattern": "^#[0-9a-f]{6}$"
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 8
                       },
                       "opacity": {
                         "type": "number",
@@ -592,20 +881,104 @@
                       }
                     },
                     "required": [
+                      "pattern",
+                      "routing",
                       "color",
                       "width",
-                      "pattern",
                       "opacity",
                       "startMarker",
                       "endMarker"
                     ],
                     "additionalProperties": false
+                  },
+                  "geometry": {
+                    "type": "object",
+                    "properties": {
+                      "control": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "waypoints": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number"
+                            },
+                            "y": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "label": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "note": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "id",
                   "kind",
-                  "position",
+                  "start",
                   "end",
                   "style"
                 ],
@@ -675,6 +1048,16 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -781,6 +1164,16 @@
                   },
                   "notes": {
                     "type": "string"
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -844,6 +1237,60 @@
                   "notes": {
                     "type": "string"
                   },
+                  "padding": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 160
+                  },
+                  "layout": {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "free",
+                          "hierarchy",
+                          "layered",
+                          "grid",
+                          "linear-horizontal",
+                          "linear-vertical"
+                        ]
+                      },
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "RIGHT",
+                          "LEFT",
+                          "DOWN",
+                          "UP"
+                        ]
+                      },
+                      "spacing": {
+                        "type": "number",
+                        "minimum": 12,
+                        "maximum": 400
+                      },
+                      "levels": {
+                        "type": "number",
+                        "minimum": 40,
+                        "maximum": 600
+                      },
+                      "columns": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 24
+                      },
+                      "padding": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 160
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
                   "style": {
                     "type": "object",
                     "properties": {
@@ -888,6 +1335,16 @@
                       "titleColor"
                     ],
                     "additionalProperties": false
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -897,6 +1354,76 @@
                   "size",
                   "title",
                   "style"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "group"
+                  },
+                  "position": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "size": {
+                    "type": "object",
+                    "properties": {
+                      "width": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "height": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "width",
+                      "height"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "position",
+                  "size"
                 ],
                 "additionalProperties": false
               }
@@ -919,6 +1446,90 @@
               "target": {
                 "type": "string",
                 "minLength": 1
+              },
+              "sourceAnchor": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "auto"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "perimeter"
+                      },
+                      "nx": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "ny": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "nx",
+                      "ny"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "targetAnchor": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "auto"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "perimeter"
+                      },
+                      "nx": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "ny": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "nx",
+                      "ny"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               },
               "kind": {
                 "type": "string",
@@ -988,7 +1599,7 @@
                   "width": {
                     "type": "number",
                     "minimum": 1,
-                    "maximum": 5
+                    "maximum": 8
                   },
                   "opacity": {
                     "type": "number",
@@ -1163,6 +1774,16 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "parentId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "locked": {
+                "type": "boolean"
+              },
+              "hidden": {
+                "type": "boolean"
               }
             },
             "required": [

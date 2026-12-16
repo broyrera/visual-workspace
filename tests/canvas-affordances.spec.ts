@@ -38,7 +38,8 @@ test('hover actions, direct parent connection, node color and child labels', asy
   const moved = await graph()
   const edge = moved.connections.find(link => link.kind === 'hierarchy' && link.target === node.id)!
   expect(edge.source).toBe('storage')
-  expect(moved.entities.find(item => item.id === node.id)?.position).toEqual(node.position)
+  const movedEntity = moved.entities.find(item => item.id === node.id)
+  expect(movedEntity && movedEntity.kind !== 'line' ? movedEntity.position : undefined).toEqual(node.position)
 
   await page.locator(`.scene-edge[data-id="${edge.id}"]`).hover()
   await page.locator(`.hierarchy-label[data-relation="${edge.id}"]`).click()

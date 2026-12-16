@@ -72,7 +72,7 @@ test('hitTestEntity and clampResize respect shape boundaries, lines, and minimum
   assert.deepEqual(clampResize('icon', { width: 140, height: 90 }, true), { width: 140, height: 140 })
 })
 
-test('legacy v1/v2 migration converts arrow direction to markers, semantics, and Board v3 entities', () => {
+test('legacy v1/v2 migration converts arrow direction to markers, semantics, and Board v4 entities', () => {
   const legacyV2 = {
     version: 2,
     nodes: [
@@ -112,7 +112,7 @@ test('legacy v1/v2 migration converts arrow direction to markers, semantics, and
   const migrated = migrateBoard(legacyV2)
   assert.equal(migrated.ok, true)
   if (!migrated.ok) return
-  assert.equal(migrated.board.version, 3)
+  assert.equal(migrated.board.version, 4)
   assert.equal(migrated.board.entities.length, 3)
   assert.equal(migrated.board.entities[2]?.kind, 'freehand')
   const rel = migrated.board.connections.find(c => c.id === 'c2')
@@ -127,7 +127,7 @@ test('legacy v1/v2 migration converts arrow direction to markers, semantics, and
 
   // Storage decode accepts legacy payload and migrates cleanly
   const decoded = decode(JSON.stringify({ board: legacyV2, viewport: { x: 0, y: 0, zoom: 1 } }))
-  assert.equal(decoded.board.version, 3)
+  assert.equal(decoded.board.version, 4)
 })
 
 test('entity commands enforce kind immutability, resizable checks, duplication, and hierarchy boundaries', () => {
@@ -243,7 +243,7 @@ test('entity commands enforce kind immutability, resizable checks, duplication, 
 
 test('parallel connections and self-loops compute separated geometry and self-loop anchor offsets', () => {
   const board: Board = {
-    version: 3,
+    version: 4,
     entities: [
       createDefaultEntity('shape', 'n1', { x: 100, y: 100 }, { shape: 'rounded-rectangle' }),
       createDefaultEntity('shape', 'n2', { x: 500, y: 100 }, { shape: 'diamond' }),
@@ -411,7 +411,7 @@ test('reverseConnection distinguishes logical relationship flip vs representatio
   const a = createDefaultEntity('shape', 'a', { x: 0, y: 0 })
   const b = createDefaultEntity('shape', 'b', { x: 400, y: 0 })
   const baseBoard: Board = {
-    version: 3,
+    version: 4,
     entities: [a, b],
     connections: [
       {

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { hint, type Shortcut } from './shortcuts'
+import type { CompositionLayoutMode } from './domain'
+import type { CompositionLayoutScope } from './composition-layout'
 import type { Direction, LayoutScope } from './layout'
 
 export type MenuAction = { label: string; run: () => void; shortcut?: Shortcut; dividerBefore?: boolean }
@@ -54,16 +56,50 @@ export function Dialog({ title, children, close }: { title: string; children: Re
   </dialog>
 }
 
-export type LayoutOptions = { scope: LayoutScope; direction: Direction; spacing: number; levels: number }
-export function LayoutDialog({ scope, selectionCount, oneNode, run, close }: {
-  scope: LayoutScope; selectionCount: number; oneNode: boolean;
-  run: (options: LayoutOptions) => void; close: () => void
+export type LayoutOptions = {
+  mode: CompositionLayoutMode
+  scope: LayoutScope | CompositionLayoutScope
+  direction: Direction
+  spacing: number
+  levels: number
+}
+
+export function LayoutDialog({
+  scope,
+  selectionCount,
+  oneNode,
+  hasContainer = false,
+  initialMode = 'hierarchy',
+  run,
+  close,
+}: {
+  scope: LayoutScope | CompositionLayoutScope
+  selectionCount: number
+  oneNode: boolean
+  hasContainer?: boolean
+  initialMode?: CompositionLayoutMode
+  run: (options: LayoutOptions) => void
+  close: () => void
 }) {
-  const [options, setOptions] = useState<LayoutOptions>({ scope, direction: 'RIGHT', spacing: 45, levels: 125 })
+  const [options, setOptions] = useState<LayoutOptions>({
+    mode: initialMode,
+    scope,
+    direction: 'RIGHT',
+    spacing: 45,
+    levels: 125,
+  })
   return <Dialog title="Auto layout" close={close}>
     <form onSubmit={event => { event.preventDefault(); run(options) }}>
-      <label>Scope<select value={options.scope} onChange={event => setOptions({ ...options, scope: event.target.value as LayoutScope })}>
+      <label>Mode<select aria-label="Layout mode" value={options.mode} onChange={event => setOptions({ ...options, mode: event.target.value as CompositionLayoutMode })}>
+        <option value="hierarchy">Mindmap hierarchy</option>
+        <option value="layered">Directed flow (layered)</option>
+        <option value="grid">Grid</option>
+        <option value="linear-horizontal">Linear horizontal row</option>
+        <option value="linear-vertical">Linear vertical column</option>
+      </select></label>
+      <label>Scope<select value={options.scope} onChange={event => setOptions({ ...options, scope: event.target.value as LayoutOptions['scope'] })}>
         <option value="all">Entire canvas</option>
+        {hasContainer && <option value="container">Selected container</option>}
         {oneNode && <><option value="root">Selected root</option><option value="subtree">Selected subtree</option></>}
         {!!selectionCount && <option value="selection">Selected nodes</option>}
       </select></label>

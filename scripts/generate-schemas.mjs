@@ -16,7 +16,7 @@ const targets = [
   {
     file: path.join(root, 'schemas', 'document.schema.json'),
     title: 'Visual Workspace Full Document Export',
-    description: 'Lossless versioned document export envelope wrapping canonical Board v2 and Viewport.',
+    description: 'Lossless versioned document export envelope wrapping canonical Board v4 and Viewport.',
     schema: fullDocumentExportSchema,
   },
   {

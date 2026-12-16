@@ -116,13 +116,69 @@ export const stickyStyleSchema = z.object({
   textAlign: textAlignSchema,
 }).strict()
 
-export const lineStyleSchema = z.object({
+export const anchorSpecSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('auto') }).strict(),
+  z.object({
+    mode: z.literal('perimeter'),
+    nx: z.number().min(0).max(1),
+    ny: z.number().min(0).max(1),
+  }).strict(),
+])
+
+export const connectorEndpointSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('free'),
+    point: pointSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('entity'),
+    entityId: z.string().min(1),
+    anchor: anchorSpecSchema.optional(),
+  }).strict(),
+])
+
+export type AnchorSpec = z.infer<typeof anchorSpecSchema>
+export type ConnectorEndpoint = z.infer<typeof connectorEndpointSchema>
+
+export const compositionMemberFields = {
+  parentId: z.string().min(1).optional(),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+}
+
+export const linkStyleSchema = z.object({
+  pattern: strokePatternSchema,
+  routing: routingKindSchema,
   color: hexColorSchema,
   width: z.number().min(1).max(8),
-  pattern: strokePatternSchema,
   opacity: z.number().min(0.1).max(1),
   startMarker: endpointMarkerSchema,
   endMarker: endpointMarkerSchema,
+}).strict()
+
+export const lineStyleSchema = linkStyleSchema
+
+export const connectionSemanticsSchema = z.object({
+  type: z.string().optional(),
+  direction: directionalitySchema,
+  description: z.string().optional(),
+}).strict()
+
+export const connectionLabelSchema = z.object({
+  id: z.string().min(1),
+  text: z.string(),
+  role: connectionLabelRoleSchema,
+  placement: z.object({
+    t: z.number().min(0).max(1),
+    offset: z.number().min(-240).max(240),
+  }).strict(),
+}).strict()
+
+export const geometrySchema = z.object({
+  control: pointSchema.optional(),
+  waypoints: z.array(pointSchema).optional(),
+  label: pointSchema.optional(),
+  note: pointSchema.optional(),
 }).strict()
 
 export const containerStyleSchema = z.object({
@@ -134,6 +190,24 @@ export const containerStyleSchema = z.object({
   titleColor: hexColorSchema,
 }).strict()
 
+export const compositionLayoutModeSchema = z.enum([
+  'free',
+  'hierarchy',
+  'layered',
+  'grid',
+  'linear-horizontal',
+  'linear-vertical',
+])
+
+export const compositionLayoutPreferencesSchema = z.object({
+  mode: compositionLayoutModeSchema,
+  direction: z.enum(['RIGHT', 'LEFT', 'DOWN', 'UP']).optional(),
+  spacing: z.number().finite().min(12).max(400).optional(),
+  levels: z.number().finite().min(40).max(600).optional(),
+  columns: z.number().int().min(1).max(24).optional(),
+  padding: z.number().finite().min(0).max(160).optional(),
+}).strict()
+
 export const mindmapEntitySchema = z.object({
   id: z.string().min(1),
   kind: z.literal('mindmap'),
@@ -142,6 +216,7 @@ export const mindmapEntitySchema = z.object({
   notes: z.string().optional(),
   tone: toneSchema,
   color: hexColorSchema.optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const shapeEntitySchema = z.object({
@@ -153,6 +228,7 @@ export const shapeEntitySchema = z.object({
   text: z.string().optional(),
   notes: z.string().optional(),
   style: shapeStyleSchema,
+  ...compositionMemberFields,
 }).strict()
 
 export const textEntitySchema = z.object({
@@ -162,6 +238,7 @@ export const textEntitySchema = z.object({
   size: sizeSchema,
   content: z.string(),
   style: textStyleSchema,
+  ...compositionMemberFields,
 }).strict()
 
 export const stickyEntitySchema = z.object({
@@ -172,15 +249,22 @@ export const stickyEntitySchema = z.object({
   content: z.string(),
   notes: z.string().optional(),
   style: stickyStyleSchema,
+  ...compositionMemberFields,
 }).strict()
 
 export const lineEntitySchema = z.object({
   id: z.string().min(1),
   kind: z.literal('line'),
-  position: pointSchema,
-  end: pointSchema,
+  start: connectorEndpointSchema,
+  end: connectorEndpointSchema,
   label: z.string().optional(),
+  notes: z.string().optional(),
+  category: z.string().optional(),
+  semantics: connectionSemanticsSchema.optional(),
+  labels: z.array(connectionLabelSchema).optional(),
   style: lineStyleSchema,
+  geometry: geometrySchema.optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const freehandEntitySchema = z.object({
@@ -189,6 +273,7 @@ export const freehandEntitySchema = z.object({
   position: pointSchema,
   size: sizeSchema,
   points: z.array(pointSchema).min(1),
+  ...compositionMemberFields,
 }).strict()
 
 export const iconEntitySchema = z.object({
@@ -200,6 +285,7 @@ export const iconEntitySchema = z.object({
   color: hexColorSchema,
   label: z.string().optional(),
   notes: z.string().optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const containerEntitySchema = z.object({
@@ -209,7 +295,20 @@ export const containerEntitySchema = z.object({
   size: sizeSchema,
   title: z.string(),
   notes: z.string().optional(),
+  padding: z.number().finite().min(0).max(160).optional(),
+  layout: compositionLayoutPreferencesSchema.optional(),
   style: containerStyleSchema,
+  ...compositionMemberFields,
+}).strict()
+
+export const groupEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('group'),
+  position: pointSchema,
+  size: sizeSchema,
+  name: z.string().optional(),
+  notes: z.string().optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const visualEntitySchema = z.discriminatedUnion('kind', [
@@ -221,6 +320,7 @@ export const visualEntitySchema = z.discriminatedUnion('kind', [
   freehandEntitySchema,
   iconEntitySchema,
   containerEntitySchema,
+  groupEntitySchema,
 ])
 
 export type Point = z.infer<typeof pointSchema>
@@ -240,6 +340,7 @@ export type ShapeStyle = z.infer<typeof shapeStyleSchema>
 export type TextStyle = z.infer<typeof textStyleSchema>
 export type StickyStyle = z.infer<typeof stickyStyleSchema>
 export type LineStyle = z.infer<typeof lineStyleSchema>
+export type Geometry = z.infer<typeof geometrySchema>
 export type ContainerStyle = z.infer<typeof containerStyleSchema>
 
 export type MindmapEntity = z.infer<typeof mindmapEntitySchema>
@@ -250,34 +351,11 @@ export type LineEntity = z.infer<typeof lineEntitySchema>
 export type FreehandEntity = z.infer<typeof freehandEntitySchema>
 export type IconEntity = z.infer<typeof iconEntitySchema>
 export type ContainerEntity = z.infer<typeof containerEntitySchema>
+export type GroupEntity = z.infer<typeof groupEntitySchema>
+export type CompositionLayoutMode = z.infer<typeof compositionLayoutModeSchema>
+export type CompositionLayoutPreferences = z.infer<typeof compositionLayoutPreferencesSchema>
 export type VisualEntity = z.infer<typeof visualEntitySchema>
 export type EntityKind = VisualEntity['kind']
-
-export const linkStyleSchema = z.object({
-  pattern: strokePatternSchema,
-  routing: routingKindSchema,
-  color: hexColorSchema,
-  width: z.number().min(1).max(5),
-  opacity: z.number().min(0.1).max(1),
-  startMarker: endpointMarkerSchema,
-  endMarker: endpointMarkerSchema,
-}).strict()
-
-export const connectionSemanticsSchema = z.object({
-  type: z.string().optional(),
-  direction: directionalitySchema,
-  description: z.string().optional(),
-}).strict()
-
-export const connectionLabelSchema = z.object({
-  id: z.string().min(1),
-  text: z.string(),
-  role: connectionLabelRoleSchema,
-  placement: z.object({
-    t: z.number().min(0).max(1),
-    offset: z.number().min(-240).max(240),
-  }).strict(),
-}).strict()
 
 export type LinkStyle = z.infer<typeof linkStyleSchema>
 export type ConnectionSemantics = z.infer<typeof connectionSemanticsSchema>
@@ -375,7 +453,24 @@ const CAPABILITIES: Record<EntityKind, EntityCapabilities> = {
     collapsible: false,
     aspectLocked: false,
   },
+  group: {
+    movable: true,
+    resizable: false,
+    connectable: false,
+    textEditable: true,
+    styleEditable: false,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
 }
+
+export function isCompositionParent(entityOrKind: VisualEntity | EntityKind): boolean {
+  const kind = typeof entityOrKind === 'string' ? entityOrKind : entityOrKind.kind
+  return kind === 'container' || kind === 'group'
+}
+
+export const DEFAULT_CONTAINER_PADDING = 24
 
 export function getEntityCapabilities(entityOrKind: VisualEntity | EntityKind): EntityCapabilities {
   return CAPABILITIES[typeof entityOrKind === 'string' ? entityOrKind : entityOrKind.kind]
@@ -445,9 +540,15 @@ export const DEFAULT_LINE_STYLE: LineStyle = {
   color: '#8ab8be',
   width: 2,
   pattern: 'solid',
+  routing: 'straight',
   opacity: 1,
   startMarker: 'none',
   endMarker: 'filled-arrow',
+}
+
+export const defaultVisualConnectorSemantics: ConnectionSemantics = {
+  type: 'visual-connector',
+  direction: 'undirected',
 }
 
 export const DEFAULT_CONTAINER_STYLE: ContainerStyle = {
@@ -663,6 +764,7 @@ export function getEntityText(entity: VisualEntity): string {
   switch (entity.kind) {
     case 'mindmap': return entity.title
     case 'container': return entity.title
+    case 'group': return entity.name ?? 'Group'
     case 'shape': return entity.text ?? ''
     case 'text': return entity.content
     case 'sticky': return entity.content
@@ -737,8 +839,8 @@ export function createDefaultEntity(
       return {
         id,
         kind: 'line',
-        position,
-        end: options?.end ?? { x: position.x + 180, y: position.y },
+        start: { kind: 'free', point: position },
+        end: { kind: 'free', point: options?.end ?? { x: position.x + 180, y: position.y } },
         ...(options?.title ? { label: options.title } : {}),
         style: { ...DEFAULT_LINE_STYLE },
       }
@@ -759,7 +861,16 @@ export function createDefaultEntity(
         position,
         size: DEFAULT_ENTITY_SIZES.container,
         title: options?.title ?? 'Section',
+        padding: DEFAULT_CONTAINER_PADDING,
         style: { ...DEFAULT_CONTAINER_STYLE },
+      }
+    case 'group':
+      return {
+        id,
+        kind: 'group',
+        position,
+        size: { width: 120, height: 80 },
+        name: options?.title ?? 'Group',
       }
   }
 }

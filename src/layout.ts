@@ -65,7 +65,7 @@ export async function layoutBoard(
 ) {
   signal?.throwIfAborted()
   const graph = hierarchy(board)
-  const visibleMindmaps = board.entities.filter(entity =>
+  const visibleMindmaps = board.entities.filter((entity): entity is import('./domain').MindmapEntity =>
     isHierarchyParticipant(entity) && graph.representative(entity.id) === entity.id)
   let anchor = ids.filter(id => graph.nodes.has(id)).at(-1)
   if (scope === 'root') {
@@ -131,11 +131,17 @@ export async function layoutBoard(
       }
     }
     const obstacles = new BoxIndex()
+    const nonLineBoxes = new Map<string, ReturnType<typeof getEntityBounds>>()
     for (const entity of board.entities) {
-      if (entity.kind === 'container') continue
+      if (entity.kind !== 'line') {
+        nonLineBoxes.set(entity.id, getEntityBounds(entity, dimensions.get(entity.id) ?? cardSize))
+      }
+    }
+    for (const entity of board.entities) {
+      if (entity.kind === 'container' || entity.hidden) continue
       if (entity.kind === 'mindmap' && graph.representative(entity.id) !== entity.id) continue
       if (!positions.has(entity.id) || (anchored && entity.id === anchor)) {
-        obstacles.add(getEntityBounds(entity, dimensions.get(entity.id) ?? cardSize))
+        obstacles.add(getEntityBounds(entity, dimensions.get(entity.id) ?? cardSize, id => nonLineBoxes.get(id)))
       }
     }
     const movable = nodes.filter(node => !anchored || node.id !== anchor)
