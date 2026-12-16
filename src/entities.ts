@@ -190,6 +190,24 @@ export const containerStyleSchema = z.object({
   titleColor: hexColorSchema,
 }).strict()
 
+export const compositionLayoutModeSchema = z.enum([
+  'free',
+  'hierarchy',
+  'layered',
+  'grid',
+  'linear-horizontal',
+  'linear-vertical',
+])
+
+export const compositionLayoutPreferencesSchema = z.object({
+  mode: compositionLayoutModeSchema,
+  direction: z.enum(['RIGHT', 'LEFT', 'DOWN', 'UP']).optional(),
+  spacing: z.number().finite().min(12).max(400).optional(),
+  levels: z.number().finite().min(40).max(600).optional(),
+  columns: z.number().int().min(1).max(24).optional(),
+  padding: z.number().finite().min(0).max(160).optional(),
+}).strict()
+
 export const mindmapEntitySchema = z.object({
   id: z.string().min(1),
   kind: z.literal('mindmap'),
@@ -277,7 +295,19 @@ export const containerEntitySchema = z.object({
   size: sizeSchema,
   title: z.string(),
   notes: z.string().optional(),
+  padding: z.number().finite().min(0).max(160).optional(),
+  layout: compositionLayoutPreferencesSchema.optional(),
   style: containerStyleSchema,
+  ...compositionMemberFields,
+}).strict()
+
+export const groupEntitySchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('group'),
+  position: pointSchema,
+  size: sizeSchema,
+  name: z.string().optional(),
+  notes: z.string().optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -290,6 +320,7 @@ export const visualEntitySchema = z.discriminatedUnion('kind', [
   freehandEntitySchema,
   iconEntitySchema,
   containerEntitySchema,
+  groupEntitySchema,
 ])
 
 export type Point = z.infer<typeof pointSchema>
@@ -320,6 +351,9 @@ export type LineEntity = z.infer<typeof lineEntitySchema>
 export type FreehandEntity = z.infer<typeof freehandEntitySchema>
 export type IconEntity = z.infer<typeof iconEntitySchema>
 export type ContainerEntity = z.infer<typeof containerEntitySchema>
+export type GroupEntity = z.infer<typeof groupEntitySchema>
+export type CompositionLayoutMode = z.infer<typeof compositionLayoutModeSchema>
+export type CompositionLayoutPreferences = z.infer<typeof compositionLayoutPreferencesSchema>
 export type VisualEntity = z.infer<typeof visualEntitySchema>
 export type EntityKind = VisualEntity['kind']
 
@@ -419,7 +453,24 @@ const CAPABILITIES: Record<EntityKind, EntityCapabilities> = {
     collapsible: false,
     aspectLocked: false,
   },
+  group: {
+    movable: true,
+    resizable: false,
+    connectable: false,
+    textEditable: true,
+    styleEditable: false,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
 }
+
+export function isCompositionParent(entityOrKind: VisualEntity | EntityKind): boolean {
+  const kind = typeof entityOrKind === 'string' ? entityOrKind : entityOrKind.kind
+  return kind === 'container' || kind === 'group'
+}
+
+export const DEFAULT_CONTAINER_PADDING = 24
 
 export function getEntityCapabilities(entityOrKind: VisualEntity | EntityKind): EntityCapabilities {
   return CAPABILITIES[typeof entityOrKind === 'string' ? entityOrKind : entityOrKind.kind]
@@ -713,6 +764,7 @@ export function getEntityText(entity: VisualEntity): string {
   switch (entity.kind) {
     case 'mindmap': return entity.title
     case 'container': return entity.title
+    case 'group': return entity.name ?? 'Group'
     case 'shape': return entity.text ?? ''
     case 'text': return entity.content
     case 'sticky': return entity.content
@@ -809,7 +861,16 @@ export function createDefaultEntity(
         position,
         size: DEFAULT_ENTITY_SIZES.container,
         title: options?.title ?? 'Section',
+        padding: DEFAULT_CONTAINER_PADDING,
         style: { ...DEFAULT_CONTAINER_STYLE },
+      }
+    case 'group':
+      return {
+        id,
+        kind: 'group',
+        position,
+        size: { width: 120, height: 80 },
+        name: options?.title ?? 'Group',
       }
   }
 }

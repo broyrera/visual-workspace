@@ -425,6 +425,36 @@ export function createCanvasProjection() {
         }))
       }
 
+      if (entity.kind === 'group') {
+        return reuse(nodeCache, nextNodes, entity.id, [
+          entity, position, size, dim, focused, isSelected,
+        ], () => ({
+          ...common,
+          type: 'container',
+          zIndex: 1,
+          data: {
+            entity: {
+              id: entity.id,
+              kind: 'container' as const,
+              position,
+              size,
+              title: entity.name ?? 'Group',
+              style: {
+                fill: '#00000000',
+                borderColor: isSelected || focused ? '#7da5d4' : '#414650',
+                borderWidth: 1,
+                borderPattern: 'dashed' as const,
+                cornerRadius: 8,
+                titleColor: '#98a2b3',
+              },
+            },
+            size,
+            dim,
+            focused,
+          },
+        }))
+      }
+
       // Container entity sits in Band 1 (zIndex 1..999), strictly below Band 2 SVG edges (1000).
       return reuse(nodeCache, nextNodes, entity.id, [
         entity, position, size, dim, focused, isSelected, events.resize,

@@ -12,6 +12,7 @@ import {
   getEntityCapabilities,
   hexColorSchema,
   iconNameSchema,
+  isCompositionParent,
   isConnectableEntity,
   isHierarchyParticipant,
   linkStyleSchema,
@@ -25,6 +26,8 @@ import {
   toneSchema,
   visualEntitySchema,
   type AnchorSpec,
+  type CompositionLayoutMode,
+  type CompositionLayoutPreferences,
   type ConnectionLabel,
   type ConnectionLabelRole,
   type ConnectionPreset,
@@ -40,6 +43,7 @@ import {
   type FontWeight,
   type FreehandEntity,
   type Geometry,
+  type GroupEntity,
   type IconEntity,
   type IconName,
   type LineEntity,
@@ -64,6 +68,7 @@ import {
 
 export {
   CONNECTION_PRESETS,
+  DEFAULT_CONTAINER_PADDING,
   DEFAULT_CONTAINER_STYLE,
   DEFAULT_ENTITY_SIZES,
   DEFAULT_LINE_STYLE,
@@ -74,6 +79,8 @@ export {
   MINDMAP_CARD_SIZE,
   MIN_ENTITY_SIZES,
   anchorSpecSchema,
+  compositionLayoutModeSchema,
+  compositionLayoutPreferencesSchema,
   compositionMemberFields,
   connectionLabelRoleSchema,
   connectionLabelSchema,
@@ -83,6 +90,7 @@ export {
   containerStyleSchema,
   defaultVisualConnectorSemantics,
   geometrySchema,
+  groupEntitySchema,
   createDefaultEntity,
   defaultHierarchySemantics,
   defaultHierarchyStyle,
@@ -99,6 +107,7 @@ export {
   hexColorSchema,
   iconEntitySchema,
   iconNameSchema,
+  isCompositionParent,
   isConnectableEntity,
   isHierarchyParticipant,
   isResizableEntity,
@@ -124,6 +133,8 @@ export {
 
 export type {
   AnchorSpec,
+  CompositionLayoutMode,
+  CompositionLayoutPreferences,
   ConnectionLabel,
   ConnectionLabelRole,
   ConnectionPreset,
@@ -139,6 +150,7 @@ export type {
   FontWeight,
   FreehandEntity,
   Geometry,
+  GroupEntity,
   IconEntity,
   IconName,
   LineEntity,
@@ -798,7 +810,7 @@ export function validateBoard(
         })
       } else {
         const parent = entityMap.get(entity.parentId)
-        if (!parent || parent.kind !== 'container') {
+        if (!parent || !isCompositionParent(parent)) {
           issues.push({
             code: 'unknown_parent',
             path: pathOf(`entities[${index}].parentId`),
@@ -837,7 +849,7 @@ export function validateBoard(
         })
       } else {
         const parent = entityMap.get(edge.parentId)
-        if (!parent || parent.kind !== 'container') {
+        if (!parent || !isCompositionParent(parent)) {
           issues.push({
             code: 'unknown_parent',
             path: pathOf(`connections[${index}].parentId`),

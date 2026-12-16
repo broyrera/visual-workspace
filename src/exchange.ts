@@ -7,6 +7,7 @@ import {
   MINDMAP_CARD_SIZE,
   anchorSpecSchema,
   canonicalJson,
+  compositionLayoutPreferencesSchema,
   compositionMemberFields,
   computeBoardFingerprint,
   connectionLabelSchema,
@@ -261,7 +262,18 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     notes: z.string().optional(),
     position: pointSchema.optional(),
     size: sizeSchema.optional(),
+    padding: z.number().finite().min(0).max(160).optional(),
+    layout: compositionLayoutPreferencesSchema.optional(),
     style: containerStyleSchema.partial().strict().optional(),
+    ...compositionMemberFields,
+  }).strict(),
+  z.object({
+    kind: z.literal('group'),
+    id: z.string().min(1),
+    name: z.string().optional(),
+    notes: z.string().optional(),
+    position: pointSchema.optional(),
+    size: sizeSchema.optional(),
     ...compositionMemberFields,
   }).strict(),
   z.object({
@@ -339,7 +351,7 @@ export const contextScopeSchema = z.enum(['board', 'selection', 'subtree', 'neig
 
 export const contextEntitySchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['mindmap', 'shape', 'text', 'sticky', 'line', 'freehand', 'icon', 'container']),
+  kind: z.enum(['mindmap', 'shape', 'text', 'sticky', 'line', 'freehand', 'icon', 'container', 'group']),
   title: z.string(),
   parent: z.string().min(1).optional(),
   parentId: z.string().min(1).optional(),
@@ -586,7 +598,19 @@ function toCompactEntity(
         ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
         ...(includePositions ? { position: entity.position } : {}),
         size: entity.size,
+        ...(entity.padding !== undefined ? { padding: entity.padding } : {}),
+        ...(entity.layout !== undefined ? { layout: entity.layout } : {}),
         style: entity.style,
+        ...memberMeta,
+      }
+    case 'group':
+      return {
+        kind: 'group',
+        id: entity.id,
+        ...(entity.name !== undefined ? { name: entity.name } : {}),
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...(includePositions ? { position: entity.position } : {}),
+        size: entity.size,
         ...memberMeta,
       }
     case 'freehand':
@@ -756,6 +780,13 @@ export async function exportContext(
           ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
           ...(includeGeometry ? { size: entity.size } : {}),
           style: entity.style,
+        }
+      }
+      if (entity.kind === 'group') {
+        return {
+          ...base,
+          ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
+          ...(includeGeometry ? { size: entity.size } : {}),
         }
       }
       return {
@@ -970,6 +1001,7 @@ function isAbortError(error: unknown) {
 function estimatedCompactSize(entity: CompactEntityV3): Size {
   if (entity.kind === 'mindmap') return MINDMAP_CARD_SIZE
   if (entity.kind === 'line') return { width: 180, height: 24 }
+  if (entity.kind === 'group') return entity.size ?? { width: 120, height: 80 }
   if (entity.kind === 'freehand') return entity.size
   if ('size' in entity && entity.size) return entity.size
   if (entity.kind === 'shape') {
@@ -1098,11 +1130,23 @@ function materializeCompactEntity(
         ...defaults,
         title: entity.title,
         ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...(entity.padding !== undefined ? { padding: entity.padding } : {}),
+        ...(entity.layout !== undefined ? { layout: entity.layout } : {}),
         size: entity.size ?? defaults.size,
         style: { ...defaults.style, ...entity.style },
         ...memberMeta,
       }
     }
+    case 'group':
+      return {
+        id,
+        kind: 'group',
+        position,
+        size: entity.size ?? { width: 120, height: 80 },
+        ...(entity.name !== undefined ? { name: entity.name } : {}),
+        ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...memberMeta,
+      }
     case 'freehand':
       return {
         id,

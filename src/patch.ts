@@ -264,6 +264,53 @@ export const legacyV1PatchOperationSchema = z.discriminatedUnion('op', [
     op: z.literal('document.rename'),
     title: z.string().trim().min(1),
   }).strict(),
+  z.object({
+    op: z.literal('composition.group'),
+    ids: z.array(z.string().min(1)).min(1),
+    id: z.string().min(1).optional(),
+    name: z.string().optional(),
+    parentId: z.string().min(1).optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.ungroup'),
+    id: z.string().min(1),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.setParent'),
+    ids: z.array(z.string().min(1)).min(1),
+    parentId: z.string().min(1).nullable(),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.setFlags'),
+    ids: z.array(z.string().min(1)).min(1),
+    locked: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.reorder'),
+    ids: z.array(z.string().min(1)).min(1),
+    action: z.enum(['bring-forward', 'send-backward', 'bring-to-front', 'send-to-back']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.align'),
+    ids: z.array(z.string().min(1)).min(2),
+    alignment: z.enum(['left', 'center', 'right', 'top', 'middle', 'bottom']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.distribute'),
+    ids: z.array(z.string().min(1)).min(3),
+    axis: z.enum(['horizontal', 'vertical']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.matchSize'),
+    ids: z.array(z.string().min(1)).min(2),
+    dimension: z.enum(['width', 'height', 'both']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.fitContainer'),
+    id: z.string().min(1),
+    padding: z.number().finite().min(0).max(160).optional(),
+  }).strict(),
 ])
 
 export const patchOperationSchema = z.discriminatedUnion('op', [
@@ -451,6 +498,53 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('document.rename'),
     title: z.string().trim().min(1),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.group'),
+    ids: z.array(z.string().min(1)).min(1),
+    id: z.string().min(1).optional(),
+    name: z.string().optional(),
+    parentId: z.string().min(1).optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.ungroup'),
+    id: z.string().min(1),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.setParent'),
+    ids: z.array(z.string().min(1)).min(1),
+    parentId: z.string().min(1).nullable(),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.setFlags'),
+    ids: z.array(z.string().min(1)).min(1),
+    locked: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.reorder'),
+    ids: z.array(z.string().min(1)).min(1),
+    action: z.enum(['bring-forward', 'send-backward', 'bring-to-front', 'send-to-back']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.align'),
+    ids: z.array(z.string().min(1)).min(2),
+    alignment: z.enum(['left', 'center', 'right', 'top', 'middle', 'bottom']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.distribute'),
+    ids: z.array(z.string().min(1)).min(3),
+    axis: z.enum(['horizontal', 'vertical']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.matchSize'),
+    ids: z.array(z.string().min(1)).min(2),
+    dimension: z.enum(['width', 'height', 'both']),
+  }).strict(),
+  z.object({
+    op: z.literal('composition.fitContainer'),
+    id: z.string().min(1),
+    padding: z.number().finite().min(0).max(160).optional(),
   }).strict(),
 ])
 
@@ -665,6 +759,39 @@ function toCommand(operation: PatchOperation): DocumentCommand {
       return { type: 'setNoteOpen', id: operation.id, open: operation.open }
     case 'document.rename':
       return { type: 'renameDocument', title: operation.title }
+    case 'composition.group':
+      return {
+        type: 'groupEntities',
+        ids: operation.ids,
+        ...(operation.id !== undefined ? { id: operation.id } : {}),
+        ...(operation.name !== undefined ? { name: operation.name } : {}),
+        ...(operation.parentId !== undefined ? { parentId: operation.parentId } : {}),
+      }
+    case 'composition.ungroup':
+      return { type: 'ungroupEntity', id: operation.id }
+    case 'composition.setParent':
+      return { type: 'setCompositionParent', ids: operation.ids, parentId: operation.parentId }
+    case 'composition.setFlags':
+      return {
+        type: 'setCompositionFlags',
+        ids: operation.ids,
+        ...(operation.locked !== undefined ? { locked: operation.locked } : {}),
+        ...(operation.hidden !== undefined ? { hidden: operation.hidden } : {}),
+      }
+    case 'composition.reorder':
+      return { type: 'reorderEntities', ids: operation.ids, action: operation.action }
+    case 'composition.align':
+      return { type: 'alignEntities', ids: operation.ids, alignment: operation.alignment }
+    case 'composition.distribute':
+      return { type: 'distributeEntities', ids: operation.ids, axis: operation.axis }
+    case 'composition.matchSize':
+      return { type: 'matchEntitySize', ids: operation.ids, dimension: operation.dimension }
+    case 'composition.fitContainer':
+      return {
+        type: 'fitContainer',
+        id: operation.id,
+        ...(operation.padding !== undefined ? { padding: operation.padding } : {}),
+      }
   }
 }
 
@@ -870,6 +997,8 @@ export function compilePatch(
 function boardToLegacyV3IfLossless(board: Board): LegacyBoardV3 | null {
   for (const entity of board.entities) {
     if (entity.parentId !== undefined || entity.locked !== undefined || entity.hidden !== undefined) return null
+    if (entity.kind === 'group') return null
+    if (entity.kind === 'container' && (entity.padding !== undefined || entity.layout !== undefined)) return null
     if (entity.kind === 'line') {
       if (
         entity.start.kind !== 'free' ||
@@ -899,18 +1028,19 @@ function boardToLegacyV3IfLossless(board: Board): LegacyBoardV3 | null {
   }
   const candidate: LegacyBoardV3 = {
     version: 3,
-    entities: board.entities.map(entity => {
-      if (entity.kind !== 'line') return entity
+    entities: board.entities.flatMap((entity): LegacyBoardV3['entities'] => {
+      if (entity.kind === 'group') return []
+      if (entity.kind !== 'line') return [entity]
       const { routing: _r, ...styleRest } = entity.style
       void _r
-      return {
+      return [{
         id: entity.id,
-        kind: 'line',
+        kind: 'line' as const,
         position: (entity.start as { kind: 'free'; point: { x: number; y: number } }).point,
         end: (entity.end as { kind: 'free'; point: { x: number; y: number } }).point,
         ...(entity.label !== undefined ? { label: entity.label } : {}),
         style: styleRest,
-      }
+      }]
     }),
     connections: board.connections.map(({ sourceAnchor: _sa, targetAnchor: _ta, parentId: _p, locked: _l, hidden: _h, ...edge }) => {
       void _sa; void _ta; void _p; void _l; void _h

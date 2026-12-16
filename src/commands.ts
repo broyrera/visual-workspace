@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CONTAINER_PADDING,
   DEFAULT_LINE_STYLE,
   MINDMAP_CARD_SIZE,
   createDefaultEntity,
@@ -10,6 +11,7 @@ import {
   getConnectionPreset,
   getEntityCapabilities,
   hierarchy,
+  isCompositionParent,
   isConnectableEntity,
   isHierarchyParticipant,
   isResizableEntity,
@@ -22,11 +24,21 @@ import {
   type ConnectorEndpoint,
   type DocumentMetadata,
   type Geometry,
+  type GroupEntity,
   type LineEntity,
   type Link,
   type Point,
   type VisualEntity,
 } from './domain.ts'
+import {
+  compositionDescendants,
+  computeGroupBounds,
+  deduplicateTransformIds,
+  fitContainerToDescendants,
+  indexComposition,
+  isCompositionAncestor,
+  reconcileGroupBounds,
+} from './composition.ts'
 import {
   connectionToConnectorSnapshot,
   connectionToLine,
@@ -143,13 +155,32 @@ function resolveLineEndpointsWorld(
 export function remove(board: Board, ids: string[], mode: 'subtree' | 'keep-children'): Board {
   const deleted = new Set(ids)
   const graph = hierarchy(board)
-  if (mode === 'subtree') ids.forEach(id => graph.descendants(id).forEach(child => deleted.add(child)))
+  const compIndex = indexComposition(board)
+  if (mode === 'subtree') {
+    for (const id of ids) {
+      graph.descendants(id).forEach(child => deleted.add(child))
+      compositionDescendants(compIndex, id).forEach(child => deleted.add(child))
+    }
+  }
+  const survivingParent = (parentId?: string): string | undefined => {
+    const seen = new Set<string>()
+    let cur = parentId
+    while (cur !== undefined) {
+      if (!deleted.has(cur)) return cur
+      if (seen.has(cur)) return undefined
+      seen.add(cur)
+      cur = compIndex.parentById.get(cur)
+    }
+    return undefined
+  }
   const connections = board.connections.flatMap(edge => {
     if (deleted.has(edge.id) || deleted.has(edge.target)) return []
+    const nextParent = edge.parentId ? survivingParent(edge.parentId) : undefined
     if (!deleted.has(edge.source)) {
-      if (edge.parentId && deleted.has(edge.parentId)) {
+      if (nextParent !== edge.parentId) {
         const copy = { ...edge }
-        delete copy.parentId
+        if (nextParent) copy.parentId = nextParent
+        else delete copy.parentId
         return [copy]
       }
       return [edge]
@@ -157,14 +188,22 @@ export function remove(board: Board, ids: string[], mode: 'subtree' | 'keep-chil
     if (edge.kind !== 'hierarchy' || mode !== 'keep-children') return []
     let source = graph.parents.get(edge.source)
     while (source && deleted.has(source)) source = graph.parents.get(source)
-    return source ? [{ ...edge, source }] : []
+    if (!source) return []
+    const copy = { ...edge, source }
+    if (nextParent !== edge.parentId) {
+      if (nextParent) copy.parentId = nextParent
+      else delete copy.parentId
+    }
+    return [copy]
   })
   const entities = board.entities.flatMap((entity): VisualEntity[] => {
     if (deleted.has(entity.id)) return []
     let next = entity
     if (entity.parentId && deleted.has(entity.parentId)) {
+      const nextParent = survivingParent(entity.parentId)
       const copy = { ...next }
-      delete copy.parentId
+      if (nextParent) copy.parentId = nextParent
+      else delete copy.parentId
       next = copy
     }
     if (next.kind === 'line') {
@@ -190,19 +229,28 @@ export function remove(board: Board, ids: string[], mode: 'subtree' | 'keep-chil
     ...connections.map(edge => edge.id),
     ...entities.filter(e => e.kind === 'line').map(e => e.id),
   ])
-  return {
+  return reconcileGroupBounds({
     ...board,
     entities,
     connections,
     collapsed: board.collapsed.filter(id => !deleted.has(id)),
     openNotes: board.openNotes.filter(id => retained.has(id)),
-  }
+  })
 }
 
 export function fragment(board: Board, ids: string[], subtree = false, keepParent = false): Board {
   const chosen = new Set(ids)
   const graph = hierarchy(board)
-  if (subtree) ids.forEach(id => graph.descendants(id).forEach(child => chosen.add(child)))
+  const compIndex = indexComposition(board)
+  for (const id of ids) {
+    const entity = compIndex.entityMap.get(id)
+    if (subtree) {
+      graph.descendants(id).forEach(child => chosen.add(child))
+    }
+    if (subtree || (entity && isCompositionParent(entity))) {
+      compositionDescendants(compIndex, id).forEach(child => chosen.add(child))
+    }
+  }
   const keptConnections = board.connections.filter(edge => chosen.has(edge.target) &&
     (chosen.has(edge.source) || (keepParent && edge.kind === 'hierarchy')))
   const keptConnIds = new Set(keptConnections.map(edge => edge.id))
@@ -559,6 +607,8 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
     case 'container': {
       if (existing.kind !== 'container') return existing
       const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      const nextPadding = changes.padding === null ? undefined : changes.padding !== undefined ? changes.padding : existing.padding
+      const nextLayout = changes.layout === null ? undefined : changes.layout !== undefined ? changes.layout : existing.layout
       const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
       return {
         id: existing.id,
@@ -567,7 +617,23 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
         size: existing.size,
         title: changes.title ?? existing.title,
         ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        ...(nextPadding !== undefined ? { padding: nextPadding } : {}),
+        ...(nextLayout !== undefined ? { layout: nextLayout } : {}),
         style: nextStyle,
+        ...meta,
+      }
+    }
+    case 'group': {
+      if (existing.kind !== 'group') return existing
+      const nextName = changes.name === null ? undefined : changes.name !== undefined ? changes.name : existing.name
+      const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      return {
+        id: existing.id,
+        kind: 'group',
+        position: existing.position,
+        size: existing.size,
+        ...(nextName !== undefined ? { name: nextName } : {}),
+        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
         ...meta,
       }
     }
@@ -672,20 +738,41 @@ export function executeCommand(
     case 'moveEntities': {
       const moveMap = new Map<string, { position?: Point; end?: Point; delta?: Point }>()
       for (const move of command.moves) moveMap.set(move.id, move)
-      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
-      const missing = [...moveMap.keys()].find(id => !entityMap.has(id))
+      const compIndex = indexComposition(board)
+      const missing = [...moveMap.keys()].find(id => !compIndex.entityMap.has(id))
       if (missing) {
         return { ok: false, issues: [issue('missing_entity', 'moves', `Entity "${missing}" does not exist`, missing)] }
       }
-      for (const id of moveMap.keys()) {
-        if (isEffectiveLocked(id, entityMap)) {
+      const rootMoveIds = deduplicateTransformIds(compIndex, [...moveMap.keys()])
+      const boxes = buildEntityBoxLookup(board)
+      const expandedMoves = new Map<string, { position?: Point; end?: Point; delta?: Point }>()
+      for (const rootId of rootMoveIds) {
+        const move = moveMap.get(rootId)!
+        const rootEntity = compIndex.entityMap.get(rootId)!
+        if (rootEntity.kind === 'line') {
+          expandedMoves.set(rootId, move)
+          continue
+        }
+        const computedDelta = move.delta ?? (move.position
+          ? { x: move.position.x - rootEntity.position.x, y: move.position.y - rootEntity.position.y }
+          : { x: 0, y: 0 })
+        expandedMoves.set(rootId, move)
+        if (isCompositionParent(rootEntity) && (computedDelta.x || computedDelta.y)) {
+          for (const descId of compositionDescendants(compIndex, rootId)) {
+            if (!expandedMoves.has(descId)) {
+              expandedMoves.set(descId, { delta: computedDelta })
+            }
+          }
+        }
+      }
+      for (const id of expandedMoves.keys()) {
+        if (isEffectiveLocked(id, compIndex.entityMap)) {
           return { ok: false, issues: [issue('locked', 'moves', `Entity "${id}" is locked`, id)] }
         }
       }
-      const boxes = buildEntityBoxLookup(board)
       const movedIds: string[] = []
       const entities = board.entities.map((entity): VisualEntity => {
-        const move = moveMap.get(entity.id)
+        const move = expandedMoves.get(entity.id)
         if (!move) return entity
         if (entity.kind === 'line') {
           const baseStart = resolveEndpointPoint(entity.start, id => boxes.get(id))
@@ -720,7 +807,8 @@ export function executeCommand(
         return { ...entity, position: targetPos }
       })
       if (!movedIds.length) return commitState(state, board, undefined, context, [])
-      return commitState(state, { ...board, entities }, undefined, context, movedIds)
+      const reconciled = reconcileGroupBounds({ ...board, entities })
+      return commitState(state, reconciled, undefined, context, movedIds)
     }
 
     case 'resizeEntity': {
@@ -755,7 +843,7 @@ export function executeCommand(
       }
       const entities = [...board.entities]
       entities[index] = { ...existing, position: nextPos, size: clampedSize }
-      return commitState(state, { ...board, entities }, undefined, context, [existing.id])
+      return commitState(state, reconcileGroupBounds({ ...board, entities }), undefined, context, [existing.id])
     }
 
     case 'deleteEntities': {
@@ -766,10 +854,12 @@ export function executeCommand(
         return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${missing}" does not exist`, missing)] }
       }
       const graph = hierarchy(board)
+      const compIndex = indexComposition(board)
       const deletedEntities = new Set(command.ids)
       if (command.mode === 'subtree') {
         for (const id of command.ids) {
           for (const desc of graph.descendants(id)) deletedEntities.add(desc)
+          for (const desc of compositionDescendants(compIndex, id)) deletedEntities.add(desc)
         }
       }
       for (const id of deletedEntities) {
@@ -1073,7 +1163,7 @@ export function executeCommand(
       }
       if (command.parentId !== undefined) {
         const parent = entityMap.get(command.parentId)
-        if (!parent || parent.kind !== 'container') {
+        if (!parent || !isCompositionParent(parent)) {
           return { ok: false, issues: [issue('unknown_parent', 'parentId', `Invalid composition parent "${command.parentId}"`, command.parentId)] }
         }
       }
@@ -1732,6 +1822,399 @@ export function executeCommand(
       )
     }
 
+    case 'groupEntities': {
+      const compIndex = indexComposition(board)
+      const uniqueInput = [...new Set(command.ids)]
+      const missing = uniqueInput.find(id => !compIndex.entityMap.has(id))
+      if (missing) {
+        return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${missing}" does not exist`, missing)] }
+      }
+      const used = collectUsedIds(board)
+      if (command.id && used.has(command.id)) {
+        return { ok: false, issues: [issue('duplicate_id', 'id', `Duplicate ID "${command.id}"`, command.id)] }
+      }
+      const units = deduplicateTransformIds(compIndex, uniqueInput)
+      for (const id of units) {
+        if (isEffectiveLocked(id, compIndex.entityMap)) {
+          return { ok: false, issues: [issue('locked', 'ids', `Entity "${id}" is locked`, id)] }
+        }
+      }
+      let targetParentId = command.parentId
+      if (targetParentId !== undefined) {
+        const targetParent = compIndex.entityMap.get(targetParentId)
+        if (!targetParent || !isCompositionParent(targetParent)) {
+          return { ok: false, issues: [issue('unknown_parent', 'parentId', `Invalid composition parent "${targetParentId}"`, targetParentId)] }
+        }
+        if (isEffectiveLocked(targetParentId, compIndex.entityMap)) {
+          return { ok: false, issues: [issue('locked', 'parentId', `Target composition "${targetParentId}" is locked`, targetParentId)] }
+        }
+        if (units.some(id => id === targetParentId || isCompositionAncestor(compIndex, id, targetParentId!))) {
+          return { ok: false, issues: [issue('hierarchy_cycle', 'parentId', 'Grouping would create a composition cycle', targetParentId)] }
+        }
+      } else {
+        const commonParents = new Set(units.map(id => compIndex.parentById.get(id)))
+        if (commonParents.size === 1) {
+          targetParentId = [...commonParents][0]
+        }
+      }
+      const groupId = command.id ?? allocateUniqueId(used, context.nextId)
+      const unitSet = new Set(units)
+      const placeholderGroup: GroupEntity = {
+        id: groupId,
+        kind: 'group',
+        position: { x: 0, y: 0 },
+        size: { width: 16, height: 16 },
+        ...(command.name !== undefined ? { name: command.name } : {}),
+        ...(targetParentId !== undefined ? { parentId: targetParentId } : {}),
+      }
+      const updatedEntities = board.entities.map(entity =>
+        unitSet.has(entity.id) ? { ...entity, parentId: groupId } : entity,
+      )
+      const earliestIdx = updatedEntities.findIndex(e => unitSet.has(e.id))
+      const entitiesWithGroup = [...updatedEntities]
+      entitiesWithGroup.splice(earliestIdx < 0 ? entitiesWithGroup.length : earliestIdx, 0, placeholderGroup)
+      const nextBoard = reconcileGroupBounds({ ...board, entities: entitiesWithGroup })
+      const finalBounds = computeGroupBounds(nextBoard, groupId)
+      const boxedEntities = finalBounds
+        ? nextBoard.entities.map(e => e.id === groupId ? { ...e, ...finalBounds } : e)
+        : nextBoard.entities
+      return commitState(state, { ...nextBoard, entities: boxedEntities }, undefined, context, [groupId, ...units], [groupId])
+    }
+
+    case 'ungroupEntity': {
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const group = entityMap.get(command.id)
+      if (!group) {
+        return { ok: false, issues: [issue('missing_entity', 'id', `Group "${command.id}" does not exist`, command.id)] }
+      }
+      if (group.kind !== 'group') {
+        return { ok: false, issues: [issue('invalid_precondition', 'id', `Entity "${command.id}" is "${group.kind}", not "group"`, command.id)] }
+      }
+      if (isEffectiveLocked(group.id, entityMap)) {
+        return { ok: false, issues: [issue('locked', 'id', `Group "${command.id}" is locked`, command.id)] }
+      }
+      const affected = [group.id]
+      const entities = board.entities.flatMap(entity => {
+        if (entity.id === group.id) return []
+        if (entity.parentId !== group.id) return [entity]
+        affected.push(entity.id)
+        const next = { ...entity }
+        if (group.parentId !== undefined) next.parentId = group.parentId
+        else delete next.parentId
+        return [next]
+      })
+      const connections = board.connections.map(edge => {
+        if (edge.parentId !== group.id) return edge
+        affected.push(edge.id)
+        const next = { ...edge }
+        if (group.parentId !== undefined) next.parentId = group.parentId
+        else delete next.parentId
+        return next
+      })
+      const nextBoard = reconcileGroupBounds({
+        ...board,
+        entities,
+        connections,
+        openNotes: board.openNotes.filter(id => id !== group.id),
+      })
+      return commitState(state, nextBoard, undefined, context, affected)
+    }
+
+    case 'setCompositionParent': {
+      const compIndex = indexComposition(board)
+      const uniqueInput = [...new Set(command.ids)]
+      for (const id of uniqueInput) {
+        const conn = compIndex.connectionMap.get(id)
+        if (!compIndex.entityMap.has(id) && !conn) {
+          return { ok: false, issues: [issue('missing_entity', 'ids', `Item "${id}" does not exist`, id)] }
+        }
+        if (conn && conn.kind === 'hierarchy') {
+          return { ok: false, issues: [issue('invalid_precondition', 'ids', 'Hierarchy connections cannot belong to visual compositions', id)] }
+        }
+        if (isEffectiveLocked(id, compIndex.entityMap, compIndex.connectionMap)) {
+          return { ok: false, issues: [issue('locked', 'ids', `Item "${id}" is locked`, id)] }
+        }
+      }
+      if (command.parentId !== null) {
+        const targetParent = compIndex.entityMap.get(command.parentId)
+        if (!targetParent || !isCompositionParent(targetParent)) {
+          return { ok: false, issues: [issue('unknown_parent', 'parentId', `Invalid composition parent "${command.parentId}"`, command.parentId)] }
+        }
+        if (isEffectiveLocked(command.parentId, compIndex.entityMap)) {
+          return { ok: false, issues: [issue('locked', 'parentId', `Target parent "${command.parentId}" is locked`, command.parentId)] }
+        }
+        for (const id of uniqueInput) {
+          if (id === command.parentId || isCompositionAncestor(compIndex, id, command.parentId)) {
+            return { ok: false, issues: [issue('hierarchy_cycle', 'parentId', `Reparenting "${id}" under "${command.parentId}" creates a cycle`, id)] }
+          }
+        }
+      }
+      const idSet = new Set(uniqueInput)
+      const affected: string[] = []
+      const entities = board.entities.map(entity => {
+        if (!idSet.has(entity.id)) return entity
+        const curParent = entity.parentId ?? null
+        if (curParent === command.parentId) return entity
+        affected.push(entity.id)
+        const next = { ...entity }
+        if (command.parentId !== null) next.parentId = command.parentId
+        else delete next.parentId
+        return next
+      })
+      const connections = board.connections.map(edge => {
+        if (!idSet.has(edge.id)) return edge
+        const curParent = edge.parentId ?? null
+        if (curParent === command.parentId) return edge
+        affected.push(edge.id)
+        const next = { ...edge }
+        if (command.parentId !== null) next.parentId = command.parentId
+        else delete next.parentId
+        return next
+      })
+      if (!affected.length) return commitState(state, board, undefined, context, [])
+      return commitState(state, reconcileGroupBounds({ ...board, entities, connections }), undefined, context, affected)
+    }
+
+    case 'setCompositionFlags': {
+      if (command.locked === undefined && command.hidden === undefined) {
+        return commitState(state, board, undefined, context, [])
+      }
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const connMap = new Map(board.connections.map(edge => [edge.id, edge]))
+      for (const id of command.ids) {
+        const conn = connMap.get(id)
+        if (!entityMap.has(id) && !conn) {
+          return { ok: false, issues: [issue('missing_entity', 'ids', `Item "${id}" does not exist`, id)] }
+        }
+        if (conn && conn.kind === 'hierarchy') {
+          return { ok: false, issues: [issue('invalid_precondition', 'ids', 'Hierarchy connections do not support composition lock/hide flags', id)] }
+        }
+      }
+      const idSet = new Set(command.ids)
+      const affected: string[] = []
+      const applyFlags = <T extends { id: string; locked?: boolean; hidden?: boolean }>(item: T): T => {
+        if (!idSet.has(item.id)) return item
+        const next = { ...item }
+        let changed = false
+        if (command.locked !== undefined && Boolean(item.locked) !== command.locked) {
+          if (command.locked) next.locked = true
+          else delete next.locked
+          changed = true
+        }
+        if (command.hidden !== undefined && Boolean(item.hidden) !== command.hidden) {
+          if (command.hidden) next.hidden = true
+          else delete next.hidden
+          changed = true
+        }
+        if (!changed) return item
+        affected.push(item.id)
+        return next
+      }
+      const entities = board.entities.map(applyFlags)
+      const connections = board.connections.map(applyFlags)
+      if (!affected.length) return commitState(state, board, undefined, context, [])
+      return commitState(state, { ...board, entities, connections }, undefined, context, affected)
+    }
+
+    case 'reorderEntities': {
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const bandOf = (entity: VisualEntity): 'back' | 'edge' | 'front' =>
+        entity.kind === 'container' || entity.kind === 'group' ? 'back' : entity.kind === 'line' ? 'edge' : 'front'
+      let band: 'back' | 'edge' | 'front' | undefined
+      for (const id of command.ids) {
+        const entity = entityMap.get(id)
+        if (!entity) {
+          return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${id}" does not exist`, id)] }
+        }
+        if (isEffectiveLocked(id, entityMap)) {
+          return { ok: false, issues: [issue('locked', 'ids', `Entity "${id}" is locked`, id)] }
+        }
+        const itemBand = bandOf(entity)
+        if (itemBand === 'edge') {
+          return { ok: false, issues: [issue('invalid_precondition', 'ids', 'Connectors share the SVG connector band and do not support layer reordering', id)] }
+        }
+        if (!band) band = itemBand
+        else if (band !== itemBand) {
+          return { ok: false, issues: [issue('invalid_precondition', 'ids', 'Cannot reorder containers/groups across foreground entity band boundary', id)] }
+        }
+      }
+      const selected = new Set(command.ids)
+      const bandIndices: number[] = []
+      const bandItems: VisualEntity[] = []
+      board.entities.forEach((entity, idx) => {
+        if (bandOf(entity) === band) {
+          bandIndices.push(idx)
+          bandItems.push(entity)
+        }
+      })
+      const nextBand = [...bandItems]
+      if (command.action === 'bring-to-front') {
+        const stay = nextBand.filter(e => !selected.has(e.id))
+        const move = nextBand.filter(e => selected.has(e.id))
+        nextBand.splice(0, nextBand.length, ...stay, ...move)
+      } else if (command.action === 'send-to-back') {
+        const move = nextBand.filter(e => selected.has(e.id))
+        const stay = nextBand.filter(e => !selected.has(e.id))
+        nextBand.splice(0, nextBand.length, ...move, ...stay)
+      } else if (command.action === 'bring-forward') {
+        for (let i = nextBand.length - 2; i >= 0; i--) {
+          if (selected.has(nextBand[i].id) && !selected.has(nextBand[i + 1].id)) {
+            ;[nextBand[i], nextBand[i + 1]] = [nextBand[i + 1], nextBand[i]]
+          }
+        }
+      } else {
+        for (let i = 1; i < nextBand.length; i++) {
+          if (selected.has(nextBand[i].id) && !selected.has(nextBand[i - 1].id)) {
+            ;[nextBand[i - 1], nextBand[i]] = [nextBand[i], nextBand[i - 1]]
+          }
+        }
+      }
+      const unchanged = nextBand.every((item, i) => item === bandItems[i])
+      if (unchanged) return commitState(state, board, undefined, context, [])
+      const entities = [...board.entities]
+      bandIndices.forEach((idx, i) => { entities[idx] = nextBand[i] })
+      return commitState(state, { ...board, entities }, undefined, context, [...selected])
+    }
+
+    case 'alignEntities': {
+      const compIndex = indexComposition(board)
+      for (const id of command.ids) {
+        if (!compIndex.entityMap.has(id)) {
+          return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${id}" does not exist`, id)] }
+        }
+      }
+      const units = deduplicateTransformIds(compIndex, [...new Set(command.ids)])
+        .filter(id => compIndex.entityMap.get(id)?.kind !== 'line')
+      if (units.length < 2) {
+        return { ok: false, issues: [issue('invalid_precondition', 'ids', 'Align requires at least two positioned units', command.ids[0])] }
+      }
+      for (const id of units) {
+        if (isEffectiveLocked(id, compIndex.entityMap)) {
+          return { ok: false, issues: [issue('locked', 'ids', `Entity "${id}" is locked`, id)] }
+        }
+      }
+      const boxes = units.map(id => ({ id, box: getEntityBounds(compIndex.entityMap.get(id)!) }))
+      const minX = Math.min(...boxes.map(b => b.box.x))
+      const maxX = Math.max(...boxes.map(b => b.box.x + b.box.width))
+      const minY = Math.min(...boxes.map(b => b.box.y))
+      const maxY = Math.max(...boxes.map(b => b.box.y + b.box.height))
+      const midX = (minX + maxX) / 2
+      const midY = (minY + maxY) / 2
+      const moves = boxes.map(({ id, box }) => {
+        let dx = 0
+        let dy = 0
+        if (command.alignment === 'left') dx = minX - box.x
+        else if (command.alignment === 'center') dx = midX - (box.x + box.width / 2)
+        else if (command.alignment === 'right') dx = maxX - (box.x + box.width)
+        else if (command.alignment === 'top') dy = minY - box.y
+        else if (command.alignment === 'middle') dy = midY - (box.y + box.height / 2)
+        else dy = maxY - (box.y + box.height)
+        return { id, delta: { x: Math.round(dx * 100) / 100, y: Math.round(dy * 100) / 100 } }
+      })
+      return executeCommand(state, { type: 'moveEntities', moves }, context)
+    }
+
+    case 'distributeEntities': {
+      const compIndex = indexComposition(board)
+      for (const id of command.ids) {
+        if (!compIndex.entityMap.has(id)) {
+          return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${id}" does not exist`, id)] }
+        }
+      }
+      const units = deduplicateTransformIds(compIndex, [...new Set(command.ids)])
+        .filter(id => compIndex.entityMap.get(id)?.kind !== 'line')
+      if (units.length < 3) {
+        return { ok: false, issues: [issue('invalid_precondition', 'ids', 'Distribute requires at least three positioned units', command.ids[0])] }
+      }
+      for (const id of units) {
+        if (isEffectiveLocked(id, compIndex.entityMap)) {
+          return { ok: false, issues: [issue('locked', 'ids', `Entity "${id}" is locked`, id)] }
+        }
+      }
+      const items = units.map(id => ({ id, box: getEntityBounds(compIndex.entityMap.get(id)!) }))
+      const horiz = command.axis === 'horizontal'
+      items.sort((a, b) => horiz ? (a.box.x - b.box.x) : (a.box.y - b.box.y))
+      const first = items[0].box
+      const last = items[items.length - 1].box
+      const span = horiz ? (last.x + last.width - first.x) : (last.y + last.height - first.y)
+      const totalSize = items.reduce((sum, item) => sum + (horiz ? item.box.width : item.box.height), 0)
+      const gap = (span - totalSize) / (items.length - 1)
+      let cursor = (horiz ? first.x : first.y)
+      const moves: Array<{ id: string; delta: Point }> = []
+      for (const item of items) {
+        const curStart = horiz ? item.box.x : item.box.y
+        const diff = Math.round((cursor - curStart) * 100) / 100
+        if (diff !== 0) {
+          moves.push({ id: item.id, delta: horiz ? { x: diff, y: 0 } : { x: 0, y: diff } })
+        }
+        cursor += (horiz ? item.box.width : item.box.height) + gap
+      }
+      if (!moves.length) return commitState(state, board, undefined, context, [])
+      return executeCommand(state, { type: 'moveEntities', moves }, context)
+    }
+
+    case 'matchEntitySize': {
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const uniqueIdsList = [...new Set(command.ids)]
+      for (const id of uniqueIdsList) {
+        const entity = entityMap.get(id)
+        if (!entity) {
+          return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${id}" does not exist`, id)] }
+        }
+        if (isEffectiveLocked(id, entityMap)) {
+          return { ok: false, issues: [issue('locked', 'ids', `Entity "${id}" is locked`, id)] }
+        }
+      }
+      const resizable = uniqueIdsList
+        .map(id => entityMap.get(id)!)
+        .filter((e): e is Extract<VisualEntity, { kind: 'shape' | 'text' | 'sticky' | 'icon' | 'container' }> => isResizableEntity(e))
+      if (resizable.length < 2) {
+        return { ok: false, issues: [issue('invalid_precondition', 'ids', 'Match size requires at least two resizable entities', command.ids[0])] }
+      }
+      const refSize = resizable[0].size
+      const changed = new Map<string, VisualEntity>()
+      for (const target of resizable.slice(1)) {
+        const raw = {
+          width: command.dimension === 'height' ? target.size.width : refSize.width,
+          height: command.dimension === 'width' ? target.size.height : refSize.height,
+        }
+        const nextSize = clampResize(target.kind, raw, getEntityCapabilities(target).aspectLocked)
+        if (nextSize.width !== target.size.width || nextSize.height !== target.size.height) {
+          changed.set(target.id, { ...target, size: nextSize })
+        }
+      }
+      if (!changed.size) return commitState(state, board, undefined, context, [])
+      const entities = board.entities.map(e => changed.get(e.id) ?? e)
+      return commitState(state, reconcileGroupBounds({ ...board, entities }), undefined, context, [...changed.keys()])
+    }
+
+    case 'fitContainer': {
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const container = entityMap.get(command.id)
+      if (!container) {
+        return { ok: false, issues: [issue('missing_entity', 'id', `Container "${command.id}" does not exist`, command.id)] }
+      }
+      if (container.kind !== 'container') {
+        return { ok: false, issues: [issue('invalid_precondition', 'id', `Entity "${command.id}" is not a container`, command.id)] }
+      }
+      if (isEffectiveLocked(container.id, entityMap)) {
+        return { ok: false, issues: [issue('locked', 'id', `Container "${command.id}" is locked`, command.id)] }
+      }
+      const nextBounds = fitContainerToDescendants(
+        board,
+        container.id,
+        command.padding ?? container.padding ?? DEFAULT_CONTAINER_PADDING,
+      )
+      if (!nextBounds) return commitState(state, board, undefined, context, [])
+      if (samePoint(container.position, nextBounds.position) &&
+          container.size.width === nextBounds.size.width &&
+          container.size.height === nextBounds.size.height) {
+        return commitState(state, board, undefined, context, [])
+      }
+      const entities = board.entities.map(e => e.id === container.id ? { ...container, ...nextBounds } : e)
+      return commitState(state, reconcileGroupBounds({ ...board, entities }), undefined, context, [container.id])
+    }
+
     case 'applyLayoutPositions': {
       if (!command.positions.length) return commitState(state, board, undefined, context, [])
       const posMap = new Map<string, Point>()
@@ -1746,6 +2229,7 @@ export function executeCommand(
       const entities = board.entities.map((entity): VisualEntity => {
         const next = posMap.get(entity.id)
         if (!next) return entity
+        if (isEffectiveLocked(entity.id, entityMap)) return entity
         if (entity.kind === 'line') {
           const curStart = resolveEndpointPoint(entity.start, id => boxes.get(id))
           const dx = next.x - curStart.x
@@ -1767,7 +2251,7 @@ export function executeCommand(
         return { ...entity, position: next }
       })
       if (!movedIds.length) return commitState(state, board, undefined, context, [])
-      return commitState(state, { ...board, entities }, undefined, context, movedIds)
+      return commitState(state, reconcileGroupBounds({ ...board, entities }), undefined, context, movedIds)
     }
 
     case 'pasteFragment': {

@@ -59,7 +59,8 @@
               "line",
               "freehand",
               "icon",
-              "container"
+              "container",
+              "group"
             ]
           },
           "title": {

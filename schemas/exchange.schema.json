@@ -2403,6 +2403,60 @@
                     ],
                     "additionalProperties": false
                   },
+                  "padding": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 160
+                  },
+                  "layout": {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "free",
+                          "hierarchy",
+                          "layered",
+                          "grid",
+                          "linear-horizontal",
+                          "linear-vertical"
+                        ]
+                      },
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "RIGHT",
+                          "LEFT",
+                          "DOWN",
+                          "UP"
+                        ]
+                      },
+                      "spacing": {
+                        "type": "number",
+                        "minimum": 12,
+                        "maximum": 400
+                      },
+                      "levels": {
+                        "type": "number",
+                        "minimum": 40,
+                        "maximum": 600
+                      },
+                      "columns": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 24
+                      },
+                      "padding": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 160
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
                   "style": {
                     "type": "object",
                     "properties": {
@@ -2455,6 +2509,74 @@
                   "kind",
                   "id",
                   "title"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "group"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "position": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "size": {
+                    "type": "object",
+                    "properties": {
+                      "width": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "height": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "width",
+                      "height"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
                 ],
                 "additionalProperties": false
               },

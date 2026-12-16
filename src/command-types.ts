@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   anchorSpecSchema,
+  compositionLayoutPreferencesSchema,
   connectionLabelSchema,
   connectionSchema,
   connectionSemanticsSchema,
@@ -96,7 +97,14 @@ export const entityPatchSchema = z.discriminatedUnion('kind', [
     kind: z.literal('container'),
     title: z.string().optional(),
     notes: z.string().nullable().optional(),
+    padding: z.number().finite().min(0).max(160).nullable().optional(),
+    layout: compositionLayoutPreferencesSchema.nullable().optional(),
     style: containerStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('group'),
+    name: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
   }).strict(),
 ])
 
@@ -309,6 +317,62 @@ export const setNoteOpenCommandSchema = z.object({
   open: z.boolean(),
 }).strict()
 
+export const fitContainerCommandSchema = z.object({
+  type: z.literal('fitContainer'),
+  id: z.string().min(1),
+  padding: z.number().finite().min(0).max(160).optional(),
+}).strict()
+
+export const groupEntitiesCommandSchema = z.object({
+  type: z.literal('groupEntities'),
+  ids: z.array(z.string().min(1)).min(1),
+  id: z.string().min(1).optional(),
+  name: z.string().optional(),
+  parentId: z.string().min(1).optional(),
+}).strict()
+
+export const ungroupEntityCommandSchema = z.object({
+  type: z.literal('ungroupEntity'),
+  id: z.string().min(1),
+}).strict()
+
+export const setCompositionParentCommandSchema = z.object({
+  type: z.literal('setCompositionParent'),
+  ids: z.array(z.string().min(1)).min(1),
+  parentId: z.string().min(1).nullable(),
+}).strict()
+
+export const setCompositionFlagsCommandSchema = z.object({
+  type: z.literal('setCompositionFlags'),
+  ids: z.array(z.string().min(1)).min(1),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+}).strict()
+
+export const reorderEntitiesCommandSchema = z.object({
+  type: z.literal('reorderEntities'),
+  ids: z.array(z.string().min(1)).min(1),
+  action: z.enum(['bring-forward', 'send-backward', 'bring-to-front', 'send-to-back']),
+}).strict()
+
+export const alignEntitiesCommandSchema = z.object({
+  type: z.literal('alignEntities'),
+  ids: z.array(z.string().min(1)).min(2),
+  alignment: z.enum(['left', 'center', 'right', 'top', 'middle', 'bottom']),
+}).strict()
+
+export const distributeEntitiesCommandSchema = z.object({
+  type: z.literal('distributeEntities'),
+  ids: z.array(z.string().min(1)).min(3),
+  axis: z.enum(['horizontal', 'vertical']),
+}).strict()
+
+export const matchEntitySizeCommandSchema = z.object({
+  type: z.literal('matchEntitySize'),
+  ids: z.array(z.string().min(1)).min(2),
+  dimension: z.enum(['width', 'height', 'both']),
+}).strict()
+
 export const applyLayoutPositionsCommandSchema = z.object({
   type: z.literal('applyLayoutPositions'),
   positions: z.array(z.object({ id: z.string().min(1), position: pointSchema }).strict()),
@@ -369,6 +433,15 @@ export const documentCommandSchema = z.discriminatedUnion('type', [
   deleteStrokesCommandSchema,
   setCollapsedCommandSchema,
   setNoteOpenCommandSchema,
+  groupEntitiesCommandSchema,
+  ungroupEntityCommandSchema,
+  setCompositionParentCommandSchema,
+  setCompositionFlagsCommandSchema,
+  reorderEntitiesCommandSchema,
+  alignEntitiesCommandSchema,
+  distributeEntitiesCommandSchema,
+  matchEntitySizeCommandSchema,
+  fitContainerCommandSchema,
   applyLayoutPositionsCommandSchema,
   pasteFragmentCommandSchema,
   renameDocumentCommandSchema,

@@ -184,7 +184,15 @@ function diffEntityFields(
       const curr = next as typeof prev
       if (prev.title !== curr.title) recordField('title', prev.title, curr.title)
       if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
+      if (prev.padding !== curr.padding) recordField('padding', prev.padding ?? null, curr.padding ?? null)
+      if (!canonicalDeepEqual(prev.layout, curr.layout)) recordField('layout', prev.layout ?? null, curr.layout ?? null)
       if (!canonicalDeepEqual(prev.style, curr.style)) recordField('style', prev.style, curr.style)
+      break
+    }
+    case 'group': {
+      const curr = next as typeof prev
+      if (prev.name !== curr.name) recordField('name', prev.name ?? null, curr.name ?? null)
+      if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
       break
     }
   }
