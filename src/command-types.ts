@@ -315,6 +315,8 @@ export type TransactionCommitResult =
     }
   | { ok: false; issues: CommandIssue[] }
 
+export const MAX_PATCH_OPERATIONS = 10_000
+
 export const defaultCommandContext: CommandExecutionContext = {
   actor: 'human',
   now: () => new Date().toISOString(),

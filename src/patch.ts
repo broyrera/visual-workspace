@@ -5,11 +5,15 @@ import {
   type DocumentSnapshot,
 } from './domain.ts'
 import {
-  defaultCommandContext, geometryPatchSchema, partialLinkStyleSchema, toneSchema,
+  defaultCommandContext, geometryPatchSchema, MAX_PATCH_OPERATIONS, partialLinkStyleSchema, toneSchema,
   type CommandExecutionContext, type CommandIssue, type DocumentCommand,
   type PrepareTransactionResult,
 } from './command-types.ts'
 import { prepareTransaction } from './transactions.ts'
+
+export const MAX_PATCH_BYTES = MAX_DOCUMENT_BYTES
+export const MAX_PATCH_NESTING_DEPTH = 64
+export { MAX_PATCH_OPERATIONS }
 
 export const patchOperationSchema = z.discriminatedUnion('op', [
   z.object({
@@ -39,7 +43,7 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
   }).strict(),
   z.object({
     op: z.literal('nodes.move'),
-    moves: z.array(z.object({ id: z.string().min(1), position: pointSchema }).strict()).min(1),
+    moves: z.array(z.object({ id: z.string().min(1), position: pointSchema }).strict()).min(1).max(MAX_PATCH_OPERATIONS),
   }).strict(),
   z.object({
     op: z.literal('node.delete'),
@@ -48,7 +52,7 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
   }).strict(),
   z.object({
     op: z.literal('nodes.delete'),
-    ids: z.array(z.string().min(1)).min(1),
+    ids: z.array(z.string().min(1)).min(1).max(MAX_PATCH_OPERATIONS),
     mode: z.enum(['keep-children', 'subtree']),
   }).strict(),
   z.object({
@@ -126,7 +130,7 @@ export const patchSchema = z.object({
   baseMetadata: z.object({
     title: z.string().min(1).optional(),
   }).strict().optional(),
-  operations: z.array(patchOperationSchema).min(1),
+  operations: z.array(patchOperationSchema).min(1).max(MAX_PATCH_OPERATIONS),
 }).strict()
 
 export type PatchOperation = z.infer<typeof patchOperationSchema>
@@ -196,20 +200,78 @@ function toCommand(operation: PatchOperation): DocumentCommand {
   }
 }
 
+const utf8Encoder = new TextEncoder()
+
+function exceedsObjectResourceLimit(
+  input: unknown,
+  byteLimit: number,
+  depthLimit: number,
+): { exceeded: boolean; reason?: string } {
+  const stack: Array<{ value: unknown; depth: number; exiting?: object }> = [{ value: input, depth: 0 }]
+  const activeAncestors = new Set<object>()
+  let bytes = 0
+
+  while (stack.length) {
+    const item = stack.pop()!
+    if (item.exiting) {
+      activeAncestors.delete(item.exiting)
+      continue
+    }
+    if (item.depth > depthLimit) {
+      return { exceeded: true, reason: `Patch nesting depth exceeds maximum (${depthLimit})` }
+    }
+    const v = item.value
+    if (v === null || v === undefined || typeof v === 'boolean') {
+      bytes += 5
+    } else if (typeof v === 'number') {
+      bytes += 16
+    } else if (typeof v === 'string') {
+      bytes += 2 + utf8Encoder.encode(v).byteLength
+    } else if (typeof v === 'object') {
+      if (activeAncestors.has(v)) {
+        return { exceeded: true, reason: 'Patch payload contains cyclic object references' }
+      }
+      activeAncestors.add(v)
+      stack.push({ value: undefined, depth: item.depth, exiting: v })
+      if (Array.isArray(v)) {
+        bytes += 2 + v.length
+        for (let i = v.length - 1; i >= 0; i--) {
+          stack.push({ value: v[i], depth: item.depth + 1 })
+        }
+      } else {
+        const obj = v as Record<string, unknown>
+        const keys = Object.keys(obj)
+        bytes += 2 + keys.length * 2
+        for (let i = keys.length - 1; i >= 0; i--) {
+          const key = keys[i]
+          bytes += 2 + utf8Encoder.encode(key).byteLength
+          stack.push({ value: obj[key], depth: item.depth + 1 })
+        }
+      }
+    } else {
+      return { exceeded: true, reason: 'Patch payload contains non-JSON values' }
+    }
+    if (bytes > byteLimit) {
+      return { exceeded: true, reason: `Patch object (${bytes} estimated JSON bytes) exceeds maximum allowed size (${byteLimit} bytes)` }
+    }
+  }
+  return { exceeded: false }
+}
+
 export function compilePatch(
   rawInput: string | unknown,
   activeDocumentId: string,
 ): { ok: true; patch: DocumentPatch; commands: DocumentCommand[] } | { ok: false; issues: CommandIssue[] } {
   let parsedJson: unknown = rawInput
   if (typeof rawInput === 'string') {
-    const byteLength = new TextEncoder().encode(rawInput).byteLength
-    if (byteLength > MAX_DOCUMENT_BYTES) {
+    const byteLength = utf8Encoder.encode(rawInput).byteLength
+    if (byteLength > MAX_PATCH_BYTES) {
       return {
         ok: false,
         issues: [{
           code: 'too_large',
           path: 'root',
-          message: `Patch payload (${byteLength} bytes) exceeds maximum allowed size (${MAX_DOCUMENT_BYTES} bytes)`,
+          message: `Patch payload (${byteLength} bytes) exceeds maximum allowed size (${MAX_PATCH_BYTES} bytes)`,
         }],
       }
     }
@@ -222,6 +284,18 @@ export function compilePatch(
           code: 'invalid_json',
           path: 'root',
           message: error instanceof Error ? error.message : 'Invalid JSON',
+        }],
+      }
+    }
+  } else {
+    const limitCheck = exceedsObjectResourceLimit(rawInput, MAX_PATCH_BYTES, MAX_PATCH_NESTING_DEPTH)
+    if (limitCheck.exceeded) {
+      return {
+        ok: false,
+        issues: [{
+          code: 'too_large',
+          path: 'root',
+          message: limitCheck.reason ?? `Patch object exceeds maximum allowed size (${MAX_PATCH_BYTES} bytes)`,
         }],
       }
     }
@@ -244,6 +318,45 @@ export function compilePatch(
     return {
       ok: false,
       issues: [{ code: 'unsupported_version', path: 'version', message: `Unsupported patch version: ${String(raw.version)}` }],
+    }
+  }
+  if (Array.isArray(raw.operations)) {
+    if (raw.operations.length > MAX_PATCH_OPERATIONS) {
+      return {
+        ok: false,
+        issues: [{
+          code: 'too_large',
+          path: 'operations',
+          message: `Patch operation count (${raw.operations.length}) exceeds maximum allowed (${MAX_PATCH_OPERATIONS})`,
+        }],
+      }
+    }
+    for (let i = 0; i < raw.operations.length; i++) {
+      const op = raw.operations[i] as Record<string, unknown> | null
+      if (op && typeof op === 'object') {
+        if (Array.isArray(op.moves) && op.moves.length > MAX_PATCH_OPERATIONS) {
+          return {
+            ok: false,
+            issues: [{
+              code: 'too_large',
+              path: `operations[${i}].moves`,
+              operationIndex: i,
+              message: `Batch move count (${op.moves.length}) exceeds maximum allowed (${MAX_PATCH_OPERATIONS})`,
+            }],
+          }
+        }
+        if (Array.isArray(op.ids) && op.ids.length > MAX_PATCH_OPERATIONS) {
+          return {
+            ok: false,
+            issues: [{
+              code: 'too_large',
+              path: `operations[${i}].ids`,
+              operationIndex: i,
+              message: `Batch delete ID count (${op.ids.length}) exceeds maximum allowed (${MAX_PATCH_OPERATIONS})`,
+            }],
+          }
+        }
+      }
     }
   }
 

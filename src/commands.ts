@@ -126,6 +126,10 @@ function issue(
   return { code, path, ...(entityId !== undefined ? { entityId } : {}), message }
 }
 
+function uniqueIds(...ids: Array<string | undefined>): string[] {
+  return [...new Set(ids.filter((id): id is string => Boolean(id)))]
+}
+
 function collectUsedIds(board: Board) {
   const used = new Set<string>()
   for (const node of board.nodes) used.add(node.id)
@@ -379,7 +383,14 @@ export function executeCommand(
       const linkId = command.parent !== null ? (old?.id ?? command.linkId ?? allocateUniqueId(used, context.nextId)) : undefined
       const nextBoard = reparent(board, command.id, command.parent ?? undefined, linkId)
       const createdIds = !old && linkId ? [linkId] : []
-      return commitState(state, nextBoard, undefined, context, [command.id, ...(linkId ? [linkId] : old ? [old.id] : [])], createdIds)
+      return commitState(
+        state,
+        nextBoard,
+        undefined,
+        context,
+        uniqueIds(command.id, linkId, old?.id, old?.source, command.parent ?? undefined),
+        createdIds,
+      )
     }
 
     case 'reorderChild': {
@@ -387,9 +398,10 @@ export function executeCommand(
       if (!nodeSet.has(command.id)) {
         return { ok: false, issues: [issue('missing_entity', 'id', `Node "${command.id}" does not exist`, command.id)] }
       }
+      const hierarchyEdge = board.connections.find(edge => edge.kind === 'hierarchy' && edge.target === command.id)
       const nextBoard = reorderSibling(board, command.id, command.direction)
       if (nextBoard === board) return commitState(state, board, undefined, context, [])
-      return commitState(state, nextBoard, undefined, context, [command.id])
+      return commitState(state, nextBoard, undefined, context, uniqueIds(command.id, hierarchyEdge?.id, hierarchyEdge?.source))
     }
 
     case 'createConnection': {
@@ -459,7 +471,13 @@ export function executeCommand(
         category: nextCategory,
         style: nextStyle,
       }
-      return commitState(state, { ...board, connections }, undefined, context, [existing.id])
+      return commitState(
+        state,
+        { ...board, connections },
+        undefined,
+        context,
+        uniqueIds(existing.id, existing.source, existing.target),
+      )
     }
 
     case 'reconnectConnection': {
@@ -495,7 +513,13 @@ export function executeCommand(
       }
       const connections = [...board.connections]
       connections[index] = { ...existing, source: nextSource, target: nextTarget }
-      return commitState(state, { ...board, connections }, undefined, context, [existing.id, nextSource, nextTarget])
+      return commitState(
+        state,
+        { ...board, connections },
+        undefined,
+        context,
+        uniqueIds(existing.id, existing.source, existing.target, nextSource, nextTarget),
+      )
     }
 
     case 'reverseConnection': {
@@ -525,7 +549,13 @@ export function executeCommand(
           },
         } : {}),
       }
-      return commitState(state, { ...board, connections }, undefined, context, [existing.id])
+      return commitState(
+        state,
+        { ...board, connections },
+        undefined,
+        context,
+        uniqueIds(existing.id, existing.source, existing.target),
+      )
     }
 
     case 'setConnectionGeometry': {
@@ -560,7 +590,13 @@ export function executeCommand(
             return copy
           })()
         : { ...existing, geometry: nextGeometry }
-      return commitState(state, { ...board, connections }, undefined, context, [existing.id])
+      return commitState(
+        state,
+        { ...board, connections },
+        undefined,
+        context,
+        uniqueIds(existing.id, existing.source, existing.target),
+      )
     }
 
     case 'deleteConnections': {
@@ -570,9 +606,16 @@ export function executeCommand(
       if (missing) {
         return { ok: false, issues: [issue('missing_entity', 'ids', `Connection "${missing}" does not exist`, missing)] }
       }
+      const affected = new Set<string>(idSet)
+      for (const edge of board.connections) {
+        if (idSet.has(edge.id)) {
+          affected.add(edge.source)
+          affected.add(edge.target)
+        }
+      }
       const connections = board.connections.filter(edge => !idSet.has(edge.id))
       const openNotes = board.openNotes.filter(id => !idSet.has(id))
-      return commitState(state, { ...board, connections, openNotes }, undefined, context, [...idSet])
+      return commitState(state, { ...board, connections, openNotes }, undefined, context, [...affected])
     }
 
     case 'createStroke': {
@@ -638,7 +681,7 @@ export function executeCommand(
       const openNotes = command.open
         ? [...board.openNotes, command.id]
         : board.openNotes.filter(id => id !== command.id)
-      return commitState(state, { ...board, openNotes }, undefined, context, [command.id])
+      return commitState(state, { ...board, openNotes }, undefined, context, uniqueIds(command.id, edge.source, edge.target))
     }
 
     case 'applyLayoutPositions': {
@@ -683,11 +726,21 @@ export function executeCommand(
     case 'replaceDocument': {
       const valid = validateBoard(command.state.board, { prefix: 'state.board' })
       if (!valid.ok) return { ok: false, issues: valid.issues }
+      const nextMetadata = { ...command.state.metadata }
       return {
         ok: true,
-        nextState: { board: valid.board, metadata: command.state.metadata },
-        affectedIds: [command.state.metadata.id, ...valid.board.nodes.map(n => n.id)],
-        createdIds: valid.board.nodes.map(n => n.id),
+        nextState: { board: valid.board, metadata: nextMetadata },
+        affectedIds: uniqueIds(
+          nextMetadata.id,
+          ...valid.board.nodes.map(n => n.id),
+          ...valid.board.connections.map(e => e.id),
+          ...valid.board.strokes.map(s => s.id),
+        ),
+        createdIds: [
+          ...valid.board.nodes.map(n => n.id),
+          ...valid.board.connections.map(e => e.id),
+          ...valid.board.strokes.map(s => s.id),
+        ],
       }
     }
 

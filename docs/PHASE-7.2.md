@@ -67,7 +67,7 @@ Future MCP tools will integrate directly with the React-free domain boundary:
 
 ## Verification and Benchmarks
 
-- `npm run typecheck`, `npm run lint`, `npm run schemas:check`, `npm test` (37 unit tests), `npm run build`, and `npm run test:browser` (33 Chromium Playwright tests, including `tests/patch.spec.ts`) all passed.
+- `npm run typecheck`, `npm run lint`, `npm run schemas:check`, `npm test` (42 unit tests), `npm run build`, and `npm run test:browser` (33 Chromium Playwright tests, including `tests/patch.spec.ts`) all passed.
 - Transaction benchmark ([benchmarks/transactions.mjs](file:///home/broy/temp/learning/visual-workspace/benchmarks/transactions.mjs), seed `410`):
 
 | Metric | 100 / 30 | 1,000 / 300 | 5,000 / 1,500 |
@@ -83,6 +83,16 @@ Future MCP tools will integrate directly with the React-free domain boundary:
 - Production browser benchmark ([benchmarks/production.mjs](file:///home/broy/temp/learning/visual-workspace/benchmarks/production.mjs) against `vite preview` + headless Chromium `1440×900`, 1 trial):
   - **100 / 30**: `ready 289.9 ms`, `dom 539`, `nodes 34`, `selectToFrame 28.6 ms`, `focusToFrame 28.6 ms`, `drag frameP95 16.8 ms`.
   - **1,000 / 300**: `ready 387.5 ms`, `dom 756`, `nodes 50`, `edges 81`, `minimap 4`, `selectToFrame 30.1 ms`, `focusToFrame 31.5 ms`, `drag frameP95 16.8 ms`.
+
+## Final Transaction Integrity Fixes
+
+Following merge to `main`, a targeted integrity pass resolved five edge cases before Phase 5.1:
+
+1. **Detached Deep-Frozen Previews ([src/transactions.ts](file:///home/broy/temp/learning/visual-workspace/src/transactions.ts))**: `computeTransactionDiff()` now returns a detached recursive clone frozen bottom-up (`cloneAndFreeze`), preventing external preview consumers from mutating live or candidate entity objects (`position`, `style`, `geometry`, arrays), and `prepareTransaction()` detaches `nextViewport`.
+2. **Authoritative No-op Detection ([src/transactions.ts](file:///home/broy/temp/learning/visual-workspace/src/transactions.ts), [src/editor-state.ts](file:///home/broy/temp/learning/visual-workspace/src/editor-state.ts))**: `diff.isNoOp` and `dispatchTransaction()` no longer rely solely on summary diff arrays; both perform generic `canonicalDeepEqual` structural equality across canonical `Board` and relevant `DocumentMetadata` fields (catching stroke `points`, connection `kind`, array ordering, metadata changes, and future entity fields without per-frame hashing), while `computeTransactionDiff` also tracks stroke `points` and connection `kind`.
+3. **Mandatory Replacement Backup ([src/transactions.ts](file:///home/broy/temp/learning/visual-workspace/src/transactions.ts), [src/editor-state.ts](file:///home/broy/temp/learning/visual-workspace/src/editor-state.ts))**: `prepareTransaction()` derives `requiresBackup` directly from any `replaceDocument` command regardless of caller flags, and synchronous `dispatchCommand()` / `dispatchTransaction()` reject `replaceDocument` so callers cannot bypass recovery backup.
+4. **Relationship Region Reporting ([src/commands.ts](file:///home/broy/temp/learning/visual-workspace/src/commands.ts), [src/transactions.ts](file:///home/broy/temp/learning/visual-workspace/src/transactions.ts))**: Connection mutations (`updateConnection`, `reconnectConnection`, `reverseConnection`, `setConnectionGeometry`, `deleteConnections`, `setNoteOpen`, `reparentNode`, `reorderChild`) include relevant endpoint and parent IDs in `affectedIds`, and `computeTransactionDiff()` feeds surviving endpoints of added/modified/deleted connections into `affectedSubtrees`.
+5. **Patch Resource Limits ([src/patch.ts](file:///home/broy/temp/learning/visual-workspace/src/patch.ts), [schemas/patch.schema.json](file:///home/broy/temp/learning/visual-workspace/schemas/patch.schema.json))**: Enforces `MAX_PATCH_BYTES` (10 MiB), `MAX_PATCH_NESTING_DEPTH` (64), cyclic-object rejection (preserving non-cyclic DAG reuse), and `MAX_PATCH_OPERATIONS` (10,000 ops/batch items) on both serialized JSON strings and already-parsed object inputs as well as direct `prepareTransaction` / `dispatchTransaction` requests.
 
 ## Known Limitations
 

@@ -1,6 +1,7 @@
 import { computeBoardFingerprint, hierarchy, validateBoard, type Board, type DocumentMetadata, type DocumentSnapshot, type Link, type Point, type Viewport } from './domain.ts'
 import { executeCommand } from './commands.ts'
 import {
+  MAX_PATCH_OPERATIONS,
   defaultCommandContext,
   type CommandExecutionContext, type DocumentCommand,
   type InteractionKind, type PreparedTransaction, type PrepareTransactionResult,
@@ -28,8 +29,49 @@ function samePoint(a?: Point, b?: Point) {
   return a === b || (!!a && !!b && a.x === b.x && a.y === b.y)
 }
 
-function sameJson(a: unknown, b: unknown) {
-  return a === b || JSON.stringify(a) === JSON.stringify(b)
+export function canonicalDeepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return (a === 0 && b === 0) || Object.is(a, b)
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      if (!canonicalDeepEqual(a[i], b[i])) return false
+    }
+    return true
+  }
+  const objA = a as Record<string, unknown>
+  const objB = b as Record<string, unknown>
+  const keysA = Object.keys(objA).filter(k => objA[k] !== undefined)
+  const keysB = Object.keys(objB).filter(k => objB[k] !== undefined)
+  if (keysA.length !== keysB.length) return false
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false
+    if (!canonicalDeepEqual(objA[key], objB[key])) return false
+  }
+  return true
+}
+
+function cloneAndFreeze<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(item => cloneAndFreeze(item))) as unknown as T
+  }
+  const src = value as Record<string, unknown>
+  const copy: Record<string, unknown> = {}
+  for (const key of Object.keys(src)) {
+    const entry = src[key]
+    if (entry !== undefined) {
+      Object.defineProperty(copy, key, {
+        value: cloneAndFreeze(entry),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return Object.freeze(copy) as T
 }
 
 export function computeTransactionDiff(
@@ -117,11 +159,16 @@ export function computeTransactionDiff(
     const prev = beforeLinks.get(edge.id)
     if (!prev) {
       addedConnections.push({ id: edge.id, kind: edge.kind, source: edge.source, target: edge.target, title: edge.title })
+      if (afterNodes.has(edge.source)) touchedNodeIds.add(edge.source)
+      if (afterNodes.has(edge.target)) touchedNodeIds.add(edge.target)
       continue
     }
     const changedFields: string[] = []
     const beforeFields: Record<string, unknown> = {}
     const afterFields: Record<string, unknown> = {}
+    if (prev.kind !== edge.kind) {
+      changedFields.push('kind'); beforeFields.kind = prev.kind; afterFields.kind = edge.kind
+    }
     if (prev.source !== edge.source) {
       changedFields.push('source'); beforeFields.source = prev.source; afterFields.source = edge.source
     }
@@ -137,10 +184,10 @@ export function computeTransactionDiff(
     if (prev.category !== edge.category) {
       changedFields.push('category'); beforeFields.category = prev.category; afterFields.category = edge.category
     }
-    if (!sameJson(prev.style, edge.style)) {
+    if (!canonicalDeepEqual(prev.style, edge.style)) {
       changedFields.push('style'); beforeFields.style = prev.style; afterFields.style = edge.style
     }
-    if (!sameJson(prev.geometry, edge.geometry)) {
+    if (!canonicalDeepEqual(prev.geometry, edge.geometry)) {
       changedFields.push('geometry'); beforeFields.geometry = prev.geometry ?? null; afterFields.geometry = edge.geometry ?? null
     }
     if (beforeOpenNotes.has(edge.id) !== afterOpenNotes.has(edge.id)) {
@@ -148,12 +195,17 @@ export function computeTransactionDiff(
     }
     if (changedFields.length) {
       modifiedConnections.push({ id: edge.id, kind: edge.kind, title: edge.title, changedFields, before: beforeFields, after: afterFields })
+      for (const nodeId of [prev.source, prev.target, edge.source, edge.target]) {
+        if (afterNodes.has(nodeId)) touchedNodeIds.add(nodeId)
+      }
     }
   }
 
   for (const prev of before.board.connections) {
     if (!afterLinks.has(prev.id)) {
       deletedConnections.push({ id: prev.id, kind: prev.kind, source: prev.source, target: prev.target, title: prev.title })
+      if (afterNodes.has(prev.source)) touchedNodeIds.add(prev.source)
+      if (afterNodes.has(prev.target)) touchedNodeIds.add(prev.target)
     }
   }
 
@@ -166,7 +218,7 @@ export function computeTransactionDiff(
   for (const stroke of after.board.strokes) {
     const prev = beforeStrokes.get(stroke.id)
     if (!prev) addedStrokes.push(stroke.id)
-    else if (!samePoint(prev.position, stroke.position) || prev.width !== stroke.width || prev.height !== stroke.height) {
+    else if (!canonicalDeepEqual(prev, stroke)) {
       modifiedStrokes.push(stroke.id)
     }
   }
@@ -222,26 +274,16 @@ export function computeTransactionDiff(
     }
   }
 
-  const siblingOrderChanged =
-    before.board.connections.length === after.board.connections.length &&
-    before.board.connections.some((edge, index) => edge.id !== after.board.connections[index]?.id)
+  const hasReplace = commands.some(cmd => cmd.type === 'replaceDocument')
+  const sameBoard = canonicalDeepEqual(before.board, after.board)
+  const sameMetadata = hasReplace
+    ? canonicalDeepEqual(before.metadata, after.metadata)
+    : (before.metadata.id === after.metadata.id &&
+       before.metadata.title === after.metadata.title &&
+       before.metadata.createdAt === after.metadata.createdAt)
+  const isNoOp = sameBoard && sameMetadata
 
-  const isNoOp =
-    !addedNodes.length &&
-    !modifiedNodes.length &&
-    !deletedNodes.length &&
-    !reparentedNodes.length &&
-    !addedConnections.length &&
-    !modifiedConnections.length &&
-    !deletedConnections.length &&
-    !addedStrokes.length &&
-    !modifiedStrokes.length &&
-    !deletedStrokes.length &&
-    !metadataChanges &&
-    !siblingOrderChanged &&
-    before.metadata.id === after.metadata.id
-
-  return {
+  return cloneAndFreeze({
     isNoOp,
     addedNodes,
     modifiedNodes,
@@ -256,7 +298,7 @@ export function computeTransactionDiff(
     ...(metadataChanges ? { metadataChanges } : {}),
     affectedSubtrees: [...subtreeRoots],
     destructiveOperations,
-  }
+  })
 }
 
 export async function prepareTransaction(
@@ -264,6 +306,17 @@ export async function prepareTransaction(
   request: TransactionRequest,
   context: CommandExecutionContext = { ...defaultCommandContext, actor: request.actor },
 ): Promise<PrepareTransactionResult> {
+  if (request.commands.length > MAX_PATCH_OPERATIONS) {
+    return {
+      ok: false,
+      issues: [{
+        code: 'too_large',
+        path: 'commands',
+        message: `Transaction command count (${request.commands.length}) exceeds maximum allowed (${MAX_PATCH_OPERATIONS})`,
+      }],
+    }
+  }
+
   if (request.baseMetadataTitle !== undefined && snapshot.metadata.title !== request.baseMetadataTitle) {
     return {
       ok: false,
@@ -312,8 +365,9 @@ export async function prepareTransaction(
   if (!finalValidation.ok) {
     return { ok: false, issues: finalValidation.issues }
   }
-  const validatedState = { board: finalValidation.board, metadata: candidate.metadata }
+  const validatedState = { board: finalValidation.board, metadata: { ...candidate.metadata } }
   const diff = computeTransactionDiff(baseState, validatedState, request.commands)
+  const requiresBackup = request.commands.some(cmd => cmd.type === 'replaceDocument') || !!request.requiresBackup
 
   const handle: PreparedTransaction = Object.freeze({
     handleId: context.nextId(),
@@ -321,18 +375,18 @@ export async function prepareTransaction(
     baseDocumentId: snapshot.metadata.id,
     baseEditorRevision: snapshot.editorRevision,
     ...(request.baseFingerprint !== undefined ? { baseFingerprint: request.baseFingerprint } : {}),
-    requiresBackup: !!request.requiresBackup,
+    requiresBackup,
     commandCount: request.commands.length,
     affectedIds: Object.freeze([...affectedSet]) as string[],
     createdIds: Object.freeze([...createdSet]) as string[],
-    diff: Object.freeze(diff),
+    diff,
     warnings: Object.freeze([...(request.warnings ?? [])]) as string[],
   })
 
   preparedRegistry.set(handle, {
     candidateState: validatedState,
-    nextViewport: request.nextViewport,
-    requiresBackup: !!request.requiresBackup,
+    nextViewport: request.nextViewport ? { ...request.nextViewport } : undefined,
+    requiresBackup,
     consumed: false,
   })
 
