@@ -22,10 +22,11 @@ test('hover actions, direct parent connection, node color and child labels', asy
   await page.getByLabel('Node title').fill('Later branch')
   await page.getByRole('button', { name: 'Create node' }).click()
   const before = await graph()
-  const node = before.nodes.find(node => node.title === 'New branch')!
+  const mindmaps = (b: typeof before) => b.entities.filter(e => e.kind === 'mindmap')
+  const node = mindmaps(before).find(item => item.title === 'New branch')!
   const siblings = before.connections.filter(link => link.kind === 'hierarchy' && link.source === 'workspace').map(link => link.target)
   expect(siblings.slice(-3)).toEqual(['Earlier branch', 'New branch', 'Later branch'].map(title =>
-    before.nodes.find(node => node.title === title)!.id))
+    mindmaps(before).find(item => item.title === title)!.id))
   await card('New branch').hover()
   const grip = page.getByRole('button', { name: 'Change parent of New branch' })
   const start = (await grip.boundingBox())!, target = (await card('Local data').boundingBox())!
@@ -37,7 +38,7 @@ test('hover actions, direct parent connection, node color and child labels', asy
   const moved = await graph()
   const edge = moved.connections.find(link => link.kind === 'hierarchy' && link.target === node.id)!
   expect(edge.source).toBe('storage')
-  expect(moved.nodes.find(item => item.id === node.id)?.position).toEqual(node.position)
+  expect(moved.entities.find(item => item.id === node.id)?.position).toEqual(node.position)
 
   await page.locator(`.hierarchy-label[data-relation="${edge.id}"]`).click()
   await page.getByLabel('Label', { exact: true }).fill('Research notes')
@@ -49,9 +50,9 @@ test('hover actions, direct parent connection, node color and child labels', asy
   await page.getByRole('button', { name: 'Save color' }).click()
   await expect(card('New branch')).toHaveCSS('--accent', '#ab735f')
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  expect((await graph()).nodes.find(item => item.id === node.id)?.color).toBeUndefined()
+  expect(mindmaps(await graph()).find(item => item.id === node.id)?.color).toBeUndefined()
   await page.getByRole('button', { name: 'Redo', exact: true }).click()
-  expect((await graph()).nodes.find(item => item.id === node.id)?.color).toBe('#ab735f')
+  expect(mindmaps(await graph()).find(item => item.id === node.id)?.color).toBe('#ab735f')
   await page.reload()
   await expect(card('New branch')).toHaveCSS('--accent', '#ab735f')
   await expect(page.getByRole('button', { name: 'Edit child link label: Research notes' })).toBeVisible()

@@ -29,11 +29,17 @@ test('focus includes both link directions and excludes neighbors of neighbors', 
 })
 
 test('validated storage round trip preserves collapse, notes, strokes and viewport', () => {
-  const board = { ...seed, collapsed: ['canvas'], openNotes: ['model-schema'], strokes: [
-    { id: 'ink', position: { x: -13, y: 38 }, points: [{ x: 4, y: 4 }], width: 8, height: 8 },
-  ] }
+  const board = {
+    ...seed,
+    collapsed: ['canvas'],
+    openNotes: ['model-schema'],
+    entities: [
+      ...seed.entities,
+      { id: 'ink', kind: 'freehand' as const, position: { x: -13, y: 38 }, size: { width: 8, height: 8 }, points: [{ x: 4, y: 4 }] },
+    ],
+  }
   assert.deepEqual(decode(JSON.stringify({ board, viewport })), { board, viewport })
-  assert.throws(() => decode(JSON.stringify({ board: { ...board, version: 3 }, viewport })))
+  assert.throws(() => decode(JSON.stringify({ board: { ...board, version: 4 }, viewport })))
 })
 
 test('rejects structural cycles and multiple parents', () => {

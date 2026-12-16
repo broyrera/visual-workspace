@@ -8,16 +8,18 @@ import { seed } from './seed.ts'
 
 test('indexes a deep chain iteratively and restores proxy endpoints after reparent and expansion', () => {
   const count = 8000
-  const nodes = Array.from({ length: count }, (_, index) => ({ ...seed.nodes[0], id: 'chain-' + index }))
-  const connections = nodes.slice(1, -1).map((node, index) => ({
-    ...seed.connections[0], id: 'tree-' + index, source: nodes[index].id, target: node.id,
+  const entities = Array.from({ length: count }, (_, index) => ({ ...seed.entities[0], id: 'chain-' + index }))
+  const connections = entities.slice(1, -1).map((node, index) => ({
+    ...seed.connections[0], id: 'tree-' + index, source: entities[index].id, target: node.id,
   }))
-  const leaf = nodes[count - 2].id
-  const detachedRoot = nodes.at(-1)!.id
+  const leaf = entities[count - 2].id
+  const detachedRoot = entities.at(-1)!.id
   const relation = makeLink(leaf, detachedRoot, 'relation')
   connections.push(relation)
-  const board = decode(JSON.stringify({ board: { ...seed, nodes, connections, collapsed: ['chain-2'] },
-    viewport: { x: 0, y: 0, zoom: 1 } })).board
+  const board = decode(JSON.stringify({
+    board: { ...seed, entities, connections, collapsed: ['chain-2'] },
+    viewport: { x: 0, y: 0, zoom: 1 },
+  })).board
   const index = hierarchy(board)
   assert.equal(index.totals.get('chain-0'), count - 2)
   assert.equal(index.representative(leaf), 'chain-2')

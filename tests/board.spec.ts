@@ -29,7 +29,8 @@ test('shared board interactions survive reload', async ({ page }) => {
   await expect(page.locator('.edge-note')).toHaveCount(0)
   await page.getByLabel('Title', { exact: true }).fill('Stored as')
   await page.getByLabel('Pattern').selectOption('dotted')
-  await page.getByLabel('Arrows').selectOption('both')
+  await page.getByLabel('Start marker').selectOption('filled-arrow')
+  await page.getByLabel('End marker').selectOption('filled-arrow')
   await page.getByRole('button', { name: 'Notes', exact: true }).click()
   await expect(page.getByLabel('Note in Markdown')).toHaveValue(/board schema/)
   await page.getByLabel('Note in Markdown').fill('A **shared** board.')
@@ -53,7 +54,7 @@ test('shared board interactions survive reload', async ({ page }) => {
     await page.mouse.up()
     const after = await readStorage()
     expect(after.viewport).toEqual(before.viewport)
-    const stroke = after.board.strokes.at(-1)!
+    const stroke = after.board.entities.filter(e => e.kind === 'freehand').at(-1)!
     expect(stroke.position.x + stroke.points[0].x).toBeCloseTo((x - canvas.x - before.viewport.x) / before.viewport.zoom)
     expect(stroke.position.y + stroke.points[0].y).toBeCloseTo((y - canvas.y - before.viewport.y) / before.viewport.zoom)
     await page.getByRole('button', { name: 'Select', exact: true }).click()
@@ -65,8 +66,8 @@ test('shared board interactions survive reload', async ({ page }) => {
   await page.mouse.down()
   await page.mouse.move(box.x + 81, box.y + 30, { steps: 6 })
   await page.mouse.up()
-  expect((await readStorage()).board.nodes.find(node => node.id === 'storage')?.position)
-    .not.toEqual(beforeDrag.board.nodes.find(node => node.id === 'storage')?.position)
+  expect((await readStorage()).board.entities.find(node => node.id === 'storage')?.position)
+    .not.toEqual(beforeDrag.board.entities.find(node => node.id === 'storage')?.position)
 
   const ink = page.locator('.ink').first()
   const inkBox = (await ink.boundingBox())!
@@ -75,7 +76,8 @@ test('shared board interactions survive reload', async ({ page }) => {
   await page.mouse.down()
   await page.mouse.move(inkBox.x + inkBox.width / 2 + 32, inkBox.y + inkBox.height / 2 + 20, { steps: 6 })
   await page.mouse.up()
-  expect((await readStorage()).board.strokes[0].position).not.toEqual(beforeInkDrag.board.strokes[0].position)
+  expect((await readStorage()).board.entities.find(e => e.kind === 'freehand')?.position)
+    .not.toEqual(beforeInkDrag.board.entities.find(e => e.kind === 'freehand')?.position)
 
   await page.getByRole('button', { name: 'Pan', exact: true }).click()
   const beforePan = await readStorage()
@@ -120,7 +122,8 @@ test('notes open explicitly for nodes and links and persist through reload', asy
   await notes.getByLabel('Note in Markdown').fill('A **node** note')
   await expect(notes.getByLabel('Note preview').locator('strong')).toHaveText('node')
   await notes.getByRole('button', { name: 'Save note' }).click()
-  expect((await savedBoard(page)).board.nodes.find(node => node.id === 'model')?.notes).toBe('A **node** note')
+  const modelEntity = (await savedBoard(page)).board.entities.find(node => node.id === 'model')
+  expect(modelEntity && 'notes' in modelEntity ? modelEntity.notes : undefined).toBe('A **node** note')
   await page.reload()
   await page.getByText('Knowledge model', { exact: true }).click()
   await page.getByRole('button', { name: 'Notes', exact: true }).click()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { seed } from './seed.ts'
-import { decode, hierarchy, project, record, undo, redo } from './domain.ts'
+import { boardMindmapNodes, decode, hierarchy, project, record, redo, undo } from './domain.ts'
 import { fragment, insertNode, makeLink, paste, remove, reparent, reorderSibling } from './commands.ts'
 import { parallelLanes, routeRelationship, waypointOffsets } from './routing.ts'
 
@@ -24,7 +24,7 @@ test('deletion preserves children when requested and undo restores the deleted t
   const kept = remove(seed, ['canvas'], 'keep-children')
   assert.equal(hierarchy(kept).parents.get('navigation'), 'workspace')
   const removed = remove(seed, ['workspace'], 'subtree')
-  assert.equal(removed.nodes.length, 3)
+  assert.equal(boardMindmapNodes(removed).length, 3)
   assert.equal(removed.connections.some(link => link.id === 'model-schema'), false)
   const transaction = record({ present: seed, past: [], future: [] }, removed)
   assert.equal(undo(transaction).present, seed)
@@ -62,17 +62,35 @@ test('manual route offsets follow moved endpoints, parallel paths separate, and 
 
 test('POC migration keeps established data and rejects unsupported versions', () => {
   const viewport = { x: 50, y: 10, zoom: 0.8 }
-  const migrated = decode(JSON.stringify({ board: { ...seed, version: 1, collapsed: ['canvas'] }, viewport }))
-  assert.deepEqual(migrated, { board: { ...seed, collapsed: ['canvas'] }, viewport })
-  assert.throws(() => decode(JSON.stringify({ board: { ...seed, version: 3 }, viewport })))
+  const legacyV1 = {
+    version: 1,
+    nodes: boardMindmapNodes(seed).map(({ id, position, title, notes, tone, color }) => ({
+      id, position, title, tone, ...(notes ? { notes } : {}), ...(color ? { color } : {}),
+    })),
+    connections: seed.connections.map(({ id, source, target, kind, title, notes, category }) => ({
+      id, source, target, kind, title, notes, category,
+      style: { pattern: 'dashed' as const, routing: 'curve' as const, color: '#b4a0ce', width: 2, arrows: 'end' as const },
+    })),
+    strokes: [],
+    collapsed: ['canvas'],
+    openNotes: [],
+  }
+  const migrated = decode(JSON.stringify({ board: legacyV1, viewport }))
+  assert.equal(migrated.board.version, 3)
+  assert.deepEqual(migrated.board.collapsed, ['canvas'])
+  assert.deepEqual(migrated.viewport, viewport)
+  assert.equal(migrated.board.entities.length, seed.entities.length)
+  assert.throws(() => decode(JSON.stringify({ board: { ...seed, version: 4 }, viewport })))
 })
 
 test('automatic routing steers a same-column relationship around intervening nodes', () => {
   const source = { x: 0, y: 0, width: 178, height: 48 }
   const target = { ...source, y: 350 }
   const obstacle = { ...source, y: 150 }
-  const route = routeRelationship({ source, target, obstacles: [obstacle], lane: 0,
-    link: makeLink('a', 'b', 'relation'), proxy: false })
+  const route = routeRelationship({
+    source, target, obstacles: [obstacle], lane: 0,
+    link: makeLink('a', 'b', 'relation'), proxy: false,
+  })
   assert.ok(route.samples.every(point => point.y < obstacle.y || point.y > obstacle.y + obstacle.height ||
     point.x < obstacle.x || point.x > obstacle.x + obstacle.width))
 })

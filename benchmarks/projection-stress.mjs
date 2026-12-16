@@ -17,7 +17,7 @@ try {
     const coldMs = performance.now() - started
     const focusStart = performance.now()
     canvasModel(board, { ...opts, focus: { kind: 'node', id: 'node-0' } }, events)
-    return { count: board.nodes.length, visible: model.nodes.length, edges: model.edges.length,
+    return { count: board.entities.length, visible: model.nodes.length, edges: model.edges.length,
       coldMs, focusMs: performance.now() - focusStart }
   }, benchmarkBoard(5000, 1500))
   console.log(JSON.stringify(result))

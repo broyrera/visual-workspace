@@ -18,7 +18,8 @@ test('a stale tab retains a recovery copy and does not overwrite the newer board
     await tab.getByRole('button', { name: 'Save name' }).click()
   }
   await rename(page, 'Newer revision')
-  expect((await savedBoard(page)).board.nodes.find(node => node.id === 'canvas')?.title).toBe('Newer revision')
+  const updatedEntity = (await savedBoard(page)).board.entities.find(node => node.id === 'canvas')
+  expect(updatedEntity && updatedEntity.kind === 'mindmap' ? updatedEntity.title : undefined).toBe('Newer revision')
   await rename(stale, 'Stale tab draft')
   await expect(stale.getByText('Conflict · draft backed up')).toBeVisible()
   const download = stale.waitForEvent('download')
@@ -27,14 +28,26 @@ test('a stale tab retains a recovery copy and does not overwrite the newer board
   const chunks = []
   for await (const chunk of stream!) chunks.push(chunk)
   const backup = JSON.parse(Buffer.concat(chunks).toString()) as { copies: { board: Board }[] }
-  expect(backup.copies[0].board.nodes.find(node => node.id === 'canvas')?.title).toBe('Stale tab draft')
+  const backedUp = backup.copies[0].board.entities.find(node => node.id === 'canvas')
+  expect(backedUp && backedUp.kind === 'mindmap' ? backedUp.title : undefined).toBe('Stale tab draft')
   await stale.reload()
   await expect(stale.getByText('Newer revision', { exact: true })).toBeVisible()
 })
 
 test('layout reports an external obstacle it cannot place around without changing either object', async ({ page }) => {
-  const board = { ...seed, strokes: [{ id: 'blocking-ink', position: { x: -10000, y: -10000 }, width: 20000, height: 20000,
-    points: [{ x: 10, y: 10 }, { x: 15, y: 15 }] }] }
+  const board: Board = {
+    ...seed,
+    entities: [
+      ...seed.entities,
+      {
+        id: 'blocking-ink',
+        kind: 'freehand',
+        position: { x: -10000, y: -10000 },
+        size: { width: 20000, height: 20000 },
+        points: [{ x: 10, y: 10 }, { x: 15, y: 15 }],
+      },
+    ],
+  }
   await installBoard(page, board, { x: 120, y: 20, zoom: 0.8 })
   await page.goto('/')
   await page.getByText('Canvas engine', { exact: true }).click({ button: 'right' })
@@ -65,7 +78,7 @@ test('a board change cancels an in-flight layout', async ({ page }) => {
     await page.getByRole('button', { name: 'Collapse Canvas engine, 2/2' }).click()
     await expect(page.getByText('Layout cancelled because the board or interaction changed')).toBeVisible()
     const after = (await savedBoard(page)).board
-    expect(after.nodes).toEqual(before.nodes)
+    expect(after.entities).toEqual(before.entities)
     expect(after.collapsed).toContain('canvas')
   } finally { release() }
 })
@@ -73,9 +86,9 @@ test('a board change cancels an in-flight layout', async ({ page }) => {
 for (const zoom of [0.25, 0.5, 1, 2]) {
   test(`label drag and Escape cancellation at ${zoom * 100}% zoom`, async ({ page }) => {
     const board: Board = {
-      ...seed, nodes: [
-        { ...seed.nodes[0], position: { x: 0, y: 0 } },
-        { ...seed.nodes[1], position: { x: 430, y: 0 } },
+      ...seed, entities: [
+        { ...seed.entities[0], position: { x: 0, y: 0 } },
+        { ...seed.entities[1], position: { x: 430, y: 0 } },
       ],
       connections: [{ ...seed.connections.at(-1)!, source: 'workspace', target: 'canvas' }],
     }
@@ -115,7 +128,7 @@ test('interrupting a node drag preserves its position and a completed drag is on
   expect((await savedBoard(page)).board).toEqual(before)
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
   await gesture(false)
-  expect((await savedBoard(page)).board.nodes).not.toEqual(before.nodes)
+  expect((await savedBoard(page)).board.entities).not.toEqual(before.entities)
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
   expect((await savedBoard(page)).board).toEqual(before)
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
@@ -141,7 +154,8 @@ test('a quota failure leaves saved data untouched and offers a download of the d
   const chunks = []
   for await (const chunk of stream!) chunks.push(chunk)
   const copy = JSON.parse(Buffer.concat(chunks).toString()) as { current: { board: Board } }
-  expect(copy.current.board.nodes.find(node => node.id === 'canvas')?.title).toBe('Unsaved draft')
+  const copiedCanvas = copy.current.board.entities.find(node => node.id === 'canvas')
+  expect(copiedCanvas && copiedCanvas.kind === 'mindmap' ? copiedCanvas.title : undefined).toBe('Unsaved draft')
   const savedTitle = await page.evaluate(() => new Promise<string>((resolve, reject) => {
     const request = indexedDB.open('visual-workspace')
     request.onerror = () => reject(request.error)
@@ -149,7 +163,7 @@ test('a quota failure leaves saved data untouched and offers a download of the d
       const db = request.result
       const read = db.transaction('boards').objectStore('boards').get('local-board')
       read.onerror = () => { db.close(); reject(read.error) }
-      read.onsuccess = () => { db.close(); resolve(read.result.board.nodes.find((node: { id: string }) => node.id === 'canvas').title) }
+      read.onsuccess = () => { db.close(); resolve(read.result.board.entities.find((node: { id: string }) => node.id === 'canvas').title) }
     }
   }))
   expect(savedTitle).toBe('Canvas engine')

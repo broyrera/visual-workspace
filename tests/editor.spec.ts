@@ -135,7 +135,7 @@ test('ELK anchors scoped layout, translates collapsed descendants, and supports 
   await page.getByRole('button', { name: 'Apply layout' }).click()
   await expect(page.getByText('Layout applied', { exact: true })).toBeVisible()
   const after = (await savedBoard(page)).board
-  const position = (board: typeof before, id: string) => board.nodes.find(node => node.id === id)!.position
+  const position = (board: typeof before, id: string) => board.entities.find(node => node.id === id)!.position
   expect(position(after, 'workspace')).toEqual(position(before, 'workspace'))
   expect(position(after, 'storage')).toEqual(position(before, 'storage'))
   expect(position(after, 'canvas')).not.toEqual(position(before, 'canvas'))
@@ -149,12 +149,24 @@ test('ELK anchors scoped layout, translates collapsed descendants, and supports 
 })
 
 test('migrates a POC board and preserves the original localStorage backup', async ({ page }) => {
-  const legacy = JSON.stringify({ board: { ...seed, version: 1, collapsed: ['canvas'], openNotes: ['model-schema'] },
-    viewport: { x: 210, y: 35, zoom: 0.85 } })
+  const legacyBoard = {
+    version: 1,
+    nodes: seed.entities.filter(e => e.kind === 'mindmap').map(({ id, position, title, tone, notes, color }) => ({
+      id, position, title, tone, ...(notes ? { notes } : {}), ...(color ? { color } : {}),
+    })),
+    connections: seed.connections.map(({ id, source, target, kind, title, notes, category }) => ({
+      id, source, target, kind, title, notes, category,
+      style: { pattern: 'dashed', routing: 'curve', color: '#b4a0ce', width: 2, arrows: 'end' },
+    })),
+    strokes: [],
+    collapsed: ['canvas'],
+    openNotes: ['model-schema'],
+  }
+  const legacy = JSON.stringify({ board: legacyBoard, viewport: { x: 210, y: 35, zoom: 0.85 } })
   await page.addInitScript(raw => localStorage.setItem('visual-workspace:poc:v1', raw), legacy)
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Expand Canvas engine, 2/2' })).toBeVisible()
-  expect((await savedBoard(page)).board.version).toBe(2)
+  expect((await savedBoard(page)).board.version).toBe(3)
   expect((await savedBoard(page)).viewport.zoom).toBe(0.85)
   expect(await page.evaluate(() => localStorage.getItem('visual-workspace:poc:v1'))).toBe(legacy)
   await page.getByRole('button', { name: 'Expand Canvas engine, 2/2' }).click()

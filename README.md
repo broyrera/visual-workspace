@@ -1,6 +1,6 @@
 # Visual Workspace
 
-A local-first editor for mindmaps, relationships, and freehand sketches on one canvas. The workspace starts with a single board named Product foundations.
+A local-first visual thinking canvas for mindmaps, general diagram shapes, text, sticky notes, lines, icons, visual containers, semantic relationships, and freehand sketches. The workspace starts with a single board named Product foundations.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. Click a branch counter to collapse or expand it. Ctrl or Command + click a node to focus its immediate neighbors. Click a relationship to edit it, or use its plus button to expand its notes. To create a relationship, choose Connect and click two nodes. Choose Draw and drag on the board for a freehand stroke. Use Select to move nodes and strokes, or Pan to move the canvas. Right-click a node, relationship, or empty canvas for editing actions. Use the Layout toolbar button to choose a scope and direction, and Import / Export in the top bar for JSON document/exchange import, incremental patch review, lossless backup export, and scoped context export.
+Open the URL printed by Vite. Click a branch counter to collapse or expand it. Ctrl or Command + click an entity to focus its immediate neighbors. Use the bottom toolbar to add shapes (rectangle, rounded rectangle, ellipse, diamond, cylinder), standalone text, sticky notes, lines/arrows, icons, visual containers (`Frame`), mindmap nodes, freehand ink (`Draw`), or semantic relationships (`Connect`). Select a primitive or relationship to customize properties, presets, start/end markers, stroke patterns, and multi-role labels in the inspector, or use corner and endpoint handles to resize directly on the canvas. Right-click items or empty canvas for context actions. Use `Layout` for scoped hierarchy layout and `Import / Export` for JSON document/exchange import, incremental patch review, lossless backup export, and scoped context export.
 
 ## Validate
 
@@ -25,4 +25,4 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use a compatible system Chromium. The app stores the board and its persistent document identity in IndexedDB for the current origin and migrates existing POC boards from localStorage. See [Roadmap](docs/ROADMAP.md), [Phase 4](docs/PHASE-4.md), [Phase 7.1](docs/PHASE-7.1.md), and [Phase 7.2](docs/PHASE-7.2.md) for editor controls, command/patch contracts, and limitations.
+Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use a compatible system Chromium. The app stores the board and its persistent document identity in IndexedDB (`Board` v3 with automatic v1/v2 migration) and migrates legacy POC boards from `localStorage`. See [Roadmap](docs/ROADMAP.md), [Phase 4](docs/PHASE-4.md), [Phase 7.1](docs/PHASE-7.1.md), [Phase 7.2](docs/PHASE-7.2.md), and [Phase 5.1](docs/PHASE-5.1.md) for editor controls, command/patch contracts, and limitations.
