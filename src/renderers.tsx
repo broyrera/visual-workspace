@@ -97,6 +97,8 @@ export type ContainerNodeData = Node<{
   size: Size
   dim: boolean
   focused: boolean
+  dropTarget?: boolean
+  activeGroup?: boolean
   resize?: ResizeHandler
 }, 'container'>
 
@@ -571,12 +573,12 @@ export function IconNode({ data, selected }: NodeProps<IconNodeData>) {
 }
 
 export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) {
-  const { entity, size, dim, focused, resize } = data
+  const { entity, size, dim, focused, dropTarget, activeGroup, resize } = data
   const { style } = entity
   const dash = strokeDashArray(style.borderPattern)
   const focusedOnly = focused && !selected
   return <div
-    className={`entity-box container-entity ${selected ? 'active' : ''} ${focusedOnly ? 'is-focused' : ''} ${dim ? 'dim' : ''}`}
+    className={`entity-box container-entity ${selected ? 'active' : ''} ${focusedOnly ? 'is-focused' : ''} ${dropTarget ? 'drop-target' : ''} ${activeGroup ? 'active-group' : ''} ${dim ? 'dim' : ''}`}
     style={{ width: size.width, height: size.height }}
   >
     <svg className="shape-svg" width={size.width} height={size.height} aria-hidden="true">
@@ -587,9 +589,9 @@ export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) 
         height={Math.max(4, size.height - style.borderWidth)}
         rx={style.cornerRadius}
         fill={style.fill}
-        fillOpacity={0.62}
-        stroke={focusedOnly ? '#7da5d4' : style.borderColor}
-        strokeWidth={focusedOnly ? style.borderWidth + 0.75 : style.borderWidth}
+        fillOpacity={dropTarget ? 0.8 : 0.62}
+        stroke={dropTarget || activeGroup ? '#7cc4a8' : focusedOnly ? '#7da5d4' : style.borderColor}
+        strokeWidth={dropTarget || focusedOnly || activeGroup ? style.borderWidth + 0.75 : style.borderWidth}
         strokeDasharray={dash}
       />
     </svg>

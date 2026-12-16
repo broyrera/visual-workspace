@@ -1,10 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  AlignHorizontalJustifyCenter,
+  AlignLeft,
+  AlignStartVertical,
   ArrowLeftRight,
   Copy,
   Crosshair,
+  FolderOpen,
   GitBranchPlus,
+  Group,
   Link2,
+  Lock,
+  Maximize2,
   MoreHorizontal,
   Palette,
   Route,
@@ -13,6 +20,8 @@ import {
   Sparkles,
   StickyNote,
   Trash2,
+  Ungroup,
+  Unlock,
   Workflow,
 } from 'lucide-react'
 import type {
@@ -107,6 +116,14 @@ export function ContextBar({
   onOpenNotes,
   onToggleInspector,
   onEditPath,
+  onGroup,
+  onUngroup,
+  onEnterGroup,
+  onAlign,
+  onDistribute,
+  onFitContainer,
+  onLayoutContainer,
+  onToggleLock,
 }: {
   selectedEntities: VisualEntity[]
   activeLink?: Link
@@ -131,6 +148,14 @@ export function ContextBar({
   onOpenNotes: (kind: 'node' | 'edge', id: string) => void
   onToggleInspector: () => void
   onEditPath?: (id: string) => void
+  onGroup?: (ids: string[]) => void
+  onUngroup?: (id: string) => void
+  onEnterGroup?: (id: string) => void
+  onAlign?: (ids: string[], alignment: 'left' | 'top') => void
+  onDistribute?: (ids: string[], axis: 'horizontal' | 'vertical') => void
+  onFitContainer?: (id: string) => void
+  onLayoutContainer?: (id: string) => void
+  onToggleLock?: (ids: string[], locked: boolean) => void
 }) {
   const [popover, setPopover] = useState<PopoverKind>(null)
   const [barDims, setBarDims] = useState({ width: 240, height: 38 })
@@ -557,6 +582,50 @@ export function ContextBar({
               <span>{single.style.pattern}</span>
             </button>
           )}
+          {single.kind === 'group' && onEnterGroup && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Enter group"
+              title="Enter group"
+              onClick={() => { setPopover(null); onEnterGroup(single.id) }}
+            >
+              <FolderOpen size={14} /><span>Enter</span>
+            </button>
+          )}
+          {single.kind === 'group' && onUngroup && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Ungroup"
+              title="Ungroup"
+              onClick={() => { setPopover(null); onUngroup(single.id) }}
+            >
+              <Ungroup size={14} /><span>Ungroup</span>
+            </button>
+          )}
+          {single.kind === 'container' && onLayoutContainer && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Auto layout container"
+              title="Auto layout container"
+              onClick={() => { setPopover(null); onLayoutContainer(single.id) }}
+            >
+              <Workflow size={14} />
+            </button>
+          )}
+          {single.kind === 'container' && onFitContainer && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Fit container to children"
+              title="Fit to children"
+              onClick={() => { setPopover(null); onFitContainer(single.id) }}
+            >
+              <Maximize2 size={14} />
+            </button>
+          )}
           {single.kind !== 'freehand' && (
             <button
               type="button"
@@ -708,9 +777,14 @@ export function ContextBar({
 
           {popover === 'more' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Selection secondary actions">
-              {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'icon' || single.kind === 'container' || single.kind === 'line') && (
+              {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'icon' || single.kind === 'container' || single.kind === 'group' || single.kind === 'line') && (
                 <button type="button" role="menuitem" onClick={() => { onOpenNotes('node', single.id); setPopover(null) }}>
                   <StickyNote size={13} /> Notes
+                </button>
+              )}
+              {onToggleLock && (
+                <button type="button" role="menuitem" onClick={() => { onToggleLock([single.id], !single.locked); setPopover(null) }}>
+                  {single.locked ? <Unlock size={13} /> : <Lock size={13} />} {single.locked ? 'Unlock' : 'Lock'}
                 </button>
               )}
               {caps?.connectable && (
@@ -718,7 +792,51 @@ export function ContextBar({
                   <Crosshair size={13} /> Focus neighbors
                 </button>
               )}
-              {single.kind !== 'freehand' && (
+              {single.kind === 'group' && onEnterGroup && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Enter group"
+              title="Enter group"
+              onClick={() => { setPopover(null); onEnterGroup(single.id) }}
+            >
+              <FolderOpen size={14} /><span>Enter</span>
+            </button>
+          )}
+          {single.kind === 'group' && onUngroup && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Ungroup"
+              title="Ungroup"
+              onClick={() => { setPopover(null); onUngroup(single.id) }}
+            >
+              <Ungroup size={14} /><span>Ungroup</span>
+            </button>
+          )}
+          {single.kind === 'container' && onLayoutContainer && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Auto layout container"
+              title="Auto layout container"
+              onClick={() => { setPopover(null); onLayoutContainer(single.id) }}
+            >
+              <Workflow size={14} />
+            </button>
+          )}
+          {single.kind === 'container' && onFitContainer && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Fit container to children"
+              title="Fit to children"
+              onClick={() => { setPopover(null); onFitContainer(single.id) }}
+            >
+              <Maximize2 size={14} />
+            </button>
+          )}
+          {single.kind !== 'freehand' && (
                 <button type="button" role="menuitem" onClick={() => { onDuplicate([single.id], false); setPopover(null) }}>
                   <Copy size={13} /> Duplicate
                 </button>
@@ -733,8 +851,52 @@ export function ContextBar({
 
       {!activeLink && multi && (
         <>
-          <span className="ctx-count">{selectedEntities.length} selected</span>
+          <span className="ctx-count">{selectedEntities.length}</span>
           <span className="divider" />
+          {onGroup && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Group selection"
+              title="Group selection"
+              onClick={() => onGroup(selectedEntities.map(e => e.id))}
+            >
+              <Group size={14} /><span>Group</span>
+            </button>
+          )}
+          {onAlign && (
+            <>
+              <button
+                type="button"
+                className="ctx-action"
+                aria-label="Align left"
+                title="Align left"
+                onClick={() => onAlign(selectedEntities.map(e => e.id), 'left')}
+              >
+                <AlignLeft size={14} />
+              </button>
+              <button
+                type="button"
+                className="ctx-action"
+                aria-label="Align top"
+                title="Align top"
+                onClick={() => onAlign(selectedEntities.map(e => e.id), 'top')}
+              >
+                <AlignStartVertical size={14} />
+              </button>
+            </>
+          )}
+          {selectedEntities.length >= 3 && onDistribute && (
+            <button
+              type="button"
+              className="ctx-action"
+              aria-label="Distribute horizontally"
+              title="Distribute horizontally"
+              onClick={() => onDistribute(selectedEntities.map(e => e.id), 'horizontal')}
+            >
+              <AlignHorizontalJustifyCenter size={14} />
+            </button>
+          )}
           <button
             type="button"
             className="ctx-action"
@@ -742,7 +904,7 @@ export function ContextBar({
             title="Duplicate (Ctrl/⌘+D)"
             onClick={() => onDuplicate(selectedEntities.map(e => e.id), true)}
           >
-            <Copy size={14} /><span>Duplicate</span>
+            <Copy size={14} />
           </button>
           <button
             type="button"
@@ -751,7 +913,7 @@ export function ContextBar({
             title="Delete"
             onClick={() => onDelete(selectedEntities.map(e => e.id))}
           >
-            <Trash2 size={14} /><span>Delete</span>
+            <Trash2 size={14} />
           </button>
         </>
       )}

@@ -21,6 +21,7 @@ import {
 import {
   AudioLines,
   CircleHelp,
+  Layers,
   LayoutGrid,
   Maximize,
   Minus,
@@ -38,10 +39,12 @@ import {
   createMetadata,
   getEntityText,
   hierarchy,
+  isCompositionParent,
   isConnectableEntity,
   isHierarchyParticipant,
   toggle,
   type Board,
+  type CompositionLayoutMode,
   type ConnectorEndpoint,
   type LineEntity,
   type Link,
@@ -51,7 +54,16 @@ import {
   type VisualEntity,
 } from './domain'
 import {
+  compositionDescendants,
+  deduplicateTransformIds,
+  findDeepestContainerAt,
+  indexComposition,
+} from './composition'
+import { computeCompositionLayout, type CompositionLayoutScope } from './composition-layout'
+import { LayersPanel } from './composition-ui'
+import {
   isEffectiveHidden,
+  isEffectiveLocked,
   lineToConnectorSnapshot,
   routeConnectorSnapshot,
 } from './connector'
@@ -79,7 +91,7 @@ type EditorDialog =
   | { kind: 'color' | 'childLabel'; id: string }
   | { kind: 'notes'; item: 'node' | 'edge'; id: string }
   | { kind: 'delete'; ids: string[] }
-  | { kind: 'layout'; scope: LayoutScope; ids: string[] }
+  | { kind: 'layout'; scope: LayoutScope | CompositionLayoutScope; mode?: CompositionLayoutMode; ids: string[] }
   | { kind: 'exchange'; tab: ExchangeTab; contextIds?: string[] }
   | { kind: 'boardTitle' }
 
@@ -333,7 +345,7 @@ function BoardView({ initial }: { initial: Initial }) {
   const [canvasModel] = useState(createCanvasProjection)
   const [editor] = useState(() => createEditor(initial.board, initial.metadata, initial.viewport))
   const {
-    history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned,
+    history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned, activeGroupId,
     beginInteraction, endInteraction, dispatchCommand, dispatchTransaction, commitPreparedTransaction, back, forward,
   } = useStore(editor)
   const set = editor.setState
@@ -377,6 +389,8 @@ function BoardView({ initial }: { initial: Initial }) {
   const [lineDraft, setLineDraft] = useState<{ ids: string[]; delta: Point } | null>(null)
   const [endpointDraft, setEndpointDraft] = useState<EndpointDraft | null>(null)
   const [endpointSnap, setEndpointSnap] = useState<AttachmentCandidate | null>(null)
+  const [showLayers, setShowLayers] = useState(false)
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null)
 
   useEffect(() => {
     if (initial.error || (previousSave.current.present === history.present && previousSave.current.viewport === viewport)) return
@@ -617,8 +631,9 @@ function BoardView({ initial }: { initial: Initial }) {
 
   const model = useMemo(() => canvasModel(board, {
     selected, focus, source: target?.id ?? source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft,
+    dropTargetId, activeGroupId,
     editingNodes: tool === 'select' && !pan && !target, sizes: sizes(),
-  }, events), [board, selected, focus, target, source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft, tool, pan, events])
+  }, events), [board, selected, focus, target, source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft, dropTargetId, activeGroupId, tool, pan, events])
 
   const { graph, active } = model
   const mindmapNodes = useMemo(() => boardMindmapNodes(board), [board])
@@ -886,6 +901,7 @@ function BoardView({ initial }: { initial: Initial }) {
     dragActive.current = false
     setDrag({})
     setDragging(false)
+    setDropTargetId(null)
     endInteraction()
   }
 
@@ -910,24 +926,97 @@ function BoardView({ initial }: { initial: Initial }) {
     }
   }, [editor])
 
-  const trackDrag: OnNodeDrag<WorkspaceNode> = (_event, node, dragged) => {
+  function resolveOuterGroupId(compIndex: ReturnType<typeof indexComposition>, id: string, currentActiveGroup: string | null) {
+    let cur = id
+    while (true) {
+      const pId = compIndex.parentById.get(cur)
+      if (!pId || pId === currentActiveGroup) break
+      const p = compIndex.entityMap.get(pId)
+      if (p?.kind !== 'group') break
+      cur = pId
+    }
+    return cur
+  }
+
+  function resolveDraggedRoots(
+    compIndex: ReturnType<typeof indexComposition>,
+    items: readonly WorkspaceNode[],
+    currentActiveGroup: string | null,
+  ) {
+    const mapped = new Map<string, Point>()
+    for (const item of items) {
+      const origItem = compIndex.entityMap.get(item.id)
+      if (!origItem || origItem.kind === 'line') continue
+      const targetRootId = resolveOuterGroupId(compIndex, item.id, currentActiveGroup)
+      if (mapped.has(targetRootId)) continue
+      if (targetRootId === item.id) {
+        mapped.set(targetRootId, item.position)
+      } else {
+        const origRoot = compIndex.entityMap.get(targetRootId)
+        if (!origRoot || origRoot.kind === 'line') continue
+        const dx = item.position.x - origItem.position.x
+        const dy = item.position.y - origItem.position.y
+        mapped.set(targetRootId, { x: origRoot.position.x + dx, y: origRoot.position.y + dy })
+      }
+    }
+    const rootIds = deduplicateTransformIds(compIndex, [...mapped.keys()])
+    return { rootIds, rootPositions: mapped }
+  }
+
+  const trackDrag: OnNodeDrag<WorkspaceNode> = (event, node, dragged) => {
     if (!dragActive.current) return
     const items = dragged.length ? dragged : [node]
-    pendingDrag.current = Object.fromEntries(items.map(item => [item.id, item.position]))
     const current = editor.getState()
+    const currentBoard = current.history.present.board
+    const compIndex = indexComposition(currentBoard)
+    const { rootIds, rootPositions } = resolveDraggedRoots(compIndex, items, current.activeGroupId)
+    const nextPending: Record<string, Point> = {}
+    for (const rootId of rootIds) {
+      const rootEntity = compIndex.entityMap.get(rootId)
+      const nextPos = rootPositions.get(rootId)
+      if (!rootEntity || !nextPos) continue
+      nextPending[rootId] = nextPos
+      if (rootEntity.kind !== 'line' && isCompositionParent(rootEntity)) {
+        const dx = nextPos.x - rootEntity.position.x
+        const dy = nextPos.y - rootEntity.position.y
+        for (const descId of compositionDescendants(compIndex, rootId)) {
+          const desc = compIndex.entityMap.get(descId)
+          if (desc && desc.kind !== 'line') {
+            nextPending[descId] = { x: desc.position.x + dx, y: desc.position.y + dy }
+          }
+        }
+      }
+    }
+    pendingDrag.current = nextPending
     const lineIds = current.selected.filter(id =>
-      current.history.present.board.entities.some(e => e.id === id && e.kind === 'line'))
+      compIndex.entityMap.get(id)?.kind === 'line')
     let lineDelta: Point | null = null
-    if (lineIds.length && items.length) {
-      const refEntity = current.history.present.board.entities.find(e => e.id === items[0].id)
-      if (refEntity && refEntity.kind !== 'line') {
-        lineDelta = { x: items[0].position.x - refEntity.position.x, y: items[0].position.y - refEntity.position.y }
+    if (lineIds.length && rootIds.length) {
+      const refEntity = compIndex.entityMap.get(rootIds[0])
+      const refNext = rootPositions.get(rootIds[0])
+      if (refEntity && refEntity.kind !== 'line' && refNext) {
+        lineDelta = { x: refNext.x - refEntity.position.x, y: refNext.y - refEntity.position.y }
+      }
+    }
+    let nextDropId: string | null = null
+    const altHeld = 'altKey' in event && Boolean(event.altKey)
+    if (!altHeld && rootIds.length === 1) {
+      const movedEntity = compIndex.entityMap.get(rootIds[0])
+      const movedPos = nextPending[rootIds[0]]
+      if (movedEntity && movedEntity.kind !== 'line' && movedEntity.kind !== 'group' && movedPos) {
+        const curSizes = sizes()
+        const movedBox = getEntityBounds({ ...movedEntity, position: movedPos }, curSizes.get(movedEntity.id))
+        const excluded = new Set<string>([movedEntity.id, ...compositionDescendants(compIndex, movedEntity.id)])
+        const center = { x: movedBox.x + movedBox.width / 2, y: movedBox.y + movedBox.height / 2 }
+        const drop = findDeepestContainerAt(center, currentBoard, curSizes, excluded)
+        if (drop && drop.id !== movedEntity.parentId) nextDropId = drop.id
       }
     }
     if (frame.current === undefined) {
       frame.current = requestAnimationFrame(() => {
         frame.current = undefined
         setDrag(pendingDrag.current)
+        setDropTargetId(nextDropId)
         if (lineDelta && lineIds.length) setLineDraft({ ids: lineIds, delta: lineDelta })
         else setLineDraft(null)
       })
@@ -949,13 +1038,16 @@ function BoardView({ initial }: { initial: Initial }) {
     }
     if (target) return
     const items = dragged.length ? dragged : [node]
-    const positions = new Map(items.map(item => [item.id, item.position]))
-    const current = editor.getState().history.present.board
+    const currentState = editor.getState()
+    const current = currentState.history.present.board
+    const compIndex = indexComposition(current)
+    const { rootIds, rootPositions } = resolveDraggedRoots(compIndex, items, currentState.activeGroupId)
     const moves: Array<{ id: string; position?: Point; end?: Point; delta?: Point }> = []
     let sharedDelta: Point | undefined
-    for (const entity of current.entities) {
-      if (entity.kind === 'line') continue
-      const next = positions.get(entity.id)
+    for (const id of rootIds) {
+      const entity = compIndex.entityMap.get(id)
+      if (!entity || entity.kind === 'line') continue
+      const next = rootPositions.get(entity.id)
       if (!next) continue
       if (next.x !== entity.position.x || next.y !== entity.position.y) {
         if (!sharedDelta) {
@@ -965,30 +1057,133 @@ function BoardView({ initial }: { initial: Initial }) {
       }
     }
     if (sharedDelta && (sharedDelta.x || sharedDelta.y)) {
-      for (const id of editor.getState().selected) {
-        const entity = current.entities.find(item => item.id === id)
-        if (entity?.kind === 'line') moves.push({ id: entity.id, delta: sharedDelta })
+      for (const id of currentState.selected) {
+        const entity = compIndex.entityMap.get(id)
+        if (entity?.kind === 'line' && !rootIds.includes(id)) moves.push({ id: entity.id, delta: sharedDelta })
       }
     }
-    if (moves.length) dispatchCommand({ type: 'moveEntities', moves })
+    const commands: DocumentCommand[] = moves.length ? [{ type: 'moveEntities', moves }] : []
+    const altHeld = 'altKey' in event && Boolean(event.altKey)
+    if (!altHeld && moves.length && rootIds.length === 1) {
+      const movedEntity = compIndex.entityMap.get(rootIds[0])
+      const nextPos = rootPositions.get(rootIds[0])
+      if (movedEntity && movedEntity.kind !== 'line' && movedEntity.kind !== 'group' && nextPos) {
+        const curSizes = sizes()
+        const movedBox = getEntityBounds({ ...movedEntity, position: nextPos }, curSizes.get(movedEntity.id))
+        const excluded = new Set<string>([movedEntity.id, ...compositionDescendants(compIndex, movedEntity.id)])
+        const center = { x: movedBox.x + movedBox.width / 2, y: movedBox.y + movedBox.height / 2 }
+        const drop = findDeepestContainerAt(center, current, curSizes, excluded)
+        const curParent = movedEntity.parentId ? compIndex.entityMap.get(movedEntity.parentId) : undefined
+        if (drop && drop.id !== movedEntity.parentId && !isEffectiveLocked(drop.id, compIndex.entityMap)) {
+          commands.push({ type: 'setCompositionParent', ids: [movedEntity.id], parentId: drop.id })
+        } else if (!drop && curParent?.kind === 'container') {
+          commands.push({ type: 'setCompositionParent', ids: [movedEntity.id], parentId: null })
+        }
+      }
+    }
+    if (commands.length === 1) dispatchCommand(commands[0])
+    else if (commands.length > 1) dispatchTransaction(commands)
   }
 
-  function openLayout(scope?: LayoutScope, ids = selectedMindmapIds) {
-    setDialog({ kind: 'layout', scope: scope ?? (ids.length === 1 ? 'subtree' : ids.length ? 'selection' : 'all'), ids })
+  function openLayout(scope?: LayoutScope | CompositionLayoutScope, ids?: string[], mode?: CompositionLayoutMode) {
+    const resolvedIds = ids ?? (selected.length ? selected : selectedMindmapIds)
+    const singleSel = resolvedIds.length === 1 ? graph.entities.get(resolvedIds[0]) : undefined
+    const inferredScope: LayoutScope | CompositionLayoutScope = scope ??
+      (singleSel?.kind === 'container'
+        ? 'container'
+        : singleSel?.kind === 'mindmap'
+          ? 'subtree'
+          : resolvedIds.length > 1
+            ? 'selection'
+            : 'all')
+    const inferredMode: CompositionLayoutMode = mode ??
+      (singleSel?.kind === 'container'
+        ? (singleSel.layout?.mode && singleSel.layout.mode !== 'free' ? singleSel.layout.mode : 'layered')
+        : selectedMindmapIds.length > 0 && selectedMindmapIds.length === resolvedIds.length
+          ? 'hierarchy'
+          : resolvedIds.length > 1
+            ? 'layered'
+            : mindmapNodes.length >= board.entities.length / 2 && mindmapNodes.length > 0
+              ? 'hierarchy'
+              : 'layered')
+    setDialog({ kind: 'layout', scope: inferredScope, mode: inferredMode, ids: resolvedIds })
   }
 
-  async function runLayout(options: LayoutOptions) {
-    if (dialog?.kind !== 'layout') return
+  async function runCompositionLayoutNow(options: {
+    mode: CompositionLayoutMode
+    scope: CompositionLayoutScope
+    containerId?: string
+    entityIds?: string[]
+    direction?: LayoutOptions['direction']
+    spacing?: number
+    levels?: number
+  }) {
     const serial = ++layoutSerial.current
     layoutTask.current?.abort()
     const controller = new AbortController()
     layoutTask.current = controller
     const snapshot = editor.getState().history.present.board
-    const ids = dialog.ids
-    setDialog(null)
     setNotice('Calculating layout…')
     try {
-      const positions = await layoutBoard(snapshot, options.scope, ids, sizes(), options.direction, options.spacing, options.levels, controller.signal)
+      const result = await computeCompositionLayout(snapshot, {
+        scope: options.scope,
+        mode: options.mode,
+        containerId: options.containerId,
+        entityIds: options.entityIds,
+        direction: options.direction,
+        spacing: options.spacing,
+        levels: options.levels,
+        sizes: sizes(),
+        signal: controller.signal,
+      })
+      if (serial !== layoutSerial.current || snapshot !== editor.getState().history.present.board) {
+        if (serial === layoutSerial.current) setNotice('Layout skipped because the board changed')
+        return
+      }
+      layoutTask.current = null
+      if (!result.commands.length) {
+        setNotice(result.warnings[0] ?? 'No visible unlocked entities in this scope')
+        return
+      }
+      if (result.commands.length === 1) dispatchCommand(result.commands[0])
+      else dispatchTransaction(result.commands)
+      setNotice(result.warnings.length ? result.warnings[0] : 'Layout applied')
+    } catch (error) {
+      if (serial === layoutSerial.current) {
+        setNotice(controller.signal.aborted
+          ? 'Layout cancelled because the board or interaction changed'
+          : error instanceof Error ? error.message : 'Could not calculate layout')
+      }
+    } finally {
+      if (layoutTask.current === controller) layoutTask.current = null
+    }
+  }
+
+  async function runLayout(options: LayoutOptions) {
+    if (dialog?.kind !== 'layout') return
+    const ids = dialog.ids
+    setDialog(null)
+    if (options.mode !== 'hierarchy' || options.scope === 'container') {
+      await runCompositionLayoutNow({
+        mode: options.mode,
+        scope: options.scope === 'container' ? 'container' : options.scope === 'selection' ? 'selection' : 'all',
+        containerId: options.scope === 'container' ? ids[0] : undefined,
+        entityIds: ids,
+        direction: options.direction,
+        spacing: options.spacing,
+        levels: options.levels,
+      })
+      return
+    }
+    const serial = ++layoutSerial.current
+    layoutTask.current?.abort()
+    const controller = new AbortController()
+    layoutTask.current = controller
+    const snapshot = editor.getState().history.present.board
+    setNotice('Calculating layout…')
+    try {
+      const hierScope: LayoutScope = options.scope === 'root' || options.scope === 'subtree' || options.scope === 'selection' ? options.scope : 'all'
+      const positions = await layoutBoard(snapshot, hierScope, ids.filter(id => graph.nodes.has(id)), sizes(), options.direction, options.spacing, options.levels, controller.signal)
       if (serial !== layoutSerial.current || snapshot !== editor.getState().history.present.board) {
         if (serial === layoutSerial.current) setNotice('Layout skipped because the board changed')
         return
@@ -1008,22 +1203,41 @@ function BoardView({ initial }: { initial: Initial }) {
     }
   }
 
-  function align(ids: string[]) {
-    const resolveBox = (id: string) => model.boxes.get(id) ?? model.connectableBoxes.get(id)
-    const first = graph.entities.get(ids[0])
-    if (!first) return
-    const x = first.kind === 'line' ? getEntityBounds(first, undefined, resolveBox).x : first.position.x
-    const moves: Array<{ id: string; position?: Point; delta?: Point }> = []
-    for (const entity of board.entities) {
-      if (!ids.includes(entity.id)) continue
-      if (entity.kind === 'line') {
-        const box = getEntityBounds(entity, undefined, resolveBox)
-        if (box.x !== x) moves.push({ id: entity.id, delta: { x: x - box.x, y: 0 } })
-      } else if (entity.position.x !== x) {
-        moves.push({ id: entity.id, position: { x, y: entity.position.y } })
-      }
+  function align(ids: string[], alignment: 'left' | 'top' = 'left') {
+    dispatchCommand({ type: 'alignEntities', ids, alignment })
+  }
+
+  function groupSelection(ids: string[]) {
+    if (ids.length < 2) return
+    const groupId = crypto.randomUUID()
+    const res = dispatchCommand({ type: 'groupEntities', id: groupId, ids })
+    if (res.ok) set({ selected: [groupId], focus: null, inspector: false })
+  }
+
+  function ungroupTarget(id: string) {
+    const compIndex = indexComposition(editor.getState().history.present.board)
+    const members = [...(compIndex.childrenByParent.get(id) ?? [])]
+    const res = dispatchCommand({ type: 'ungroupEntity', id })
+    if (res.ok) {
+      set({
+        selected: members,
+        activeGroupId: activeGroupId === id ? null : activeGroupId,
+        focus: null,
+        inspector: false,
+      })
     }
-    if (moves.length) dispatchCommand({ type: 'moveEntities', moves })
+  }
+
+  function enterGroup(id: string | null) {
+    set({ activeGroupId: id, selected: [], focus: null, inspector: false })
+  }
+
+  function parentOptionsFor(entityId: string) {
+    const compIndex = indexComposition(board)
+    const descendants = new Set(compositionDescendants(compIndex, entityId))
+    return board.entities
+      .filter(candidate => isCompositionParent(candidate) && candidate.id !== entityId && !descendants.has(candidate.id))
+      .map(candidate => ({ id: candidate.id, label: getEntityText(candidate) }))
   }
 
   function editPath(id: string) {
@@ -1221,6 +1435,7 @@ function BoardView({ initial }: { initial: Initial }) {
       case 'cancel':
         if (dragActive.current) { resetDrag(); clear(); return true }
         if (layoutTask.current) { layoutTask.current.abort(); return true }
+        if (activeGroupId) { enterGroup(null); return true }
         if (!focus && !source && !target && !routing && !selected.length && !help && !inspector && tool === 'select') return false
         clear(); setHelp(false); if (tool !== 'select') set({ tool: 'select' }); return true
     }
@@ -1266,6 +1481,9 @@ function BoardView({ initial }: { initial: Initial }) {
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
+        <button type="button" className="topbar-btn" aria-expanded={showLayers} onClick={() => setShowLayers(v => !v)}>
+          <Layers size={13} /> Layers
+        </button>
         <button type="button" className="topbar-btn" onClick={() => setDialog({ kind: 'exchange', tab: 'export' })}>Import / Export</button>
         <button className="icon" aria-label="Help" onClick={() => setHelp(!help)}><CircleHelp size={18} /></button>
       </div>
@@ -1309,6 +1527,25 @@ function BoardView({ initial }: { initial: Initial }) {
           if (pan || tool !== 'select') return
           const entity = graph.entities.get(node.id)
           if (!entity || entity.kind === 'freehand') return
+          if (entity.kind === 'group') {
+            enterGroup(entity.id)
+            return
+          }
+          const compIndex = indexComposition(board)
+          let outerGroup: string | undefined
+          let cur = entity.id
+          while (true) {
+            const pId = compIndex.parentById.get(cur)
+            if (!pId || pId === activeGroupId) break
+            const p = compIndex.entityMap.get(pId)
+            if (p?.kind !== 'group') break
+            outerGroup = pId
+            cur = pId
+          }
+          if (outerGroup) {
+            enterGroup(outerGroup)
+            return
+          }
           set({ selected: [node.id], focus: null, inspector: entity.kind !== 'mindmap' })
           if (entity.kind === 'mindmap') setDialog({ kind: 'name', id: node.id })
         }}
@@ -1333,11 +1570,21 @@ function BoardView({ initial }: { initial: Initial }) {
             return
           }
           if (tool !== 'select') return
+          const compIndex = indexComposition(board)
+          let selectId = node.id
+          while (true) {
+            const pId = compIndex.parentById.get(selectId)
+            if (!pId || pId === activeGroupId) break
+            const p = compIndex.entityMap.get(pId)
+            if (p?.kind !== 'group') break
+            selectId = pId
+          }
+          const targetEntity = graph.entities.get(selectId) ?? clickedEntity
           if (event.metaKey || event.ctrlKey) {
-            focusNode(node.id)
+            focusNode(selectId)
           } else {
-            const nextSel = event.shiftKey ? toggle(selected, node.id) : [node.id]
-            const openInspector = inspectorPinned && nextSel.length === 1 && !!clickedEntity && clickedEntity.kind !== 'freehand'
+            const nextSel = event.shiftKey ? toggle(selected, selectId) : [selectId]
+            const openInspector = inspectorPinned && nextSel.length === 1 && !!targetEntity && targetEntity.kind !== 'freehand'
             set({ focus: null, routing: null, selected: nextSel, inspector: openInspector })
           }
         }}>
@@ -1453,7 +1700,47 @@ function BoardView({ initial }: { initial: Initial }) {
           set({ inspector: !inspector })
         }}
         onEditPath={activeLink && !active?.proxy ? id => editPath(id) : undefined}
+        onGroup={ids => groupSelection(ids)}
+        onUngroup={id => ungroupTarget(id)}
+        onEnterGroup={id => enterGroup(id)}
+        onAlign={(ids, alignment) => align(ids, alignment)}
+        onDistribute={(ids, axis) => { dispatchCommand({ type: 'distributeEntities', ids, axis }) }}
+        onFitContainer={id => { dispatchCommand({ type: 'fitContainer', id }) }}
+        onLayoutContainer={id => {
+          const container = graph.entities.get(id)
+          if (container?.kind !== 'container') return
+          const mode = container.layout?.mode && container.layout.mode !== 'free' ? container.layout.mode : 'layered'
+          void runCompositionLayoutNow({ mode, scope: 'container', containerId: id })
+        }}
+        onToggleLock={(ids, locked) => { dispatchCommand({ type: 'setCompositionFlags', ids, locked }) }}
       />
+      {showLayers && (
+        <LayersPanel
+          board={board}
+          selected={selected}
+          activeEdgeId={activeLink?.id}
+          activeGroupId={activeGroupId}
+          onSelectEntity={(id, additive) => {
+            const next = additive ? toggle(selected, id) : [id]
+            set({ selected: next, focus: null, routing: null, inspector: inspectorPinned && next.length === 1 })
+          }}
+          onSelectEdge={id => selectEdge(id, inspectorPinned)}
+          onEnterGroup={id => enterGroup(id)}
+          onToggleFlags={(ids, patch) => { dispatchCommand({ type: 'setCompositionFlags', ids, ...patch }) }}
+          onReorder={(ids, action) => { dispatchCommand({ type: 'reorderEntities', ids, action }) }}
+          onClose={() => setShowLayers(false)}
+        />
+      )}
+      {activeGroupId && (() => {
+        const groupEntity = graph.entities.get(activeGroupId)
+        if (!groupEntity || groupEntity.kind !== 'group') return null
+        return (
+          <div className="active-group-banner" role="status">
+            <span>Editing group: <strong>{groupEntity.name || 'Group'}</strong></span>
+            <button type="button" onClick={() => enterGroup(null)}>Done</button>
+          </div>
+        )
+      })()}
       {activeLink && inspector && (
         <Inspector
           key={activeLink.id}
@@ -1495,6 +1782,19 @@ function BoardView({ initial }: { initial: Initial }) {
                 })
                 const pt = handle === 'start' ? routed.result.startPoint : routed.result.endPoint
                 dispatchCommand({ type: 'setConnectorEndpoint', id: line.id, handle, endpoint: { kind: 'free', point: pt } })
+              }
+            : undefined}
+          compositionParents={parentOptionsFor(activePrimitive.id)}
+          onSetParent={parentId => { dispatchCommand({ type: 'setCompositionParent', ids: [activePrimitive.id], parentId }) }}
+          onSetFlags={patch => { dispatchCommand({ type: 'setCompositionFlags', ids: [activePrimitive.id], ...patch }) }}
+          onReorder={action => { dispatchCommand({ type: 'reorderEntities', ids: [activePrimitive.id], action }) }}
+          onEnterGroup={activePrimitive.kind === 'group' ? () => enterGroup(activePrimitive.id) : undefined}
+          onUngroup={activePrimitive.kind === 'group' ? () => ungroupTarget(activePrimitive.id) : undefined}
+          onFitContainer={activePrimitive.kind === 'container' ? () => { dispatchCommand({ type: 'fitContainer', id: activePrimitive.id }) } : undefined}
+          onLayoutContainer={activePrimitive.kind === 'container'
+            ? () => {
+                const mode = activePrimitive.layout?.mode && activePrimitive.layout.mode !== 'free' ? activePrimitive.layout.mode : 'layered'
+                void runCompositionLayoutNow({ mode, scope: 'container', containerId: activePrimitive.id })
               }
             : undefined}
         />
@@ -1606,6 +1906,9 @@ function BoardView({ initial }: { initial: Initial }) {
       </div>
     </Dialog>}
     {dialog?.kind === 'layout' && <LayoutDialog scope={dialog.scope} selectionCount={dialog.ids.length}
-      oneNode={dialog.ids.length === 1} run={options => void runLayout(options)} close={closeDialog} />}
+      oneNode={dialog.ids.filter(id => graph.nodes.has(id)).length === 1}
+      hasContainer={dialog.ids.length === 1 && graph.entities.get(dialog.ids[0])?.kind === 'container'}
+      initialMode={dialog.mode ?? 'hierarchy'}
+      run={options => void runLayout(options)} close={closeDialog} />}
   </main>
 }

@@ -2,10 +2,12 @@ import { getBezierPath, Position } from '@xyflow/react'
 import {
   connectionToConnectorSnapshot,
   isEffectiveHidden,
+  isEffectiveLocked,
   lineToConnectorSnapshot,
   resolveConnectorEndpoint,
   type ConnectorSnapshot,
 } from './connector'
+import { indexComposition } from './composition'
 import {
   getEntityText,
   hierarchy,
@@ -77,14 +79,17 @@ type Interaction = {
   resizeDraft?: { id: string; position: Point; size: Size } | null
   lineDraft?: { ids: string[]; delta: Point } | null
   endpointDraft?: EndpointDraft | null
+  dropTargetId?: string | null
+  activeGroupId?: string | null
   sizes: Map<string, Size>
 }
 type IndexedBoard = ReturnType<typeof indexBoard>
 
 function indexBoard(board: Board) {
   const graph = hierarchy(board)
-  const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
-  const connMap = new Map(board.connections.map(edge => [edge.id, edge]))
+  const compIndex = indexComposition(board)
+  const entityMap = compIndex.entityMap
+  const connMap = compIndex.connectionMap
   const entityHidden = (id: string) => {
     const entity = entityMap.get(id)
     if (!entity) return true
@@ -109,6 +114,7 @@ function indexBoard(board: Board) {
   )
   return {
     graph,
+    compIndex,
     entityMap,
     connMap,
     visible,
@@ -234,7 +240,7 @@ export function createCanvasProjection() {
   const equal = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((value, i) => value === b[i])
 
   return function projectCanvas(board: Board, interaction: Interaction, events: Events) {
-    const { selected, focus, source, routing, drag, resizeDraft, lineDraft, endpointDraft, sizes } = interaction
+    const { selected, focus, source, routing, drag, resizeDraft, lineDraft, endpointDraft, dropTargetId, activeGroupId, sizes } = interaction
     if (indexedBoard !== board) {
       index = indexBoard(board)
       indexedBoard = board
@@ -291,6 +297,7 @@ export function createCanvasProjection() {
       const dim = !!highlight && !highlight.nodes.has(entity.id)
       const focused = !!highlight?.nodes.has(entity.id) || source === entity.id
       const isSelected = selection.has(entity.id)
+      const locked = isEffectiveLocked(entity.id, index.entityMap)
 
       if (entity.kind === 'mindmap') {
         const count = graph.children.get(entity.id)?.length ?? 0
@@ -301,12 +308,13 @@ export function createCanvasProjection() {
         liveBoxes.set(entity.id, { ...position, width: size.width, height: size.height })
         return reuse(nodeCache, nextNodes, entity.id, [
           entity.title, entity.color, entity.tone, position, size.width, size.height,
-          count, total, collapsed, dim, focused, isSelected, showActions, events,
+          count, total, collapsed, dim, focused, isSelected, showActions, locked, events,
         ], () => ({
           id: entity.id,
           ariaLabel: entity.title,
           type: 'card',
           zIndex: 2002,
+          draggable: !locked,
           ...cardSize,
           position,
           measured: { width: size.width, height: size.height },
@@ -331,10 +339,11 @@ export function createCanvasProjection() {
       if (entity.kind === 'freehand') {
         const position = drag[entity.id] ?? entity.position
         liveBoxes.set(entity.id, { ...position, width: entity.size.width, height: entity.size.height })
-        return reuse(nodeCache, nextNodes, entity.id, [entity, position, isSelected, !!highlight], () => ({
+        return reuse(nodeCache, nextNodes, entity.id, [entity, position, isSelected, !!highlight, locked], () => ({
           id: entity.id,
           type: 'ink',
           zIndex: 2001,
+          draggable: !locked,
           position,
           width: entity.size.width,
           height: entity.size.height,
@@ -355,11 +364,14 @@ export function createCanvasProjection() {
         width: size.width,
         height: size.height,
         selected: isSelected,
+        draggable: !locked,
       }
+
+      const resizeHandler = !locked ? makeResizeHandler(entity.id) : undefined
 
       if (entity.kind === 'shape') {
         return reuse(nodeCache, nextNodes, entity.id, [
-          entity, position, size, dim, focused, isSelected, events.resize,
+          entity, position, size, dim, focused, isSelected, locked, events.resize,
         ], () => ({
           ...common,
           type: 'shape',
@@ -369,14 +381,14 @@ export function createCanvasProjection() {
             size,
             dim,
             focused,
-            resize: makeResizeHandler(entity.id),
+            resize: resizeHandler,
           },
         }))
       }
 
       if (entity.kind === 'text') {
         return reuse(nodeCache, nextNodes, entity.id, [
-          entity, position, size, dim, focused, isSelected, events.resize,
+          entity, position, size, dim, focused, isSelected, locked, events.resize,
         ], () => ({
           ...common,
           type: 'text',
@@ -386,14 +398,14 @@ export function createCanvasProjection() {
             size,
             dim,
             focused,
-            resize: makeResizeHandler(entity.id),
+            resize: resizeHandler,
           },
         }))
       }
 
       if (entity.kind === 'sticky') {
         return reuse(nodeCache, nextNodes, entity.id, [
-          entity, position, size, dim, focused, isSelected, events.resize,
+          entity, position, size, dim, focused, isSelected, locked, events.resize,
         ], () => ({
           ...common,
           type: 'sticky',
@@ -403,14 +415,14 @@ export function createCanvasProjection() {
             size,
             dim,
             focused,
-            resize: makeResizeHandler(entity.id),
+            resize: resizeHandler,
           },
         }))
       }
 
       if (entity.kind === 'icon') {
         return reuse(nodeCache, nextNodes, entity.id, [
-          entity, position, size, dim, focused, isSelected, events.resize,
+          entity, position, size, dim, focused, isSelected, locked, events.resize,
         ], () => ({
           ...common,
           type: 'icon',
@@ -420,18 +432,21 @@ export function createCanvasProjection() {
             size,
             dim,
             focused,
-            resize: makeResizeHandler(entity.id),
+            resize: resizeHandler,
           },
         }))
       }
 
+      const depth = Math.min(990, (index.compIndex.depthById.get(entity.id) ?? 0) + 1)
+
       if (entity.kind === 'group') {
+        const isActiveGroup = activeGroupId === entity.id
         return reuse(nodeCache, nextNodes, entity.id, [
-          entity, position, size, dim, focused, isSelected,
+          entity, position, size, dim, focused, isSelected, isActiveGroup, depth, locked,
         ], () => ({
           ...common,
           type: 'container',
-          zIndex: 1,
+          zIndex: depth,
           data: {
             entity: {
               id: entity.id,
@@ -441,33 +456,36 @@ export function createCanvasProjection() {
               title: entity.name ?? 'Group',
               style: {
                 fill: '#00000000',
-                borderColor: isSelected || focused ? '#7da5d4' : '#414650',
-                borderWidth: 1,
+                borderColor: isSelected || focused || isActiveGroup ? '#7da5d4' : '#323741',
+                borderWidth: isActiveGroup ? 1.5 : 1,
                 borderPattern: 'dashed' as const,
                 cornerRadius: 8,
-                titleColor: '#98a2b3',
+                titleColor: isActiveGroup || isSelected ? '#c3daf8' : '#7f8999',
               },
             },
             size,
             dim,
             focused,
+            activeGroup: isActiveGroup,
           },
         }))
       }
 
-      // Container entity sits in Band 1 (zIndex 1..999), strictly below Band 2 SVG edges (1000).
+      // Container entity sits in Band 1 (zIndex 1..999), nested by composition depth, strictly below Band 2 SVG edges (1000).
+      const isDrop = dropTargetId === entity.id
       return reuse(nodeCache, nextNodes, entity.id, [
-        entity, position, size, dim, focused, isSelected, events.resize,
+        entity, position, size, dim, focused, isSelected, isDrop, depth, locked, events.resize,
       ], () => ({
         ...common,
         type: 'container',
-        zIndex: 1,
+        zIndex: depth,
         data: {
           entity: activeResize ? { ...entity, position } : entity,
           size,
           dim,
           focused,
-          resize: makeResizeHandler(entity.id),
+          dropTarget: isDrop,
+          resize: resizeHandler,
         },
       }))
     })

@@ -42,6 +42,7 @@ type Editor = {
   routing: string | null
   inspector: boolean
   inspectorPinned: boolean
+  activeGroupId: string | null
   beginInteraction: (kind: InteractionKind) => void
   endInteraction: () => void
   dispatchCommand: (
@@ -64,7 +65,7 @@ type Editor = {
 }
 
 function reconcileTransientState(
-  state: Pick<Editor, 'focus' | 'selected' | 'source' | 'target' | 'routing' | 'inspector' | 'inspectorPinned'>,
+  state: Pick<Editor, 'focus' | 'selected' | 'source' | 'target' | 'routing' | 'inspector' | 'inspectorPinned' | 'activeGroupId'>,
   previous: DocumentState,
   next: DocumentState,
 ) {
@@ -77,6 +78,7 @@ function reconcileTransientState(
       routing: null,
       inspector: false,
       inspectorPinned: false,
+      activeGroupId: null as string | null,
     }
   }
   const entityIds = new Set(next.board.entities.map(entity => entity.id))
@@ -116,9 +118,11 @@ function reconcileTransientState(
         : (linkIds.has(state.target.id) ? state.target : null))
     : null
   const routing = state.routing && (linkIds.has(state.routing) || lineIds.has(state.routing)) ? state.routing : null
+  const groupIds = new Set(next.board.entities.filter(e => e.kind === 'group' && !e.hidden).map(e => e.id))
   const inspector = (state.inspector || state.inspectorPinned) && (focus?.kind === 'edge' || (selected.length === 1 && entityIds.has(selected[0])))
+  const activeGroupId = state.activeGroupId && groupIds.has(state.activeGroupId) ? state.activeGroupId : null
 
-  return { focus, selected, source, target, routing, inspector }
+  return { focus, selected, source, target, routing, inspector, activeGroupId }
 }
 
 export function createEditor(board: Board, metadata: DocumentMetadata, viewport: Viewport) {
@@ -139,6 +143,7 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
     routing: null,
     inspector: false,
     inspectorPinned: false,
+    activeGroupId: null,
     beginInteraction: kind => set(state => (
       state.activeInteraction === kind ? state : { activeInteraction: kind }
     )),

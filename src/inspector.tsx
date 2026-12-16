@@ -12,7 +12,9 @@ import {
 } from 'lucide-react'
 import {
   CONNECTION_PRESETS,
+  DEFAULT_CONTAINER_PADDING,
   ICON_NAMES,
+  type CompositionLayoutMode,
   type ConnectionLabel,
   type ConnectionLabelRole,
   type ConnectionPreset,
@@ -445,6 +447,14 @@ export function EntityInspector({
   resize,
   openNotes,
   onDetachEndpoint,
+  compositionParents = [],
+  onSetParent,
+  onSetFlags,
+  onReorder,
+  onEnterGroup,
+  onUngroup,
+  onFitContainer,
+  onLayoutContainer,
 }: {
   entity: Exclude<VisualEntity, { kind: 'freehand' }>
   update: (changes: EntityPatch) => void
@@ -456,6 +466,14 @@ export function EntityInspector({
   resize?: (size: Size) => void
   openNotes?: () => void
   onDetachEndpoint?: (handle: 'start' | 'end') => void
+  compositionParents?: Array<{ id: string; label: string }>
+  onSetParent?: (parentId: string | null) => void
+  onSetFlags?: (patch: { locked?: boolean; hidden?: boolean }) => void
+  onReorder?: (action: 'bring-forward' | 'send-backward' | 'bring-to-front' | 'send-to-back') => void
+  onEnterGroup?: () => void
+  onUngroup?: () => void
+  onFitContainer?: () => void
+  onLayoutContainer?: () => void
 }) {
   return (
     <aside className="inspector" aria-label="Entity inspector">
@@ -733,8 +751,105 @@ export function EntityInspector({
               </label>
             </div>
           </details>
+          <details open><summary>Container layout <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <label>Mode
+                <select
+                  aria-label="Container layout mode"
+                  value={entity.layout?.mode ?? 'free'}
+                  onChange={event => update({
+                    kind: 'container',
+                    layout: { ...entity.layout, mode: event.target.value as CompositionLayoutMode },
+                  })}
+                >
+                  <option value="free">Free</option>
+                  <option value="layered">Directed flow</option>
+                  <option value="grid">Grid</option>
+                  <option value="linear-horizontal">Horizontal row</option>
+                  <option value="linear-vertical">Vertical column</option>
+                  <option value="hierarchy">Mindmap hierarchy</option>
+                </select>
+              </label>
+              <label>Padding
+                <input
+                  type="number"
+                  min={0}
+                  max={160}
+                  value={entity.padding ?? DEFAULT_CONTAINER_PADDING}
+                  onChange={event => update({
+                    kind: 'container',
+                    padding: Math.max(0, Math.min(160, Number(event.target.value) || 0)),
+                  })}
+                />
+              </label>
+            </div>
+            <div className="inspector-actions">
+              {onLayoutContainer && <button type="button" onClick={onLayoutContainer}>Apply layout</button>}
+              {onFitContainer && <button type="button" onClick={onFitContainer}>Fit children</button>}
+            </div>
+          </details>
         </>
       )}
+
+      {entity.kind === 'group' && (
+        <>
+          <label>
+            Name
+            <input
+              aria-label="Group name"
+              value={entity.name ?? ''}
+              placeholder="Group"
+              onChange={event => text({ kind: 'group', name: event.target.value || null })}
+              onBlur={() => text({ kind: 'group' }, true)}
+            />
+          </label>
+          <div className="inspector-actions">
+            {onEnterGroup && <button type="button" onClick={onEnterGroup}>Enter group</button>}
+            {onUngroup && <button type="button" onClick={onUngroup}>Ungroup</button>}
+          </div>
+        </>
+      )}
+
+      <details>
+        <summary>Composition <ChevronDown size={14} /></summary>
+        {onSetParent && (
+          <label>
+            Parent container
+            <select
+              aria-label="Composition parent"
+              value={entity.parentId ?? ''}
+              onChange={event => onSetParent(event.target.value || null)}
+            >
+              <option value="">Canvas root</option>
+              {compositionParents.filter(opt => opt.id !== entity.id).map(opt => (
+                <option key={opt.id} value={opt.id}>{opt.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {onSetFlags && (
+          <div className="fields">
+            <label className="insp-check">
+              <input type="checkbox" checked={Boolean(entity.locked)}
+                onChange={event => onSetFlags({ locked: event.target.checked })} />
+              Locked
+            </label>
+            <label className="insp-check">
+              <input type="checkbox" checked={Boolean(entity.hidden)}
+                onChange={event => onSetFlags({ hidden: event.target.checked })} />
+              Hidden
+            </label>
+          </div>
+        )}
+        {onReorder && entity.kind !== 'line' && !entity.locked && (
+          <div className="inspector-actions">
+            <button type="button" onClick={() => onReorder('bring-forward')}>Forward</button>
+            <button type="button" onClick={() => onReorder('send-backward')}>Backward</button>
+            <button type="button" onClick={() => onReorder('bring-to-front')}>Front</button>
+            <button type="button" onClick={() => onReorder('send-to-back')}>Back</button>
+          </div>
+        )}
+      </details>
 
       {entity.kind !== 'line' && (
         <details>
