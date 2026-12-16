@@ -76,11 +76,11 @@ test('POC migration keeps established data and rejects unsupported versions', ()
     openNotes: [],
   }
   const migrated = decode(JSON.stringify({ board: legacyV1, viewport }))
-  assert.equal(migrated.board.version, 3)
+  assert.equal(migrated.board.version, 4)
   assert.deepEqual(migrated.board.collapsed, ['canvas'])
   assert.deepEqual(migrated.viewport, viewport)
   assert.equal(migrated.board.entities.length, seed.entities.length)
-  assert.throws(() => decode(JSON.stringify({ board: { ...seed, version: 4 }, viewport })))
+  assert.throws(() => decode(JSON.stringify({ board: { ...seed, version: 5 }, viewport })))
 })
 
 test('automatic routing steers a same-column relationship around intervening nodes', () => {

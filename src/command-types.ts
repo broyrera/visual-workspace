@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import {
+  anchorSpecSchema,
   connectionLabelSchema,
   connectionSchema,
   connectionSemanticsSchema,
+  connectorEndpointSchema,
   containerStyleSchema,
   directionalitySchema,
   documentSchema,
@@ -73,10 +75,15 @@ export const entityPatchSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({
     kind: z.literal('line'),
-    position: pointSchema.optional(),
-    end: pointSchema.optional(),
+    start: connectorEndpointSchema.optional(),
+    end: connectorEndpointSchema.optional(),
     label: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+    category: z.string().nullable().optional(),
+    semantics: partialConnectionSemanticsSchema.nullable().optional(),
     style: lineStyleSchema.partial().strict().optional(),
+    labels: z.array(connectionLabelSchema).nullable().optional(),
+    geometry: geometryPatchSchema.nullable().optional(),
   }).strict(),
   z.object({
     kind: z.literal('icon'),
@@ -110,8 +117,9 @@ export const moveEntitiesCommandSchema = z.object({
   type: z.literal('moveEntities'),
   moves: z.array(z.object({
     id: z.string().min(1),
-    position: pointSchema,
+    position: pointSchema.optional(),
     end: pointSchema.optional(),
+    delta: pointSchema.optional(),
   }).strict()).min(1),
 }).strict()
 
@@ -189,6 +197,8 @@ export const createConnectionCommandSchema = z.object({
   kind: connectionSchema.shape.kind.default('relation'),
   source: z.string().min(1),
   target: z.string().min(1),
+  sourceAnchor: anchorSpecSchema.optional(),
+  targetAnchor: anchorSpecSchema.optional(),
   title: z.string().optional(),
   notes: z.string().optional(),
   category: z.string().optional(),
@@ -197,6 +207,9 @@ export const createConnectionCommandSchema = z.object({
   style: partialLinkStyleSchema.optional(),
   labels: z.array(connectionLabelSchema).optional(),
   geometry: geometrySchema.optional(),
+  parentId: z.string().min(1).optional(),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
 }).strict()
 
 export const updateConnectionCommandSchema = z.object({
@@ -217,6 +230,33 @@ export const reconnectConnectionCommandSchema = z.object({
   id: z.string().min(1),
   source: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
+  sourceAnchor: anchorSpecSchema.nullable().optional(),
+  targetAnchor: anchorSpecSchema.nullable().optional(),
+}).strict()
+
+export const createConnectorCommandSchema = z.object({
+  type: z.literal('createConnector'),
+  id: z.string().min(1).optional(),
+  start: connectorEndpointSchema,
+  end: connectorEndpointSchema,
+  title: z.string().optional(),
+  notes: z.string().optional(),
+  category: z.string().optional(),
+  preset: z.string().min(1).optional(),
+  semantics: connectionSemanticsSchema.partial().strict().optional(),
+  style: partialLinkStyleSchema.optional(),
+  labels: z.array(connectionLabelSchema).optional(),
+  geometry: geometrySchema.optional(),
+  parentId: z.string().min(1).optional(),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+}).strict()
+
+export const setConnectorEndpointCommandSchema = z.object({
+  type: z.literal('setConnectorEndpoint'),
+  id: z.string().min(1),
+  handle: z.enum(['start', 'end']),
+  endpoint: connectorEndpointSchema,
 }).strict()
 
 export const reverseConnectionCommandSchema = z.object({
@@ -319,6 +359,8 @@ export const documentCommandSchema = z.discriminatedUnion('type', [
   createConnectionCommandSchema,
   updateConnectionCommandSchema,
   reconnectConnectionCommandSchema,
+  createConnectorCommandSchema,
+  setConnectorEndpointCommandSchema,
   reverseConnectionCommandSchema,
   setConnectionGeometryCommandSchema,
   deleteConnectionsCommandSchema,
@@ -342,6 +384,7 @@ export type CommandIssueCode =
   | 'missing_entity'
   | 'invalid_command'
   | 'invalid_precondition'
+  | 'locked'
   | 'interaction_active'
   | 'fingerprint_conflict'
   | 'metadata_conflict'

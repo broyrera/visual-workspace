@@ -24,6 +24,10 @@ const sampleMeta = createMetadata(
   '2026-12-16T00:00:00.000Z',
 )
 const sampleViewport = { x: 40, y: -20, zoom: 0.9 }
+const entityPos = (board: Board, id: string) => {
+  const e = board.entities.find(item => item.id === id)
+  return e && e.kind !== 'line' ? e.position : undefined
+}
 
 test('canonical validator reports structured issues and allows semantic relation cycles', () => {
   const duplicate = validateBoard({
@@ -95,7 +99,7 @@ test('SHA-256 fingerprint is invariant to object key order and sensitive to sibl
       kind: 'mindmap' as const,
       id: n.id,
     })),
-    version: 3,
+    version: 4,
   }
   const hashA = await computeBoardFingerprint(seed)
   const hashB = await computeBoardFingerprint(reorderedKeys)
@@ -171,8 +175,8 @@ test('compact compiler supports multiple roots, ELK layout, explicit positions, 
   assert.equal(elkCompiled.ok, true)
   if (!elkCompiled.ok) return
   assert.equal(elkCompiled.usedFallbackLayout, false)
-  assert.deepEqual(elkCompiled.board.entities.find(n => n.id === 'r1')?.position, { x: 40, y: 50 })
-  assert.ok(Number.isFinite(elkCompiled.board.entities.find(n => n.id === 'c1')?.position.x))
+  assert.deepEqual(entityPos(elkCompiled.board, 'r1'), { x: 40, y: 50 })
+  assert.ok(Number.isFinite(entityPos(elkCompiled.board, 'c1')?.x))
 
   const failingProvider: LayoutProvider = {
     async compute() {
@@ -187,7 +191,7 @@ test('compact compiler supports multiple roots, ELK layout, explicit positions, 
   if (!fallbackCompiled.ok) return
   assert.equal(fallbackCompiled.usedFallbackLayout, true)
   assert.ok(fallbackCompiled.warnings.some(w => w.code === 'layout_fallback'))
-  assert.deepEqual(fallbackCompiled.board.entities.find(n => n.id === 'r1')?.position, { x: 40, y: 50 })
+  assert.deepEqual(entityPos(fallbackCompiled.board, 'r1'), { x: 40, y: 50 })
 
   // Cancellation must not fall back
   const controller = new AbortController()
@@ -210,11 +214,11 @@ test('append mode preserves receiving identity, existing positions, and remaps c
   if (!compiled.ok) return
   assert.equal(compiled.board.entities.length, seed.entities.length * 2)
   assert.ok(Object.keys(compiled.idMapping).length >= seed.entities.length)
-  for (const original of seed.entities) {
-    assert.deepEqual(compiled.board.entities.find(n => n.id === original.id)?.position, original.position)
+  for (const original of boardMindmapNodes(seed)) {
+    assert.deepEqual(entityPos(compiled.board, original.id), original.position)
   }
-  const appendedNodes = compiled.board.entities.slice(seed.entities.length)
-  const maxExistingX = Math.max(...seed.entities.map(n => n.position.x + 178))
+  const appendedNodes = compiled.board.entities.slice(seed.entities.length).filter((e): e is MindmapEntity => e.kind === 'mindmap')
+  const maxExistingX = Math.max(...boardMindmapNodes(seed).map(n => n.position.x + 178))
   assert.ok(appendedNodes.every(n => n.position.x > maxExistingX))
 })
 
@@ -424,35 +428,36 @@ test('mixed explicit and automatic positions preserve intent, warn on explicit o
   }, { mode: 'replace', layoutProvider: createNodeElkLayoutProvider() })
   assert.equal(mixedReplace.ok, true)
   if (!mixedReplace.ok) return
-  assert.deepEqual(mixedReplace.board.entities.find(n => n.id === 'explicit-a')?.position, { x: 0, y: 0 })
-  assert.deepEqual(mixedReplace.board.entities.find(n => n.id === 'explicit-b')?.position, { x: 20, y: 10 })
+  assert.deepEqual(entityPos(mixedReplace.board, 'explicit-a'), { x: 0, y: 0 })
+  assert.deepEqual(entityPos(mixedReplace.board, 'explicit-b'), { x: 20, y: 10 })
   assert.ok(mixedReplace.warnings.some(w => w.code === 'position_overlap' && w.entityId === 'explicit-b'))
 
-  const auto1 = mixedReplace.board.entities.find(n => n.id === 'auto-1')!
-  const auto2 = mixedReplace.board.entities.find(n => n.id === 'auto-2')!
+  const auto1 = entityPos(mixedReplace.board, 'auto-1')!
+  const auto2 = entityPos(mixedReplace.board, 'auto-2')!
   const overlapsExplicit = (pos: { x: number; y: number }) =>
     [{ x: 0, y: 0 }, { x: 20, y: 10 }].some(exp =>
       pos.x < exp.x + 178 && pos.x + 178 > exp.x && pos.y < exp.y + 48 && pos.y + 48 > exp.y)
-  assert.equal(overlapsExplicit(auto1.position), false)
-  assert.equal(overlapsExplicit(auto2.position), false)
+  assert.equal(overlapsExplicit(auto1), false)
+  assert.equal(overlapsExplicit(auto2), false)
 
   // Append into populated board with mixed positions
+  const seedPos0 = entityPos(seed, seed.entities[0].id)!
   const mixedAppend = await compileExchange({
     format: 'visual-workspace',
     version: 1,
     nodes: [
-      { id: 'overlap-existing', title: 'Overlap Existing', position: seed.entities[0].position },
+      { id: 'overlap-existing', title: 'Overlap Existing', position: seedPos0 },
       { id: 'auto-appended', title: 'Auto Appended' },
     ],
   }, { existingDocument: seed, mode: 'append', layoutProvider: createNodeElkLayoutProvider() })
   assert.equal(mixedAppend.ok, true)
   if (!mixedAppend.ok) return
-  assert.deepEqual(mixedAppend.board.entities.find(n => n.id === 'overlap-existing')?.position, seed.entities[0].position)
+  assert.deepEqual(entityPos(mixedAppend.board, 'overlap-existing'), seedPos0)
   assert.ok(mixedAppend.warnings.some(w => w.code === 'position_overlap' && w.entityId === 'overlap-existing'))
-  const autoAppended = mixedAppend.board.entities.find(n => n.id === 'auto-appended')!
-  const collidesWithSeed = seed.entities.some(n =>
-    autoAppended.position.x < n.position.x + 178 && autoAppended.position.x + 178 > n.position.x &&
-    autoAppended.position.y < n.position.y + 48 && autoAppended.position.y + 48 > n.position.y)
+  const autoAppended = entityPos(mixedAppend.board, 'auto-appended')!
+  const collidesWithSeed = boardMindmapNodes(seed).some(n =>
+    autoAppended.x < n.position.x + 178 && autoAppended.x + 178 > n.position.x &&
+    autoAppended.y < n.position.y + 48 && autoAppended.y + 48 > n.position.y)
   assert.equal(collidesWithSeed, false)
 })
 
@@ -494,8 +499,8 @@ test('layout provider warnings propagate and incomplete or invalid provider plan
   if (!incompleteRes.ok) return
   assert.equal(incompleteRes.usedFallbackLayout, true)
   assert.ok(incompleteRes.warnings.some(w => w.code === 'layout_fallback' && w.message.includes('b, c')))
-  const posB = incompleteRes.board.entities.find(n => n.id === 'b')!.position
-  const posC = incompleteRes.board.entities.find(n => n.id === 'c')!.position
+  const posB = entityPos(incompleteRes.board, 'b')!
+  const posC = entityPos(incompleteRes.board, 'c')!
   assert.notDeepEqual(posB, posC)
 })
 

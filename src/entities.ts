@@ -116,13 +116,69 @@ export const stickyStyleSchema = z.object({
   textAlign: textAlignSchema,
 }).strict()
 
-export const lineStyleSchema = z.object({
+export const anchorSpecSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('auto') }).strict(),
+  z.object({
+    mode: z.literal('perimeter'),
+    nx: z.number().min(0).max(1),
+    ny: z.number().min(0).max(1),
+  }).strict(),
+])
+
+export const connectorEndpointSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('free'),
+    point: pointSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('entity'),
+    entityId: z.string().min(1),
+    anchor: anchorSpecSchema.optional(),
+  }).strict(),
+])
+
+export type AnchorSpec = z.infer<typeof anchorSpecSchema>
+export type ConnectorEndpoint = z.infer<typeof connectorEndpointSchema>
+
+export const compositionMemberFields = {
+  parentId: z.string().min(1).optional(),
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+}
+
+export const linkStyleSchema = z.object({
+  pattern: strokePatternSchema,
+  routing: routingKindSchema,
   color: hexColorSchema,
   width: z.number().min(1).max(8),
-  pattern: strokePatternSchema,
   opacity: z.number().min(0.1).max(1),
   startMarker: endpointMarkerSchema,
   endMarker: endpointMarkerSchema,
+}).strict()
+
+export const lineStyleSchema = linkStyleSchema
+
+export const connectionSemanticsSchema = z.object({
+  type: z.string().optional(),
+  direction: directionalitySchema,
+  description: z.string().optional(),
+}).strict()
+
+export const connectionLabelSchema = z.object({
+  id: z.string().min(1),
+  text: z.string(),
+  role: connectionLabelRoleSchema,
+  placement: z.object({
+    t: z.number().min(0).max(1),
+    offset: z.number().min(-240).max(240),
+  }).strict(),
+}).strict()
+
+export const geometrySchema = z.object({
+  control: pointSchema.optional(),
+  waypoints: z.array(pointSchema).optional(),
+  label: pointSchema.optional(),
+  note: pointSchema.optional(),
 }).strict()
 
 export const containerStyleSchema = z.object({
@@ -142,6 +198,7 @@ export const mindmapEntitySchema = z.object({
   notes: z.string().optional(),
   tone: toneSchema,
   color: hexColorSchema.optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const shapeEntitySchema = z.object({
@@ -153,6 +210,7 @@ export const shapeEntitySchema = z.object({
   text: z.string().optional(),
   notes: z.string().optional(),
   style: shapeStyleSchema,
+  ...compositionMemberFields,
 }).strict()
 
 export const textEntitySchema = z.object({
@@ -162,6 +220,7 @@ export const textEntitySchema = z.object({
   size: sizeSchema,
   content: z.string(),
   style: textStyleSchema,
+  ...compositionMemberFields,
 }).strict()
 
 export const stickyEntitySchema = z.object({
@@ -172,15 +231,22 @@ export const stickyEntitySchema = z.object({
   content: z.string(),
   notes: z.string().optional(),
   style: stickyStyleSchema,
+  ...compositionMemberFields,
 }).strict()
 
 export const lineEntitySchema = z.object({
   id: z.string().min(1),
   kind: z.literal('line'),
-  position: pointSchema,
-  end: pointSchema,
+  start: connectorEndpointSchema,
+  end: connectorEndpointSchema,
   label: z.string().optional(),
+  notes: z.string().optional(),
+  category: z.string().optional(),
+  semantics: connectionSemanticsSchema.optional(),
+  labels: z.array(connectionLabelSchema).optional(),
   style: lineStyleSchema,
+  geometry: geometrySchema.optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const freehandEntitySchema = z.object({
@@ -189,6 +255,7 @@ export const freehandEntitySchema = z.object({
   position: pointSchema,
   size: sizeSchema,
   points: z.array(pointSchema).min(1),
+  ...compositionMemberFields,
 }).strict()
 
 export const iconEntitySchema = z.object({
@@ -200,6 +267,7 @@ export const iconEntitySchema = z.object({
   color: hexColorSchema,
   label: z.string().optional(),
   notes: z.string().optional(),
+  ...compositionMemberFields,
 }).strict()
 
 export const containerEntitySchema = z.object({
@@ -210,6 +278,7 @@ export const containerEntitySchema = z.object({
   title: z.string(),
   notes: z.string().optional(),
   style: containerStyleSchema,
+  ...compositionMemberFields,
 }).strict()
 
 export const visualEntitySchema = z.discriminatedUnion('kind', [
@@ -240,6 +309,7 @@ export type ShapeStyle = z.infer<typeof shapeStyleSchema>
 export type TextStyle = z.infer<typeof textStyleSchema>
 export type StickyStyle = z.infer<typeof stickyStyleSchema>
 export type LineStyle = z.infer<typeof lineStyleSchema>
+export type Geometry = z.infer<typeof geometrySchema>
 export type ContainerStyle = z.infer<typeof containerStyleSchema>
 
 export type MindmapEntity = z.infer<typeof mindmapEntitySchema>
@@ -252,32 +322,6 @@ export type IconEntity = z.infer<typeof iconEntitySchema>
 export type ContainerEntity = z.infer<typeof containerEntitySchema>
 export type VisualEntity = z.infer<typeof visualEntitySchema>
 export type EntityKind = VisualEntity['kind']
-
-export const linkStyleSchema = z.object({
-  pattern: strokePatternSchema,
-  routing: routingKindSchema,
-  color: hexColorSchema,
-  width: z.number().min(1).max(5),
-  opacity: z.number().min(0.1).max(1),
-  startMarker: endpointMarkerSchema,
-  endMarker: endpointMarkerSchema,
-}).strict()
-
-export const connectionSemanticsSchema = z.object({
-  type: z.string().optional(),
-  direction: directionalitySchema,
-  description: z.string().optional(),
-}).strict()
-
-export const connectionLabelSchema = z.object({
-  id: z.string().min(1),
-  text: z.string(),
-  role: connectionLabelRoleSchema,
-  placement: z.object({
-    t: z.number().min(0).max(1),
-    offset: z.number().min(-240).max(240),
-  }).strict(),
-}).strict()
 
 export type LinkStyle = z.infer<typeof linkStyleSchema>
 export type ConnectionSemantics = z.infer<typeof connectionSemanticsSchema>
@@ -445,9 +489,15 @@ export const DEFAULT_LINE_STYLE: LineStyle = {
   color: '#8ab8be',
   width: 2,
   pattern: 'solid',
+  routing: 'straight',
   opacity: 1,
   startMarker: 'none',
   endMarker: 'filled-arrow',
+}
+
+export const defaultVisualConnectorSemantics: ConnectionSemantics = {
+  type: 'visual-connector',
+  direction: 'undirected',
 }
 
 export const DEFAULT_CONTAINER_STYLE: ContainerStyle = {
@@ -737,8 +787,8 @@ export function createDefaultEntity(
       return {
         id,
         kind: 'line',
-        position,
-        end: options?.end ?? { x: position.x + 180, y: position.y },
+        start: { kind: 'free', point: position },
+        end: { kind: 'free', point: options?.end ?? { x: position.x + 180, y: position.y } },
         ...(options?.title ? { label: options.title } : {}),
         style: { ...DEFAULT_LINE_STYLE },
       }

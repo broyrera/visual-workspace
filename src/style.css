@@ -101,15 +101,15 @@ summary { cursor: pointer; }
 .editor-dialog p { font-size: 13px; line-height: 1.5; }
 .dialog-actions, .inspector-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .inspector-actions button[aria-pressed=true] { border-color: #b4a0ce; }
-.anchored-note { top: 0; left: 0; pointer-events: auto; z-index: 5; }
+.anchored-note { top: 0; left: 0; pointer-events: auto; z-index: 2495; }
 .note-grip { display: block; width: 100%; text-align: left; padding: 0 0 6px; margin-bottom: 6px; color: #d5c4ec; background: transparent; border: 0; border-bottom: 1px solid #524861; font-size: 10px; cursor: grab; touch-action: none; }
 .edge-title { cursor: grab; touch-action: none; }
-.route-grip { pointer-events: auto; position: absolute; top: 0; left: 0; z-index: 6; width: 16px; height: 16px; border: 2px solid #d4bee9; border-radius: 50%; background: #332b3d; cursor: grab; touch-action: none; padding: 0; }
+.route-grip { pointer-events: auto; position: absolute; top: 0; left: 0; z-index: 2520; width: 16px; height: 16px; border: 2px solid #d4bee9; border-radius: 50%; background: #332b3d; cursor: grab; touch-action: none; padding: 0; }
 .route-grip.waypoint { border-radius: 4px; }
 .loading { display: grid; min-height: 100vh; place-items: center; color: #a1a1aa; }
 .tool-tip { z-index: 30; font-size: 11px; padding: 6px 8px; color: #e4e4e7; background: #252a32; border: 1px solid #414650; border-radius: 5px; }
 @media (max-width: 620px) { .toolbar button { font-size: 0; gap: 0; } }
-.route-grip { z-index: 7; }
+.route-grip { z-index: 2520; }
 
 /* Keep the board title centered independently of the autosave status width. */
 .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
@@ -160,8 +160,9 @@ summary { cursor: pointer; }
 .canvas[data-detail="overview"] .card:not(.active):not(:hover):not(:focus-within) .card-title { opacity: 0; }
 .minimap-surface { touch-action: none; cursor: crosshair; }
 .picking-node .scene-edge .react-flow__edge-interaction { pointer-events: none; }
-.scene-edges { z-index: 0; }
-.hierarchy-label { z-index: 1; }
+.scene-edges { z-index: 1000; }
+.hierarchy-label { z-index: 2500; }
+.edge-label { z-index: 2500; }
 
 /* Phase 7.1 interoperability dialog and board header controls */
 .rename-board { min-width: 24px; min-height: 24px; opacity: .72; }
@@ -553,8 +554,11 @@ summary { cursor: pointer; }
 .resize-grip-ne { top: -5px; right: -5px; cursor: nesw-resize; }
 .resize-grip-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
 .resize-grip-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
-.line-grip { top: 0; left: 0; border-radius: 50%; cursor: grab; border-color: #8ab8be; background: #1c282b; }
-.draft-primitive { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.line-grip { top: 0; left: 0; pointer-events: auto; border-radius: 50%; cursor: grab; border-color: #8ab8be; background: #1c282b; z-index: 2510; }
+.line-grip.endpoint-grip { width: 12px; height: 12px; border-width: 2px; }
+.line-grip.endpoint-grip.is-attached { border-color: #7cc4a8; background: #1e3b31; }
+.snap-indicator { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 2600; }
+.draft-primitive { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 2600; }
 .inspector-preview-svg { display: block; width: 100%; margin: 10px 0 4px; background: #12151a; border: 1px solid #2e333c; border-radius: 6px; }
 .inspector-labels { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .inspector-label-row { border: 1px solid #303540; border-radius: 6px; padding: 7px; background: #14171c; }
@@ -562,7 +566,7 @@ summary { cursor: pointer; }
 .inspector-label-row label { margin-top: 6px; font-size: 10px; }
 .inspector-labels > button { display: inline-flex; align-items: center; gap: 5px; justify-content: center; border: 1px solid #414650; border-radius: 5px; background: #252a32; padding: 6px 8px; font-size: 11px; }
 .conn-extra-label {
-  position: absolute; pointer-events: none; z-index: 5; font-size: 10px; line-height: 13px;
+  position: absolute; pointer-events: none; z-index: 2505; font-size: 10px; line-height: 13px;
   padding: 1px 6px; border-radius: 6px; border: 1px solid #3c424d; background: #171a20eb; color: #cfd5df;
   max-width: 216px; white-space: pre-wrap; overflow-wrap: anywhere;
 }

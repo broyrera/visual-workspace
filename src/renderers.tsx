@@ -10,14 +10,13 @@ import {
 import { Marked } from 'marked'
 import { GitFork, Minus, Plus } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
+import type { ConnectorSnapshot } from './connector'
 import type {
   ContainerEntity,
   EndpointMarker,
   FreehandEntity,
   Geometry,
   IconEntity,
-  LineEntity,
-  Link,
   Point,
   ShapeEntity,
   Size,
@@ -25,12 +24,26 @@ import type {
   StrokePattern,
   TextEntity,
 } from './domain'
-import { clampResize, getEntityBounds } from './geometry'
+import { clampResize } from './geometry'
 import { ICONS } from './icons'
-import { routeRelationship, subtract, waypointOffsets, type Box, type RouteChoice } from './routing'
+import {
+  routeConnector,
+  subtract,
+  waypointOffsets,
+  type AnchorEntityHint,
+  type Box,
+  type RouteChoice,
+} from './routing'
 
 export type ResizeHandler = (pos: Point, size: Size, finish?: boolean, cancel?: boolean) => void
-export type LineAdjustHandler = (start: Point, end: Point, finish?: boolean, cancel?: boolean) => void
+export type LineBodyDragHandler = (delta: Point, finish?: boolean, cancel?: boolean) => void
+export type EndpointDragHandler = (
+  handle: 'start' | 'end',
+  pointer: Point,
+  altKey: boolean,
+  finish?: boolean,
+  cancel?: boolean,
+) => void
 
 export type Card = Node<{
   title: string
@@ -87,13 +100,6 @@ export type ContainerNodeData = Node<{
   resize?: ResizeHandler
 }, 'container'>
 
-export type LineNodeData = Node<{
-  entity: LineEntity
-  dim: boolean
-  focused: boolean
-  adjust?: LineAdjustHandler
-}, 'line'>
-
 export type WorkspaceNode =
   | Card
   | Ink
@@ -102,25 +108,34 @@ export type WorkspaceNode =
   | StickyNodeData
   | IconNodeData
   | ContainerNodeData
-  | LineNodeData
 
-export type WorkspaceEdge = Edge<{
-  link: Link
+export type ConnectorEdgeData = {
+  connector: ConnectorSnapshot
+  sourceId?: string
+  targetId?: string
+  sourceEntity?: AnchorEntityHint
+  targetEntity?: AnchorEntityHint
   open: boolean
-  select: () => void
+  select: (additive?: boolean) => void
   dim: boolean
   focused: boolean
+  selected?: boolean
   proxy: boolean
   editing: boolean
   source: Box
   target: Box
   lane: number
   obstacles: Box[]
-  labels?: Box[]
+  labelsBoxes?: Box[]
   choice?: RouteChoice
-  computed: ReturnType<typeof routeRelationship>
+  computed: ReturnType<typeof routeConnector>
   update: (geometry: Geometry) => void
-}, 'relationship'> & { type: 'relationship' }
+  moveBody?: LineBodyDragHandler
+  dragEndpoint?: EndpointDragHandler
+}
+
+export type WorkspaceEdge = Edge<ConnectorEdgeData, 'relationship'> & { type: 'relationship' }
+export type LineEdge = Edge<ConnectorEdgeData, 'connector-line'> & { type: 'connector-line' }
 
 export type HierarchyEdge = Edge<{
   title: string
@@ -587,148 +602,6 @@ export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) 
   </div>
 }
 
-export function LineNode({ id, data, selected }: NodeProps<LineNodeData>) {
-  const { entity, dim, focused, adjust } = data
-  const flow = useReactFlow()
-  const gesture = useRef<{
-    pointer: number
-    handle: 'start' | 'end'
-    startMouse: Point
-    originStart: Point
-    originEnd: Point
-    lastStart: Point
-    lastEnd: Point
-    moved: boolean
-  } | null>(null)
-
-  useEffect(() => {
-    const cancel = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !gesture.current) return
-      const active = gesture.current
-      gesture.current = null
-      adjust?.(active.originStart, active.originEnd, false, true)
-      event.preventDefault()
-      event.stopPropagation()
-    }
-    window.addEventListener('keydown', cancel, true)
-    return () => window.removeEventListener('keydown', cancel, true)
-  }, [adjust])
-
-  const bounds = getEntityBounds(entity)
-  const localStart = { x: entity.position.x - bounds.x, y: entity.position.y - bounds.y }
-  const localEnd = { x: entity.end.x - bounds.x, y: entity.end.y - bounds.y }
-  const mid = { x: (localStart.x + localEnd.x) / 2, y: (localStart.y + localEnd.y) / 2 }
-  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_')
-  const startMarkerId = `line-${safeId}-start`
-  const endMarkerId = `line-${safeId}-end`
-  const dash = strokeDashArray(entity.style.pattern)
-
-  const handlePointer = (handle: 'start' | 'end') => ({
-    onPointerDown: (event: ReactPointer) => {
-      if (event.button !== 0 || !adjust || gesture.current) return
-      event.stopPropagation()
-      event.currentTarget.setPointerCapture(event.pointerId)
-      gesture.current = {
-        pointer: event.pointerId,
-        handle,
-        startMouse: flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
-        originStart: entity.position,
-        originEnd: entity.end,
-        lastStart: entity.position,
-        lastEnd: entity.end,
-        moved: false,
-      }
-    },
-    onPointerMove: (event: ReactPointer) => {
-      const active = gesture.current
-      if (!active || active.pointer !== event.pointerId || !adjust) return
-      const cur = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
-      const delta = subtract(cur, active.startMouse)
-      if (!active.moved && Math.hypot(delta.x, delta.y) * flow.getZoom() < 2) return
-      active.moved = true
-      const nextStart = active.handle === 'start'
-        ? { x: active.originStart.x + delta.x, y: active.originStart.y + delta.y }
-        : active.originStart
-      const nextEnd = active.handle === 'end'
-        ? { x: active.originEnd.x + delta.x, y: active.originEnd.y + delta.y }
-        : active.originEnd
-      active.lastStart = nextStart
-      active.lastEnd = nextEnd
-      adjust(nextStart, nextEnd, false)
-    },
-    onPointerUp: (event: ReactPointer) => {
-      const active = gesture.current
-      if (!active || active.pointer !== event.pointerId || !adjust) return
-      gesture.current = null
-      if (active.moved) adjust(active.lastStart, active.lastEnd, true)
-      else adjust(active.originStart, active.originEnd, false, true)
-    },
-    onPointerCancel: (event: ReactPointer) => {
-      const active = gesture.current
-      if (!active || active.pointer !== event.pointerId || !adjust) return
-      gesture.current = null
-      adjust(active.originStart, active.originEnd, false, true)
-    },
-  })
-
-  return <div
-    className={`line-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
-    style={{ width: bounds.width, height: bounds.height }}
-  >
-    <svg width={bounds.width} height={bounds.height} viewBox={`0 0 ${bounds.width} ${bounds.height}`} className="line-svg">
-      <defs>
-        <MarkerSvgDef id={startMarkerId} marker={entity.style.startMarker} color={entity.style.color} opacity={entity.style.opacity} />
-        <MarkerSvgDef id={endMarkerId} marker={entity.style.endMarker} color={entity.style.color} opacity={entity.style.opacity} />
-      </defs>
-      <line
-        x1={localStart.x}
-        y1={localStart.y}
-        x2={localEnd.x}
-        y2={localEnd.y}
-        stroke="transparent"
-        strokeWidth={Math.max(14, entity.style.width + 10)}
-      />
-      <line
-        x1={localStart.x}
-        y1={localStart.y}
-        x2={localEnd.x}
-        y2={localEnd.y}
-        stroke={entity.style.color}
-        strokeWidth={entity.style.width + (selected || focused ? 1 : 0)}
-        strokeDasharray={dash}
-        strokeLinecap="round"
-        strokeOpacity={entity.style.opacity}
-        markerStart={entity.style.startMarker !== 'none' ? `url(#${startMarkerId})` : undefined}
-        markerEnd={entity.style.endMarker !== 'none' ? `url(#${endMarkerId})` : undefined}
-      />
-    </svg>
-    {entity.label && (
-      <span
-        className="line-label"
-        style={{ transform: `translate(${mid.x}px, ${mid.y}px) translate(-50%, -50%)` }}
-      >
-        {entity.label}
-      </span>
-    )}
-    {selected && adjust && <>
-      <button
-        type="button"
-        className="line-grip nodrag nopan"
-        style={{ transform: `translate(${localStart.x}px, ${localStart.y}px) translate(-50%, -50%)` }}
-        aria-label="Move line start"
-        {...handlePointer('start')}
-      />
-      <button
-        type="button"
-        className="line-grip nodrag nopan"
-        style={{ transform: `translate(${localEnd.x}px, ${localEnd.y}px) translate(-50%, -50%)` }}
-        aria-label="Move line end"
-        {...handlePointer('end')}
-      />
-    </>}
-  </div>
-}
-
 export const HierarchyLine = memo(function HierarchyLine({
   edge,
   showLabel,
@@ -767,43 +640,83 @@ export function InkNode({ data, selected }: NodeProps<Ink>) {
 
 type Grip = 'control' | 'label' | 'note' | number
 
-export const Relationship = memo(function Relationship({ id, data, markerStart, markerEnd, showLabel, hovered = false }: {
-  id: string; data: WorkspaceEdge['data']; markerStart?: string; markerEnd?: string; showLabel: boolean; hovered?: boolean
+export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart, markerEnd, showLabel, hovered = false }: {
+  id: string; data: ConnectorEdgeData | undefined; markerStart?: string; markerEnd?: string; showLabel: boolean; hovered?: boolean
 }) {
   const flow = useReactFlow()
   const [draft, setDraft] = useState<Geometry>()
   const suppressLabelClick = useRef(false)
   const drag = useRef<{ pointer: number; grip: Grip; start: Point; origin: Point; moved: boolean; next?: Geometry } | null>(null)
+  const bodyDrag = useRef<{ pointer: number; start: Point; last: Point; moved: boolean } | null>(null)
+  const endpointDrag = useRef<{
+    pointer: number
+    handle: 'start' | 'end'
+    startMouse: Point
+    lastPointer: Point
+    lastAlt: boolean
+    moved: boolean
+  } | null>(null)
+
   useEffect(() => {
     const cancel = (event: Event) => {
-      if (!drag.current || (event instanceof KeyboardEvent && event.key !== 'Escape')) return
-      drag.current = null
-      setDraft(undefined)
-      if (event instanceof KeyboardEvent) {
+      if (event instanceof KeyboardEvent && event.key !== 'Escape') return
+      let wasActive = false
+      if (drag.current) {
+        drag.current = null
+        setDraft(undefined)
+        wasActive = true
+      }
+      if (bodyDrag.current) {
+        bodyDrag.current = null
+        data?.moveBody?.({ x: 0, y: 0 }, false, true)
+        wasActive = true
+      }
+      if (endpointDrag.current) {
+        const handle = endpointDrag.current.handle
+        endpointDrag.current = null
+        data?.dragEndpoint?.(handle, { x: 0, y: 0 }, false, false, true)
+        wasActive = true
+      }
+      if (wasActive && event instanceof KeyboardEvent) {
         event.preventDefault()
         event.stopPropagation()
       }
     }
-    if (!draft) return
     window.addEventListener('blur', cancel)
     window.addEventListener('keydown', cancel, true)
     return () => {
       window.removeEventListener('blur', cancel)
       window.removeEventListener('keydown', cancel, true)
     }
-  }, [!!draft])
+  }, [data])
+
   if (!data) return null
-  const { link, dim, focused } = data
+  const { connector, dim, focused, selected } = data
   const original = data.computed
   const grip = drag.current?.grip
-  const route = draft ? routeRelationship({
-    ...data,
-    link: { ...link, geometry: draft },
+  const route = draft ? routeConnector({
+    id: connector.id,
+    sourceId: data.sourceId,
+    targetId: data.targetId,
+    source: data.source,
+    target: data.target,
+    sourceEntity: data.sourceEntity,
+    targetEntity: data.targetEntity,
+    sourceAnchor: connector.start.kind === 'entity' ? connector.start.anchor : undefined,
+    targetAnchor: connector.end.kind === 'entity' ? connector.end.anchor : undefined,
+    style: connector.style,
+    title: connector.title,
+    labels: connector.labels,
+    geometry: draft,
+    lane: data.lane,
+    proxy: data.proxy,
+    obstacles: data.obstacles,
+    labelsBoxes: data.labelsBoxes,
     choice: grip === 'label' || grip === 'note' ? original.choice : data.choice,
   }) : original
   const screen = (event: ReactPointer) => flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
   const begin = (event: ReactPointer, grip: Grip, origin: Point) => {
-    if (event.button !== 0 || data.proxy || drag.current) return
+    if (event.button !== 0 || data.proxy || connector.locked || drag.current) return
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     suppressLabelClick.current = false
@@ -817,7 +730,7 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
     active.moved = true
     if (active.grip === 'label') suppressLabelClick.current = true
     const next = { x: active.origin.x + delta.x, y: active.origin.y + delta.y }
-    const geometry: Geometry = { ...link.geometry }
+    const geometry: Geometry = { ...connector.geometry }
     if (typeof active.grip === 'number') {
       const waypoints = [...original.waypoints]
       waypoints[active.grip] = next
@@ -842,28 +755,138 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
     onPointerCancel: (event: ReactPointer) => end(event, true),
     onLostPointerCapture: (event: ReactPointer) => end(event, true),
   })
+
+  const bodyPointer = {
+    onPointerDown: (event: ReactPointer<SVGPathElement>) => {
+      if (event.button !== 0) return
+      event.stopPropagation()
+      if (!data.moveBody || connector.locked) {
+        data.select(event.shiftKey)
+        return
+      }
+      event.currentTarget.setPointerCapture(event.pointerId)
+      const pt = screen(event)
+      bodyDrag.current = { pointer: event.pointerId, start: pt, last: { x: 0, y: 0 }, moved: false }
+    },
+    onPointerMove: (event: ReactPointer<SVGPathElement>) => {
+      const active = bodyDrag.current
+      if (!active || active.pointer !== event.pointerId || !data.moveBody) return
+      const cur = screen(event)
+      const delta = subtract(cur, active.start)
+      if (!active.moved && Math.hypot(delta.x, delta.y) * flow.getZoom() < 3) return
+      active.moved = true
+      active.last = delta
+      data.moveBody(delta, false)
+    },
+    onPointerUp: (event: ReactPointer<SVGPathElement>) => {
+      const active = bodyDrag.current
+      if (!active || active.pointer !== event.pointerId) return
+      bodyDrag.current = null
+      if (active.moved && data.moveBody) {
+        data.moveBody(active.last, true)
+      } else {
+        data.moveBody?.({ x: 0, y: 0 }, false, true)
+        data.select(event.shiftKey)
+      }
+    },
+    onPointerCancel: (event: ReactPointer<SVGPathElement>) => {
+      const active = bodyDrag.current
+      if (!active || active.pointer !== event.pointerId) return
+      bodyDrag.current = null
+      data.moveBody?.({ x: 0, y: 0 }, false, true)
+    },
+    onLostPointerCapture: (event: ReactPointer<SVGPathElement>) => {
+      const active = bodyDrag.current
+      if (!active || active.pointer !== event.pointerId) return
+      bodyDrag.current = null
+      data.moveBody?.({ x: 0, y: 0 }, false, true)
+    },
+  }
+
+  const endpointHandlers = (handle: 'start' | 'end') => ({
+    onPointerDown: (event: ReactPointer<HTMLButtonElement>) => {
+      if (event.button !== 0 || !data.dragEndpoint || connector.locked || endpointDrag.current) return
+      event.stopPropagation()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      const pt = screen(event)
+      endpointDrag.current = {
+        pointer: event.pointerId,
+        handle,
+        startMouse: pt,
+        lastPointer: pt,
+        lastAlt: event.altKey,
+        moved: false,
+      }
+    },
+    onPointerMove: (event: ReactPointer<HTMLButtonElement>) => {
+      const active = endpointDrag.current
+      if (!active || active.pointer !== event.pointerId || !data.dragEndpoint) return
+      const cur = screen(event)
+      const delta = subtract(cur, active.startMouse)
+      if (!active.moved && Math.hypot(delta.x, delta.y) * flow.getZoom() < 2) return
+      active.moved = true
+      active.lastPointer = cur
+      active.lastAlt = event.altKey
+      data.dragEndpoint(active.handle, cur, event.altKey, false)
+    },
+    onPointerUp: (event: ReactPointer<HTMLButtonElement>) => {
+      const active = endpointDrag.current
+      if (!active || active.pointer !== event.pointerId || !data.dragEndpoint) return
+      endpointDrag.current = null
+      if (active.moved) data.dragEndpoint(active.handle, active.lastPointer, active.lastAlt, true)
+      else data.dragEndpoint(active.handle, active.startMouse, active.lastAlt, false, true)
+    },
+    onPointerCancel: (event: ReactPointer<HTMLButtonElement>) => {
+      const active = endpointDrag.current
+      if (!active || active.pointer !== event.pointerId || !data.dragEndpoint) return
+      endpointDrag.current = null
+      data.dragEndpoint(active.handle, active.startMouse, false, false, true)
+    },
+    onLostPointerCapture: (event: ReactPointer<HTMLButtonElement>) => {
+      const active = endpointDrag.current
+      if (!active || active.pointer !== event.pointerId || !data.dragEndpoint) return
+      endpointDrag.current = null
+      data.dragEndpoint(active.handle, active.startMouse, false, false, true)
+    },
+    onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation()
+    },
+  })
+
   const transform = (point: Point, y = '-50%') => ({ transform: `translate(${point.x}px,${point.y}px) translate(-50%, ${y})` })
-  const dash = strokeDashArray(link.style.pattern)
-  const opacity = (dim ? 0.27 : 1) * (link.style.opacity ?? 1)
+  const dash = strokeDashArray(connector.style.pattern)
+  const activeHighlight = focused || Boolean(selected)
+  const opacity = (dim ? 0.27 : 1) * (connector.style.opacity ?? 1)
+  const isLine = connector.representation === 'line'
+  const showEndpointGrips = activeHighlight && !data.proxy && !!data.dragEndpoint && !connector.locked && connector.kind !== 'hierarchy'
   return <>
+    <path
+      d={route.path}
+      fill="none"
+      stroke="transparent"
+      strokeWidth={Math.max(14, connector.style.width + 10)}
+      style={{ pointerEvents: 'stroke', cursor: data.moveBody && !connector.locked ? 'grab' : 'pointer' }}
+      {...bodyPointer}
+    />
     <BaseEdge id={id} path={route.path} markerStart={markerStart} markerEnd={markerEnd} style={{
-      stroke: link.style.color,
-      strokeWidth: link.style.width + (focused ? 1 : 0),
+      stroke: connector.style.color,
+      strokeWidth: connector.style.width + (activeHighlight ? 1 : 0),
       strokeDasharray: dash,
       strokeLinecap: 'round',
       opacity,
+      pointerEvents: 'none',
     }} />
     <EdgeLabelRenderer>
-      {((showLabel && link.title.trim().length > 0) || focused || hovered || drag.current?.grip === 'label') && (
+      {((showLabel && connector.title.trim().length > 0) || focused || hovered || drag.current?.grip === 'label') && (
         <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(route.label)}>
-          <button className={`edge-title ${focused ? 'edge-active' : ''} ${link.title.trim() ? '' : 'is-placeholder'}`} onClick={() => {
-            if (!suppressLabelClick.current) data.select()
+          <button className={`edge-title ${activeHighlight ? 'edge-active' : ''} ${connector.title.trim() ? '' : 'is-placeholder'}`} onClick={event => {
+            if (!suppressLabelClick.current) data.select(event.shiftKey)
             suppressLabelClick.current = false
           }}
-            style={{ '--accent': link.style.color } as CSSProperties}
+            style={{ '--accent': connector.style.color } as CSSProperties}
             title={data.proxy ? 'Relationship to a hidden node' : 'Drag to move label along the line'}
             {...handlers('label', original.label)}>
-            {link.title || 'Add label'}{data.proxy ? ' · proxy' : ''}
+            {connector.title || (isLine ? 'Line' : 'Add label')}{data.proxy ? ' · proxy' : ''}
           </button>
         </div>
       )}
@@ -879,7 +902,7 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
       ))}
       {data.open && <div data-relation={id} className={`edge-note anchored-note nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(route.note, '0%')}>
         <button className="note-grip" title="Drag notes" aria-label="Drag notes" {...handlers('note', original.note)}>Notes</button>
-        <div dangerouslySetInnerHTML={{ __html: renderNotes(link.notes) }} />
+        <div dangerouslySetInnerHTML={{ __html: renderNotes(connector.notes) }} />
       </div>}
       {data.editing && !data.proxy && <>
         {!route.waypoints.length && <button data-relation={id} className="route-grip nodrag nopan"
@@ -888,9 +911,33 @@ export const Relationship = memo(function Relationship({ id, data, markerStart, 
           className="route-grip waypoint nodrag nopan" style={transform(point)} aria-label={`Waypoint ${index + 1}`}
           title="Drag to move · right-click to remove" {...handlers(index, original.waypoints[index])} />)}
       </>}
+      {showEndpointGrips && <>
+        <button
+          type="button"
+          data-relation={id}
+          data-endpoint="start"
+          className={`line-grip endpoint-grip nodrag nopan ${connector.start.kind === 'entity' ? 'is-attached' : ''}`}
+          style={transform(route.startPoint)}
+          aria-label="Move line start"
+          title={connector.start.kind === 'entity' ? 'Drag to move, reconnect, or detach start (Alt disables snap)' : 'Drag to move or attach start (Alt disables snap)'}
+          {...endpointHandlers('start')}
+        />
+        <button
+          type="button"
+          data-relation={id}
+          data-endpoint="end"
+          className={`line-grip endpoint-grip nodrag nopan ${connector.end.kind === 'entity' ? 'is-attached' : ''}`}
+          style={transform(route.endPoint)}
+          aria-label="Move line end"
+          title={connector.end.kind === 'entity' ? 'Drag to move, reconnect, or detach end (Alt disables snap)' : 'Drag to move or attach end (Alt disables snap)'}
+          {...endpointHandlers('end')}
+        />
+      </>}
     </EdgeLabelRenderer>
   </>
 })
+
+export const Relationship = ConnectorEdge
 
 // Escape raw HTML and render links and images as inert text.
 const escapeHtml = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -915,5 +962,4 @@ export const nodeTypes = {
   sticky: StickyNode,
   icon: IconNode,
   container: ContainerNode,
-  line: LineNode,
 }

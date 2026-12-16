@@ -68,8 +68,12 @@ test('shared board interactions survive reload', async ({ page }) => {
   await page.mouse.down()
   await page.mouse.move(box.x + 81, box.y + 30, { steps: 6 })
   await page.mouse.up()
-  expect((await readStorage()).board.entities.find(node => node.id === 'storage')?.position)
-    .not.toEqual(beforeDrag.board.entities.find(node => node.id === 'storage')?.position)
+  const entityPos = (snap: Awaited<ReturnType<typeof readStorage>>, id: string) => {
+    const e = snap.board.entities.find(node => node.id === id)
+    return e && e.kind !== 'line' ? e.position : undefined
+  }
+  expect(entityPos(await readStorage(), 'storage'))
+    .not.toEqual(entityPos(beforeDrag, 'storage'))
 
   const ink = page.locator('.ink').first()
   const inkBox = (await ink.boundingBox())!

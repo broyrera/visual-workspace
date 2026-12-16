@@ -1,6 +1,9 @@
 import {
   MINDMAP_CARD_SIZE,
   MIN_ENTITY_SIZES,
+  isConnectableEntity,
+  type AnchorSpec,
+  type ConnectorEndpoint,
   type Point,
   type ShapeKind,
   type Size,
@@ -13,17 +16,39 @@ export function boxCenter(box: Box): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
-export function getEntityBounds(entity: VisualEntity, measured?: Size): Box {
+export function resolveEndpointPoint(
+  endpoint: ConnectorEndpoint,
+  resolveEntityBox?: (entityId: string) => Box | undefined,
+): Point {
+  if (endpoint.kind === 'free') return endpoint.point
+  const box = resolveEntityBox?.(endpoint.entityId)
+  if (!box) return { x: 0, y: 0 }
+  if (endpoint.anchor?.mode === 'perimeter') {
+    return {
+      x: box.x + endpoint.anchor.nx * box.width,
+      y: box.y + endpoint.anchor.ny * box.height,
+    }
+  }
+  return boxCenter(box)
+}
+
+export function getEntityBounds(
+  entity: VisualEntity,
+  measured?: Size,
+  resolveEntityBox?: (entityId: string) => Box | undefined,
+): Box {
   if (entity.kind === 'mindmap') {
     const size = measured ?? MINDMAP_CARD_SIZE
     return { x: entity.position.x, y: entity.position.y, width: size.width, height: size.height }
   }
   if (entity.kind === 'line') {
     const pad = 8
-    const minX = Math.min(entity.position.x, entity.end.x) - pad
-    const minY = Math.min(entity.position.y, entity.end.y) - pad
-    const maxX = Math.max(entity.position.x, entity.end.x) + pad
-    const maxY = Math.max(entity.position.y, entity.end.y) + pad
+    const a = resolveEndpointPoint(entity.start, resolveEntityBox)
+    const b = resolveEndpointPoint(entity.end, resolveEntityBox)
+    const minX = Math.min(a.x, b.x) - pad
+    const minY = Math.min(a.y, b.y) - pad
+    const maxX = Math.max(a.x, b.x) + pad
+    const maxY = Math.max(a.y, b.y) + pad
     return {
       x: minX,
       y: minY,
@@ -83,14 +108,26 @@ function intersectOffsetEllipse(
   return { x: rayOrigin.x + dx * t, y: rayOrigin.y + dy * t }
 }
 
+export function resolveAnchorTarget(box: Box, toward: Point, anchor?: AnchorSpec): Point {
+  if (anchor?.mode === 'perimeter') {
+    return {
+      x: box.x + anchor.nx * box.width,
+      y: box.y + anchor.ny * box.height,
+    }
+  }
+  return toward
+}
+
 export function getConnectionAnchor(
   entity: Pick<VisualEntity, 'kind'> & { shape?: ShapeKind; style?: unknown },
   box: Box,
   toward: Point,
+  anchor?: AnchorSpec,
 ): Point {
+  const effectiveToward = resolveAnchorTarget(box, toward, anchor)
   const middle = boxCenter(box)
-  const dx = toward.x - middle.x
-  const dy = toward.y - middle.y
+  const dx = effectiveToward.x - middle.x
+  const dy = effectiveToward.y - middle.y
   const rx = box.width / 2
   const ry = box.height / 2
   if (rx <= 0 || ry <= 0) return middle
@@ -106,7 +143,7 @@ export function getConnectionAnchor(
       return { x: middle.x + dx * t, y: middle.y + dy * t }
     }
     if (entity.shape === 'rounded-rectangle') {
-      const rectPt = getBoxAnchor(box, toward)
+      const rectPt = getBoxAnchor(box, effectiveToward)
       const styleObj = entity.style as { cornerRadius?: number } | undefined
       const r = Math.min(styleObj?.cornerRadius ?? 18, rx, ry)
       if (r <= 0.5) return rectPt
@@ -121,7 +158,7 @@ export function getConnectionAnchor(
       return rectPt
     }
     if (entity.shape === 'cylinder') {
-      const rectPt = getBoxAnchor(box, toward)
+      const rectPt = getBoxAnchor(box, effectiveToward)
       const capRy = Math.min(ry * 0.24, 18)
       if (Math.abs(rectPt.y - middle.y) <= ry - capRy) return rectPt
       const capCenter = {
@@ -132,7 +169,7 @@ export function getConnectionAnchor(
     }
   }
 
-  return getBoxAnchor(box, toward)
+  return getBoxAnchor(box, effectiveToward)
 }
 
 export function pointToSegmentDistance(point: Point, a: Point, b: Point): number {
@@ -144,9 +181,26 @@ export function pointToSegmentDistance(point: Point, a: Point, b: Point): number
   return Math.hypot(point.x - (a.x + t * vx), point.y - (a.y + t * vy))
 }
 
-export function hitTestEntity(entity: VisualEntity, point: Point, measured?: Size, tolerance = 4): boolean {
+export function hitTestLinePath(points: Point[], point: Point, tolerance: number): boolean {
+  if (points.length === 0) return false
+  if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y) <= tolerance
+  for (let i = 1; i < points.length; i++) {
+    if (pointToSegmentDistance(point, points[i - 1], points[i]) <= tolerance) return true
+  }
+  return false
+}
+
+export function hitTestEntity(
+  entity: VisualEntity,
+  point: Point,
+  measured?: Size,
+  tolerance = 4,
+  resolveEntityBox?: (entityId: string) => Box | undefined,
+): boolean {
   if (entity.kind === 'line') {
-    return pointToSegmentDistance(point, entity.position, entity.end) <= Math.max(8, entity.style.width / 2 + tolerance)
+    const a = resolveEndpointPoint(entity.start, resolveEntityBox)
+    const b = resolveEndpointPoint(entity.end, resolveEntityBox)
+    return pointToSegmentDistance(point, a, b) <= Math.max(8, entity.style.width / 2 + tolerance)
   }
   const box = getEntityBounds(entity, measured)
   if (
@@ -194,4 +248,106 @@ export function clampResize(
     return { width: side, height: side }
   }
   return { width, height }
+}
+
+export interface AttachmentCandidate {
+  entity: VisualEntity
+  box: Box
+  anchor: AnchorSpec
+  snapPoint: Point
+  perimeterDistance: number
+  inside: boolean
+  isContainer: boolean
+  order: number
+}
+
+const CARDINAL_NORMALS: readonly Point[] = [
+  { x: 0.5, y: 0 },
+  { x: 1, y: 0.5 },
+  { x: 0.5, y: 1 },
+  { x: 0, y: 0.5 },
+]
+
+export function evaluateAttachmentCandidate(
+  entity: VisualEntity,
+  box: Box,
+  pointer: Point,
+  zoom: number,
+  order: number,
+  oppositePoint?: Point,
+): AttachmentCandidate | undefined {
+  if (!isConnectableEntity(entity) || box.width <= 0 || box.height <= 0) return undefined
+  const safeZoom = Math.max(0.2, zoom)
+  const tolerance = 14 / safeZoom
+  const perimeterBand = 10 / safeZoom
+  const cardinalSnap = 7 / safeZoom
+  const inside = hitTestEntity(entity, pointer, box, 0)
+  const near = inside || hitTestEntity(entity, pointer, box, tolerance)
+  if (!near) return undefined
+
+  const center = boxCenter(box)
+  const perimeterPt = getConnectionAnchor(entity, box, pointer)
+  const perimeterDist = Math.hypot(pointer.x - perimeterPt.x, pointer.y - perimeterPt.y)
+
+  // Containers only attach along their border band so drawing freely inside a container is unimpeded.
+  if (entity.kind === 'container' && perimeterDist > tolerance) {
+    return undefined
+  }
+
+  let anchor: AnchorSpec = { mode: 'auto' }
+  let snapPoint = oppositePoint ? getConnectionAnchor(entity, box, oppositePoint) : perimeterPt
+  if (!inside || perimeterDist <= perimeterBand || entity.kind === 'container') {
+    let bestAnchorPt: Point = perimeterPt
+    let minCardinal = Infinity
+    for (const c of CARDINAL_NORMALS) {
+      const worldPt = getConnectionAnchor(entity, box, {
+        x: box.x + c.x * box.width,
+        y: box.y + c.y * box.height,
+      })
+      const d = Math.hypot(pointer.x - worldPt.x, pointer.y - worldPt.y)
+      if (d <= cardinalSnap && d < minCardinal) {
+        minCardinal = d
+        bestAnchorPt = worldPt
+        anchor = { mode: 'perimeter', nx: c.x, ny: c.y }
+      }
+    }
+    if (anchor.mode === 'auto') {
+      const nx = Math.max(0, Math.min(1, (perimeterPt.x - box.x) / box.width))
+      const ny = Math.max(0, Math.min(1, (perimeterPt.y - box.y) / box.height))
+      if (Math.hypot(nx - 0.5, ny - 0.5) > 1e-4) {
+        anchor = { mode: 'perimeter', nx: Number(nx.toFixed(4)), ny: Number(ny.toFixed(4)) }
+        bestAnchorPt = getConnectionAnchor(entity, box, center, anchor)
+      }
+    }
+    snapPoint = bestAnchorPt
+  }
+
+  return {
+    entity,
+    box,
+    anchor,
+    snapPoint,
+    perimeterDistance: perimeterDist,
+    inside,
+    isContainer: entity.kind === 'container',
+    order,
+  }
+}
+
+export function pickBestAttachmentCandidate(candidates: AttachmentCandidate[]): AttachmentCandidate | undefined {
+  if (!candidates.length) return undefined
+  return [...candidates].sort((a, b) => {
+    // 1. Foreground primitives take precedence over container borders unless container edge is much closer.
+    if (a.isContainer !== b.isContainer) return a.isContainer ? 1 : -1
+    // 2. Pointer strictly inside entity beats halo-only hit.
+    if (a.inside !== b.inside) return a.inside ? -1 : 1
+    // 3. When overlapping, smaller area (deeper nested / more specific) beats larger enclosing entity.
+    const areaA = a.box.width * a.box.height
+    const areaB = b.box.width * b.box.height
+    if (Math.abs(areaA - areaB) > 1) return areaA - areaB
+    // 4. Higher stacking order wins ties, then closer perimeter distance, then deterministic ID.
+    if (a.order !== b.order) return b.order - a.order
+    if (Math.abs(a.perimeterDistance - b.perimeterDistance) > 0.5) return a.perimeterDistance - b.perimeterDistance
+    return a.entity.id < b.entity.id ? -1 : a.entity.id > b.entity.id ? 1 : 0
+  })[0]
 }

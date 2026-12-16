@@ -1,5 +1,12 @@
 import { getBezierPath, Position } from '@xyflow/react'
 import {
+  connectionToConnectorSnapshot,
+  isEffectiveHidden,
+  lineToConnectorSnapshot,
+  resolveConnectorEndpoint,
+  type ConnectorSnapshot,
+} from './connector'
+import {
   getEntityText,
   hierarchy,
   incidentIndex,
@@ -8,38 +15,56 @@ import {
   neighborhood,
   project,
   type Board,
+  type ConnectorEndpoint,
   type Geometry,
+  type LineEntity,
   type Point,
   type Size,
+  type VisualEntity,
 } from './domain'
 import type { Focus } from './editor-state'
-import { getEntityBounds } from './geometry'
+import {
+  evaluateAttachmentCandidate,
+  getEntityBounds,
+  pickBestAttachmentCandidate,
+  type AttachmentCandidate,
+  type Box,
+} from './geometry'
 import { cardSize } from './layout'
 import type {
+  ConnectorEdgeData,
+  EndpointDragHandler,
   HierarchyEdge,
-  LineAdjustHandler,
+  LineBodyDragHandler,
+  LineEdge,
   ResizeHandler,
   WorkspaceEdge,
   WorkspaceNode,
 } from './renderers'
-import { parallelLanes, routeRelationship } from './routing'
+import { parallelLanes, routeConnector, type ConnectorRouteInput } from './routing'
 import { BoxIndex } from './spatial'
 
-type Route = Parameters<typeof routeRelationship>[0]
-type GeometryResult = ReturnType<typeof routeRelationship>
+type Route = ConnectorRouteInput
+type GeometryResult = ReturnType<typeof routeConnector>
 type PlannedRoute = { input: Route; result: GeometryResult }
-type ProjectedLink = ReturnType<typeof project>[number]
-type SceneEdge = WorkspaceEdge | HierarchyEdge
+type SceneEdge = WorkspaceEdge | HierarchyEdge | LineEdge
 type Events = {
   collapse: (id: string) => void
-  select: (id: string) => void
+  select: (id: string, additive?: boolean) => void
   geometry: (id: string, value: Geometry) => void
   add: (id: string, where: 'child' | 'above' | 'below') => void
   reparent: (id: string, parent?: string) => void
   label: (id: string) => void
   resize?: (id: string, pos: Point, size: Size, finish?: boolean, cancel?: boolean) => void
-  adjustLine?: (id: string, start: Point, end: Point, finish?: boolean, cancel?: boolean) => void
+  moveLine?: (id: string, delta: Point, finish?: boolean, cancel?: boolean) => void
+  dragEndpoint?: (id: string, handle: 'start' | 'end', pointer: Point, altKey: boolean, finish?: boolean, cancel?: boolean) => void
 }
+export type EndpointDraft = {
+  id: string
+  handle: 'start' | 'end'
+  endpoint: ConnectorEndpoint
+}
+
 type Interaction = {
   selected: string[]
   focus: Focus | null
@@ -50,19 +75,45 @@ type Interaction = {
   editingNodes: boolean
   drag: Record<string, Point>
   resizeDraft?: { id: string; position: Point; size: Size } | null
-  lineDraft?: { id: string; position: Point; end: Point } | null
+  lineDraft?: { ids: string[]; delta: Point } | null
+  endpointDraft?: EndpointDraft | null
   sizes: Map<string, Size>
 }
 type IndexedBoard = ReturnType<typeof indexBoard>
 
 function indexBoard(board: Board) {
   const graph = hierarchy(board)
-  const visible = board.entities.filter(entity =>
-    !isHierarchyParticipant(entity) || graph.representative(entity.id) === entity.id)
-  const links = project(board, graph)
+  const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+  const connMap = new Map(board.connections.map(edge => [edge.id, edge]))
+  const entityHidden = (id: string) => {
+    const entity = entityMap.get(id)
+    if (!entity) return true
+    if (isEffectiveHidden(id, entityMap, connMap)) return true
+    return isHierarchyParticipant(entity) && graph.representative(id) !== id
+  }
+  const visible = board.entities.filter(entity => {
+    if (isEffectiveHidden(entity.id, entityMap, connMap)) return false
+    if (isHierarchyParticipant(entity) && graph.representative(entity.id) !== entity.id) return false
+    if (entity.kind === 'line') {
+      if (entity.start.kind === 'entity' && isEffectiveHidden(entity.start.entityId, entityMap, connMap)) return false
+      if (entity.end.kind === 'entity' && isEffectiveHidden(entity.end.entityId, entityMap, connMap)) return false
+    }
+    return true
+  })
+  const visibleLines = visible.filter((entity): entity is LineEntity => entity.kind === 'line')
+  const visibleNodes = visible.filter(entity => entity.kind !== 'line')
+  const links = project(board, graph).filter(link =>
+    !isEffectiveHidden(link.id, entityMap, connMap) &&
+    !entityHidden(link.source) &&
+    !entityHidden(link.target),
+  )
   return {
     graph,
+    entityMap,
+    connMap,
     visible,
+    visibleNodes,
+    visibleLines,
     links,
     incident: incidentIndex(links),
     linksById: new Map(links.map(link => [link.id, link])),
@@ -76,7 +127,15 @@ function sameGeometry(previous: Board, board: Board) {
     (previous.entities === board.entities || (previous.entities.length === board.entities.length && previous.entities.every((entity, i) => {
       const next = board.entities[i]
       if (entity === next) return true
-      if (entity.id !== next.id || entity.kind !== next.kind || entity.position !== next.position) return false
+      if (entity.id !== next.id || entity.kind !== next.kind) return false
+      if (Boolean(entity.hidden) !== Boolean(next.hidden) || entity.parentId !== next.parentId) return false
+      if (entity.kind === 'line' && next.kind === 'line') {
+        return entity.start === next.start && entity.end === next.end &&
+          entity.label === next.label && entity.style.routing === next.style.routing &&
+          entity.geometry === next.geometry && entity.labels === next.labels
+      }
+      if (entity.kind === 'line' || next.kind === 'line') return false
+      if (entity.position !== next.position) return false
       if ('size' in entity && 'size' in next && entity.size !== next.size) return false
       if (entity.kind === 'shape' && next.kind === 'shape' &&
           (entity.shape !== next.shape || entity.style.cornerRadius !== next.style.cornerRadius)) return false
@@ -86,52 +145,75 @@ function sameGeometry(previous: Board, board: Board) {
       previous.connections.every((link, i) => {
         const next = board.connections[i]
         return link === next || (link.id === next.id && link.kind === next.kind && link.source === next.source &&
-          link.target === next.target && link.title === next.title && link.style.routing === next.style.routing &&
-          link.geometry === next.geometry && link.labels === next.labels)
+          link.target === next.target && link.sourceAnchor === next.sourceAnchor && link.targetAnchor === next.targetAnchor &&
+          link.title === next.title && link.style.routing === next.style.routing &&
+          link.geometry === next.geometry && link.labels === next.labels &&
+          Boolean(link.hidden) === Boolean(next.hidden))
       })))
 }
 
 function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
-  const boxes = new Map<string, ReturnType<typeof getEntityBounds>>()
+  const boxes = new Map<string, Box>()
   const obstacles = new BoxIndex()
   const labels = new BoxIndex()
+  const connectableIndex = new BoxIndex()
+  const connectableMeta = new Map<Box, { entity: VisualEntity; order: number }>()
 
-  for (const entity of index.visible) {
-    if (!isConnectableEntity(entity) && entity.kind !== 'freehand') continue
+  index.visibleNodes.forEach((entity, order) => {
     const box = getEntityBounds(entity, sizes.get(entity.id) ?? cardSize)
     boxes.set(entity.id, box)
-    if (entity.kind !== 'container') obstacles.add(box)
-  }
+    if (isConnectableEntity(entity)) {
+      connectableIndex.add(box)
+      connectableMeta.set(box, { entity, order })
+    }
+    if ((isConnectableEntity(entity) || entity.kind === 'freehand') && entity.kind !== 'container') {
+      obstacles.add(box)
+    }
+  })
 
   const candidates = index.links.filter(link => link.kind === 'relation')
   const lanes = parallelLanes(candidates)
   const plans = new Map<string, PlannedRoute>()
-  for (const link of candidates) {
-    const source = boxes.get(link.source)
-    const target = boxes.get(link.target)
-    if (!source || !target) continue
-    const sourceEntity = index.graph.entities.get(link.source)
-    const targetEntity = index.graph.entities.get(link.target)
+
+  const runPlan = (snapshot: ConnectorSnapshot, lane: number, projectedProxy = false) => {
+    const src = resolveConnectorEndpoint(snapshot.start, index.entityMap, sizes, index.graph.representative, boxes)
+    const dst = resolveConnectorEndpoint(snapshot.end, index.entityMap, sizes, index.graph.representative, boxes)
+    const proxy = projectedProxy || src.proxy || dst.proxy
     const input: Route = {
-      link,
-      source,
-      target,
-      sourceEntity,
-      targetEntity,
-      lane: lanes.get(link.id) ?? 0,
-      proxy: link.proxy,
+      id: snapshot.id,
+      sourceId: src.entityId,
+      targetId: dst.entityId,
+      source: src.box,
+      target: dst.box,
+      sourceEntity: src.entity,
+      targetEntity: dst.entity,
+      sourceAnchor: src.anchor,
+      targetAnchor: dst.anchor,
+      style: snapshot.style,
+      title: snapshot.title,
+      labels: snapshot.labels,
+      geometry: snapshot.geometry,
+      lane,
+      proxy,
       obstacles: [],
-      obstacleAt: point => obstacles.intersects({ ...point, width: 0, height: 0 }, 9, box => box === source || box === target),
+      obstacleAt: point => obstacles.intersects({ ...point, width: 0, height: 0 }, 9, box => box === src.box || box === dst.box),
       labelAt: box => obstacles.intersects(box, 3) || labels.intersects(box, 3),
     }
-    const result = routeRelationship(input)
+    const result = routeConnector(input)
     const { obstacleAt: _obstacleAt, labelAt: _labelAt, ...draftInput } = input
     void _obstacleAt; void _labelAt
-    plans.set(link.id, { input: draftInput, result })
-    if (link.title.trim().length > 0) labels.add(result.labelBox)
+    plans.set(snapshot.id, { input: draftInput, result })
+    if (snapshot.title.trim().length > 0) labels.add(result.labelBox)
     for (const extra of result.extraLabels) labels.add(extra.box)
   }
-  return { boxes, plans }
+
+  for (const link of candidates) {
+    runPlan(connectionToConnectorSnapshot(link, index.openNotes), lanes.get(link.id) ?? 0, Boolean(link.proxy))
+  }
+  for (const line of index.visibleLines) {
+    runPlan(lineToConnectorSnapshot(line, index.openNotes), 0)
+  }
+  return { boxes, plans, connectableIndex, connectableMeta }
 }
 
 function stableSizes(a: Interaction['sizes'], b: Interaction['sizes']) {
@@ -152,7 +234,7 @@ export function createCanvasProjection() {
   const equal = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((value, i) => value === b[i])
 
   return function projectCanvas(board: Board, interaction: Interaction, events: Events) {
-    const { selected, focus, source, routing, drag, resizeDraft, lineDraft, sizes } = interaction
+    const { selected, focus, source, routing, drag, resizeDraft, lineDraft, endpointDraft, sizes } = interaction
     if (indexedBoard !== board) {
       index = indexBoard(board)
       indexedBoard = board
@@ -162,11 +244,24 @@ export function createCanvasProjection() {
       measured = sizes
     }
     geometryBoard = board
-    const { graph, visible, links } = index
+    const { graph, visibleNodes, visibleLines, links } = index
     const active = focus?.kind === 'edge' ? index.linksById.get(focus.id) : undefined
+    const selectedLineHighlight = selected.length === 1
+      ? visibleLines.find(line => line.id === selected[0])
+      : undefined
     const highlight = focus?.kind === 'node' && graph.entities.has(focus.id)
-      ? neighborhood(focus.id, index.incident.get(focus.id) ?? []) : active
-        ? { nodes: new Set([active.source, active.target]), edges: new Set([active.id]) } : null
+      ? neighborhood(focus.id, index.incident.get(focus.id) ?? [])
+      : active
+        ? { nodes: new Set([active.source, active.target]), edges: new Set([active.id]) }
+        : selectedLineHighlight
+          ? {
+              nodes: new Set([
+                ...(selectedLineHighlight.start.kind === 'entity' ? [selectedLineHighlight.start.entityId] : []),
+                ...(selectedLineHighlight.end.kind === 'entity' ? [selectedLineHighlight.end.entityId] : []),
+              ]),
+              edges: new Set([selectedLineHighlight.id]),
+            }
+          : null
     const selection = new Set(selected)
     const nextNodes = new Map<string, { input: readonly unknown[]; view: WorkspaceNode }>()
     const nextEdges = new Map<string, { input: readonly unknown[]; view: SceneEdge }>()
@@ -186,11 +281,13 @@ export function createCanvasProjection() {
     const showActions = interaction.editingNodes && !interaction.dragging
     const makeResizeHandler = (id: string): ResizeHandler | undefined =>
       events.resize ? (pos, size, finish, cancel) => events.resize!(id, pos, size, finish, cancel) : undefined
-    const makeLineAdjustHandler = (id: string): LineAdjustHandler | undefined =>
-      events.adjustLine ? (start, end, finish, cancel) => events.adjustLine!(id, start, end, finish, cancel) : undefined
+    const makeMoveBodyHandler = (id: string): LineBodyDragHandler | undefined =>
+      events.moveLine ? (delta, finish, cancel) => events.moveLine!(id, delta, finish, cancel) : undefined
+    const makeDragEndpointHandler = (id: string): EndpointDragHandler | undefined =>
+      events.dragEndpoint ? (handle, ptr, alt, finish, cancel) => events.dragEndpoint!(id, handle, ptr, alt, finish, cancel) : undefined
 
-    const liveBoxes = new Map<string, ReturnType<typeof getEntityBounds>>()
-    const nodes = visible.map((entity): WorkspaceNode => {
+    const liveBoxes = new Map<string, Box>()
+    const nodes = visibleNodes.map((entity): WorkspaceNode => {
       const dim = !!highlight && !highlight.nodes.has(entity.id)
       const focused = !!highlight?.nodes.has(entity.id) || source === entity.id
       const isSelected = selection.has(entity.id)
@@ -209,7 +306,7 @@ export function createCanvasProjection() {
           id: entity.id,
           ariaLabel: entity.title,
           type: 'card',
-          zIndex: 3,
+          zIndex: 2002,
           ...cardSize,
           position,
           measured: { width: size.width, height: size.height },
@@ -233,51 +330,16 @@ export function createCanvasProjection() {
 
       if (entity.kind === 'freehand') {
         const position = drag[entity.id] ?? entity.position
+        liveBoxes.set(entity.id, { ...position, width: entity.size.width, height: entity.size.height })
         return reuse(nodeCache, nextNodes, entity.id, [entity, position, isSelected, !!highlight], () => ({
           id: entity.id,
           type: 'ink',
-          zIndex: 2,
+          zIndex: 2001,
           position,
           width: entity.size.width,
           height: entity.size.height,
           selected: isSelected,
           data: { stroke: entity, dim: !!highlight },
-        }))
-      }
-
-      if (entity.kind === 'line') {
-        const activeLine = lineDraft?.id === entity.id
-          ? { ...entity, position: lineDraft.position, end: lineDraft.end }
-          : entity
-        const baseBounds = getEntityBounds(activeLine)
-        const dragged = drag[entity.id]
-        const dx = dragged ? dragged.x - baseBounds.x : 0
-        const dy = dragged ? dragged.y - baseBounds.y : 0
-        const finalEntity = dx || dy
-          ? {
-              ...activeLine,
-              position: { x: activeLine.position.x + dx, y: activeLine.position.y + dy },
-              end: { x: activeLine.end.x + dx, y: activeLine.end.y + dy },
-            }
-          : activeLine
-        const bounds = getEntityBounds(finalEntity)
-        return reuse(nodeCache, nextNodes, entity.id, [
-          finalEntity, bounds.x, bounds.y, bounds.width, bounds.height, isSelected, dim, focused, events.adjustLine,
-        ], () => ({
-          id: entity.id,
-          ariaLabel: entity.label || 'Line',
-          type: 'line',
-          zIndex: 2,
-          position: { x: bounds.x, y: bounds.y },
-          width: bounds.width,
-          height: bounds.height,
-          selected: isSelected,
-          data: {
-            entity: finalEntity,
-            dim,
-            focused,
-            adjust: makeLineAdjustHandler(entity.id),
-          },
         }))
       }
 
@@ -301,7 +363,7 @@ export function createCanvasProjection() {
         ], () => ({
           ...common,
           type: 'shape',
-          zIndex: 3,
+          zIndex: 2002,
           data: {
             entity: activeResize ? { ...entity, position } : entity,
             size,
@@ -318,7 +380,7 @@ export function createCanvasProjection() {
         ], () => ({
           ...common,
           type: 'text',
-          zIndex: 3,
+          zIndex: 2002,
           data: {
             entity: activeResize ? { ...entity, position } : entity,
             size,
@@ -335,7 +397,7 @@ export function createCanvasProjection() {
         ], () => ({
           ...common,
           type: 'sticky',
-          zIndex: 3,
+          zIndex: 2002,
           data: {
             entity: activeResize ? { ...entity, position } : entity,
             size,
@@ -352,7 +414,7 @@ export function createCanvasProjection() {
         ], () => ({
           ...common,
           type: 'icon',
-          zIndex: 3,
+          zIndex: 2002,
           data: {
             entity: activeResize ? { ...entity, position } : entity,
             size,
@@ -363,13 +425,13 @@ export function createCanvasProjection() {
         }))
       }
 
-      // Container entity renders behind foreground primitives
+      // Container entity sits in Band 1 (zIndex 1..999), strictly below Band 2 SVG edges (1000).
       return reuse(nodeCache, nextNodes, entity.id, [
         entity, position, size, dim, focused, isSelected, events.resize,
       ], () => ({
         ...common,
         type: 'container',
-        zIndex: 0,
+        zIndex: 1,
         data: {
           entity: activeResize ? { ...entity, position } : entity,
           size,
@@ -381,7 +443,7 @@ export function createCanvasProjection() {
     })
 
     const routes = new Map<string, Route>()
-    const edges = links.flatMap((link): SceneEdge[] => {
+    const connectionEdges = links.flatMap((link): SceneEdge[] => {
       const focused = highlight?.edges.has(link.id) ?? false
       const dim = !!highlight && !focused
       if (link.kind === 'hierarchy') {
@@ -420,60 +482,204 @@ export function createCanvasProjection() {
       }
       const committed = plan.plans.get(link.id)
       if (!committed) return []
+      const activeEndDraft = endpointDraft?.id === link.id ? endpointDraft : undefined
       const srcLive = (drag[link.source] || resizeDraft?.id === link.source) ? liveBoxes.get(link.source) : undefined
       const dstLive = (drag[link.target] || resizeDraft?.id === link.target) ? liveBoxes.get(link.target) : undefined
-      const live = srcLive || dstLive
-        ? reuse(routeCache, nextRoutes, link.id, [committed, srcLive, dstLive], () => {
-            const input = {
+      const liveSnapshot = activeEndDraft
+        ? {
+            ...connectionToConnectorSnapshot(link, index.openNotes),
+            ...(activeEndDraft.handle === 'start' ? { start: activeEndDraft.endpoint } : { end: activeEndDraft.endpoint }),
+          }
+        : connectionToConnectorSnapshot(link, index.openNotes)
+      const live = (srcLive || dstLive || activeEndDraft)
+        ? reuse(routeCache, nextRoutes, link.id, [committed, srcLive, dstLive, activeEndDraft], () => {
+            const srcRes = activeEndDraft?.handle === 'start'
+              ? resolveConnectorEndpoint(activeEndDraft.endpoint, index.entityMap, sizes, graph.representative, liveBoxes)
+              : undefined
+            const dstRes = activeEndDraft?.handle === 'end'
+              ? resolveConnectorEndpoint(activeEndDraft.endpoint, index.entityMap, sizes, graph.representative, liveBoxes)
+              : undefined
+            const input: Route = {
               ...committed.input,
-              source: srcLive ?? committed.input.source,
-              target: dstLive ?? committed.input.target,
-              choice: committed.result.choice,
+              sourceId: srcRes ? srcRes.entityId : committed.input.sourceId,
+              targetId: dstRes ? dstRes.entityId : committed.input.targetId,
+              source: srcRes ? srcRes.box : (srcLive ?? committed.input.source),
+              target: dstRes ? dstRes.box : (dstLive ?? committed.input.target),
+              sourceEntity: srcRes ? srcRes.entity : committed.input.sourceEntity,
+              targetEntity: dstRes ? dstRes.entity : committed.input.targetEntity,
+              sourceAnchor: srcRes ? srcRes.anchor : committed.input.sourceAnchor,
+              targetAnchor: dstRes ? dstRes.anchor : committed.input.targetAnchor,
+              choice: activeEndDraft ? undefined : committed.result.choice,
             }
-            return { input, result: routeRelationship(input) }
+            return { input, result: routeConnector(input) }
           })
         : committed
       const open = index.openNotes.has(link.id) || interaction.notePreview === link.id
       const edge = reuse(edgeCache, nextEdges, link.id, [
         live, link.style, link.semantics, link.labels, open ? link.notes : undefined,
-        focused, dim, routing === link.id, open, events,
-      ], (): WorkspaceEdge => relationView(link, live, focused, dim, routing === link.id, open, events))
+        link.locked, focused, dim, routing === link.id, open, events,
+      ], (): WorkspaceEdge => connectorEdgeView(
+        'relationship',
+        liveSnapshot,
+        live,
+        focused,
+        false,
+        dim,
+        routing === link.id,
+        open,
+        events,
+        undefined,
+        makeDragEndpointHandler(link.id),
+      ) as WorkspaceEdge)
       routes.set(link.id, live.input)
       return [edge]
     })
 
+    const lineEdges = visibleLines.flatMap((line): SceneEdge[] => {
+      const committed = plan.plans.get(line.id)
+      if (!committed) return []
+      const isSelected = selection.has(line.id)
+      const focused = !!highlight?.edges.has(line.id)
+      const dim = !!highlight && !focused && !isSelected
+      const delta = lineDraft && lineDraft.ids.includes(line.id) ? lineDraft.delta : undefined
+      const activeEndDraft = endpointDraft?.id === line.id ? endpointDraft : undefined
+      const srcEntityId = line.start.kind === 'entity' ? graph.representative(line.start.entityId) : undefined
+      const dstEntityId = line.end.kind === 'entity' ? graph.representative(line.end.entityId) : undefined
+      const srcLive = srcEntityId && (drag[srcEntityId] || resizeDraft?.id === srcEntityId) ? liveBoxes.get(srcEntityId) : undefined
+      const dstLive = dstEntityId && (drag[dstEntityId] || resizeDraft?.id === dstEntityId) ? liveBoxes.get(dstEntityId) : undefined
+
+      let snapshot = lineToConnectorSnapshot(line, index.openNotes)
+      if (delta) {
+        snapshot = {
+          ...snapshot,
+          start: snapshot.start.kind === 'free'
+            ? { kind: 'free', point: { x: snapshot.start.point.x + delta.x, y: snapshot.start.point.y + delta.y } }
+            : snapshot.start,
+          end: snapshot.end.kind === 'free'
+            ? { kind: 'free', point: { x: snapshot.end.point.x + delta.x, y: snapshot.end.point.y + delta.y } }
+            : snapshot.end,
+        }
+      }
+      if (activeEndDraft) {
+        snapshot = {
+          ...snapshot,
+          ...(activeEndDraft.handle === 'start' ? { start: activeEndDraft.endpoint } : { end: activeEndDraft.endpoint }),
+        }
+      }
+
+      const live = (srcLive || dstLive || delta || activeEndDraft)
+        ? reuse(routeCache, nextRoutes, line.id, [committed, srcLive, dstLive, delta, activeEndDraft], () => {
+            const srcRes = resolveConnectorEndpoint(snapshot.start, index.entityMap, sizes, graph.representative, liveBoxes)
+            const dstRes = resolveConnectorEndpoint(snapshot.end, index.entityMap, sizes, graph.representative, liveBoxes)
+            const input: Route = {
+              ...committed.input,
+              sourceId: srcRes.entityId,
+              targetId: dstRes.entityId,
+              source: srcRes.box,
+              target: dstRes.box,
+              sourceEntity: srcRes.entity,
+              targetEntity: dstRes.entity,
+              sourceAnchor: srcRes.anchor,
+              targetAnchor: dstRes.anchor,
+              choice: activeEndDraft ? undefined : committed.result.choice,
+            }
+            return { input, result: routeConnector(input) }
+          })
+        : committed
+
+      const open = index.openNotes.has(line.id) || interaction.notePreview === line.id
+      const edge = reuse(edgeCache, nextEdges, line.id, [
+        live, line.style, line.semantics, line.labels, open ? line.notes : undefined,
+        line.locked, isSelected, focused, dim, routing === line.id, open, events,
+      ], (): LineEdge => connectorEdgeView(
+        'connector-line',
+        snapshot,
+        live,
+        focused,
+        isSelected,
+        dim,
+        routing === line.id,
+        open,
+        events,
+        makeMoveBodyHandler(line.id),
+        makeDragEndpointHandler(line.id),
+      ) as LineEdge)
+      routes.set(line.id, live.input)
+      return [edge]
+    })
+
+    const edges = [...lineEdges, ...connectionEdges]
+
+    const findSnapTarget = (
+      pointer: Point,
+      zoom: number,
+      options: { excludedIds?: ReadonlySet<string>; oppositePoint?: Point } = {},
+    ): AttachmentCandidate | undefined => {
+      const tolerance = 14 / Math.max(0.2, zoom)
+      const boxes = plan.connectableIndex.query({ x: pointer.x, y: pointer.y, width: 0, height: 0 }, tolerance)
+      const found: AttachmentCandidate[] = []
+      for (const box of boxes) {
+        const meta = plan.connectableMeta.get(box)
+        if (!meta) continue
+        if (options.excludedIds?.has(meta.entity.id)) continue
+        const liveBox = liveBoxes.get(meta.entity.id) ?? box
+        const candidate = evaluateAttachmentCandidate(meta.entity, liveBox, pointer, zoom, meta.order, options.oppositePoint)
+        if (candidate) found.push(candidate)
+      }
+      return pickBestAttachmentCandidate(found)
+    }
+
     nodeCache = nextNodes
     edgeCache = nextEdges
     routeCache = nextRoutes
-    return { nodes, edges, graph, active, routes }
+    return {
+      nodes,
+      edges,
+      graph,
+      active,
+      routes,
+      boxes: liveBoxes,
+      connectableBoxes: plan.boxes,
+      findSnapTarget,
+    }
   }
 }
 
-function relationView(
-  link: ProjectedLink,
+function connectorEdgeView(
+  type: 'relationship' | 'connector-line',
+  connector: ConnectorSnapshot,
   route: PlannedRoute,
   focused: boolean,
+  selected: boolean,
   dim: boolean,
   editing: boolean,
   open: boolean,
   events: Events,
-): WorkspaceEdge {
-  return {
-    ...link,
-    type: 'relationship',
-    zIndex: 2,
-    data: {
-      ...route.input,
-      link,
-      computed: route.result,
-      focused,
-      dim,
-      editing,
-      open,
-      select: () => events.select(link.id),
-      update: value => events.geometry(link.id, value),
-    },
+  moveBody?: LineBodyDragHandler,
+  dragEndpoint?: EndpointDragHandler,
+): WorkspaceEdge | LineEdge {
+  const data: ConnectorEdgeData = {
+    ...route.input,
+    connector,
+    computed: route.result,
+    focused,
+    selected,
+    dim,
+    editing,
+    open,
+    select: additive => events.select(connector.id, additive),
+    update: value => events.geometry(connector.id, value),
+    moveBody,
+    dragEndpoint,
   }
+  return {
+    id: connector.id,
+    source: route.input.sourceId ?? connector.id,
+    target: route.input.targetId ?? connector.id,
+    type,
+    zIndex: 1000,
+    data,
+  } as WorkspaceEdge | LineEdge
 }
 
 // Default instance for the benchmark runner. The workspace creates its own per mount.

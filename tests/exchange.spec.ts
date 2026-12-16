@@ -176,7 +176,11 @@ test('invalid import leaves board untouched, compact append preserves existing n
   await expect(page.getByText('Access Token', { exact: true })).toBeVisible()
   const after = (await savedBoard(page)).board
   expect(after.entities).toHaveLength(seed.entities.length + 2)
-  expect(after.entities.find(n => n.id === 'workspace')?.position).toEqual(seed.entities[0].position)
+  const workspacePos = (board: typeof after) => {
+    const e = board.entities.find(n => n.id === 'workspace')
+    return e && e.kind !== 'line' ? e.position : undefined
+  }
+  expect(workspacePos(after)).toEqual(workspacePos(seed))
 
   // Context export for selected node
   await page.getByText('Knowledge model', { exact: true }).click({ button: 'right' })

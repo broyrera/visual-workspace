@@ -106,9 +106,14 @@ function diffEntityFields(
     after[field] = nextVal
   }
 
-  if (!samePoint(prev.position, next.position)) {
-    recordField('position', prev.position, next.position)
+  if (prev.kind !== 'line' && next.kind !== 'line') {
+    if (!samePoint(prev.position, next.position)) {
+      recordField('position', prev.position, next.position)
+    }
   }
+  if (prev.parentId !== next.parentId) recordField('parentId', prev.parentId ?? null, next.parentId ?? null)
+  if (Boolean(prev.locked) !== Boolean(next.locked)) recordField('locked', Boolean(prev.locked), Boolean(next.locked))
+  if (Boolean(prev.hidden) !== Boolean(next.hidden)) recordField('hidden', Boolean(prev.hidden), Boolean(next.hidden))
   if (prev.kind !== next.kind) {
     recordField('kind', prev.kind, next.kind)
     return { changedFields, before, after }
@@ -151,9 +156,15 @@ function diffEntityFields(
     }
     case 'line': {
       const curr = next as typeof prev
-      if (!samePoint(prev.end, curr.end)) recordField('end', prev.end, curr.end)
+      if (!canonicalDeepEqual(prev.start, curr.start)) recordField('start', prev.start, curr.start)
+      if (!canonicalDeepEqual(prev.end, curr.end)) recordField('end', prev.end, curr.end)
       if (prev.label !== curr.label) recordField('label', prev.label ?? null, curr.label ?? null)
+      if (prev.notes !== curr.notes) recordField('notes', prev.notes ?? null, curr.notes ?? null)
+      if (prev.category !== curr.category) recordField('category', prev.category ?? null, curr.category ?? null)
+      if (!canonicalDeepEqual(prev.semantics, curr.semantics)) recordField('semantics', prev.semantics ?? null, curr.semantics ?? null)
+      if (!canonicalDeepEqual(prev.labels ?? [], curr.labels ?? [])) recordField('labels', prev.labels ?? [], curr.labels ?? [])
       if (!canonicalDeepEqual(prev.style, curr.style)) recordField('style', prev.style, curr.style)
+      if (!canonicalDeepEqual(prev.geometry, curr.geometry)) recordField('geometry', prev.geometry ?? null, curr.geometry ?? null)
       break
     }
     case 'freehand': {
@@ -203,12 +214,15 @@ export function computeTransactionDiff(
     const nextParent = afterParents.get(entity.id)
     const label = getEntityText(entity)
     if (!prev) {
+      const pos = entity.kind === 'line'
+        ? (entity.start.kind === 'free' ? entity.start.point : { x: 0, y: 0 })
+        : entity.position
       addedEntities.push({
         id: entity.id,
         kind: entity.kind,
         title: label,
         ...(nextParent ? { parent: nextParent } : {}),
-        position: entity.position,
+        position: pos,
         ...('size' in entity ? { size: entity.size } : {}),
       })
       touchedNodeIds.add(entity.id)
@@ -285,6 +299,21 @@ export function computeTransactionDiff(
     }
     if (prev.target !== edge.target) {
       changedFields.push('target'); beforeFields.target = prev.target; afterFields.target = edge.target
+    }
+    if (!canonicalDeepEqual(prev.sourceAnchor ?? null, edge.sourceAnchor ?? null)) {
+      changedFields.push('sourceAnchor'); beforeFields.sourceAnchor = prev.sourceAnchor ?? null; afterFields.sourceAnchor = edge.sourceAnchor ?? null
+    }
+    if (!canonicalDeepEqual(prev.targetAnchor ?? null, edge.targetAnchor ?? null)) {
+      changedFields.push('targetAnchor'); beforeFields.targetAnchor = prev.targetAnchor ?? null; afterFields.targetAnchor = edge.targetAnchor ?? null
+    }
+    if (prev.parentId !== edge.parentId) {
+      changedFields.push('parentId'); beforeFields.parentId = prev.parentId ?? null; afterFields.parentId = edge.parentId ?? null
+    }
+    if (Boolean(prev.locked) !== Boolean(edge.locked)) {
+      changedFields.push('locked'); beforeFields.locked = Boolean(prev.locked); afterFields.locked = Boolean(edge.locked)
+    }
+    if (Boolean(prev.hidden) !== Boolean(edge.hidden)) {
+      changedFields.push('hidden'); beforeFields.hidden = Boolean(prev.hidden); afterFields.hidden = Boolean(edge.hidden)
     }
     if (prev.title !== edge.title) {
       changedFields.push('title'); beforeFields.title = prev.title; afterFields.title = edge.title

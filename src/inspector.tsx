@@ -444,6 +444,7 @@ export function EntityInspector({
   move,
   resize,
   openNotes,
+  onDetachEndpoint,
 }: {
   entity: Exclude<VisualEntity, { kind: 'freehand' }>
   update: (changes: EntityPatch) => void
@@ -454,6 +455,7 @@ export function EntityInspector({
   move?: (position: { x: number; y: number }) => void
   resize?: (size: Size) => void
   openNotes?: () => void
+  onDetachEndpoint?: (handle: 'start' | 'end') => void
 }) {
   return (
     <aside className="inspector" aria-label="Entity inspector">
@@ -646,10 +648,36 @@ export function EntityInspector({
                   {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
               </label>
+              <label>Routing
+                <select value={entity.style.routing}
+                  onChange={event => update({ kind: 'line', style: { routing: event.target.value as Link['style']['routing'] } })}>
+                  {routings.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                </select>
+              </label>
               <label>Thickness<input type="number" min="1" max="8" value={entity.style.width}
                 onChange={event => update({ kind: 'line', style: { width: Math.max(1, Math.min(8, Number(event.target.value) || 2)) } })} /></label>
+              <label>Opacity
+                <input type="range" min="0.1" max="1" step="0.05" value={entity.style.opacity}
+                  onChange={event => update({ kind: 'line', style: { opacity: Number(event.target.value) } })} />
+              </label>
               <label>Color<input type="color" value={entity.style.color}
                 onChange={event => update({ kind: 'line', style: { color: event.target.value } })} /></label>
+            </div>
+          </details>
+          <details open><summary>Endpoints <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <div className="insp-row">
+                <span>Start: {entity.start.kind === 'entity' ? `Attached (${entity.start.anchor?.mode ?? 'auto'})` : `Free (${Math.round(entity.start.point.x)}, ${Math.round(entity.start.point.y)})`}</span>
+                {entity.start.kind === 'entity' && onDetachEndpoint && (
+                  <button type="button" onClick={() => onDetachEndpoint('start')}>Detach</button>
+                )}
+              </div>
+              <div className="insp-row">
+                <span>End: {entity.end.kind === 'entity' ? `Attached (${entity.end.anchor?.mode ?? 'auto'})` : `Free (${Math.round(entity.end.point.x)}, ${Math.round(entity.end.point.y)})`}</span>
+                {entity.end.kind === 'entity' && onDetachEndpoint && (
+                  <button type="button" onClick={() => onDetachEndpoint('end')}>Detach</button>
+                )}
+              </div>
             </div>
           </details>
         </>
@@ -708,33 +736,35 @@ export function EntityInspector({
         </>
       )}
 
-      <details>
-        <summary>Geometry <ChevronDown size={14} /></summary>
-        <div className="fields">
-          <label>X
-            <input type="number" value={Math.round(entity.position.x)}
-              onChange={event => move?.({ x: Number(event.target.value) || 0, y: entity.position.y })} />
-          </label>
-          <label>Y
-            <input type="number" value={Math.round(entity.position.y)}
-              onChange={event => move?.({ x: entity.position.x, y: Number(event.target.value) || 0 })} />
-          </label>
-          {'size' in entity && (
-            <>
-              <label>Width
-                <input type="number" min="24" value={Math.round(entity.size.width)}
-                  onChange={event => resize?.({ width: Number(event.target.value) || entity.size.width, height: entity.size.height })} />
-              </label>
-              <label>Height
-                <input type="number" min="24" value={Math.round(entity.size.height)}
-                  onChange={event => resize?.({ width: entity.size.width, height: Number(event.target.value) || entity.size.height })} />
-              </label>
-            </>
-          )}
-        </div>
-      </details>
+      {entity.kind !== 'line' && (
+        <details>
+          <summary>Geometry <ChevronDown size={14} /></summary>
+          <div className="fields">
+            <label>X
+              <input type="number" value={Math.round(entity.position.x)}
+                onChange={event => move?.({ x: Number(event.target.value) || 0, y: entity.position.y })} />
+            </label>
+            <label>Y
+              <input type="number" value={Math.round(entity.position.y)}
+                onChange={event => move?.({ x: entity.position.x, y: Number(event.target.value) || 0 })} />
+            </label>
+            {'size' in entity && (
+              <>
+                <label>Width
+                  <input type="number" min="24" value={Math.round(entity.size.width)}
+                    onChange={event => resize?.({ width: Number(event.target.value) || entity.size.width, height: entity.size.height })} />
+                </label>
+                <label>Height
+                  <input type="number" min="24" value={Math.round(entity.size.height)}
+                    onChange={event => resize?.({ width: entity.size.width, height: Number(event.target.value) || entity.size.height })} />
+                </label>
+              </>
+            )}
+          </div>
+        </details>
+      )}
 
-      {openNotes && entity.kind !== 'text' && entity.kind !== 'line' && (
+      {openNotes && entity.kind !== 'text' && (
         <div className="inspector-actions">
           <button type="button" onClick={openNotes}><StickyNote size={13} /> Edit notes</button>
         </div>

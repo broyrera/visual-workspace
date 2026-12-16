@@ -3,7 +3,7 @@ import { seed } from '../src/seed'
 import type { Board, Geometry, Viewport } from '../src/domain'
 import { savedBoard } from './storage'
 
-const vacuum: Board = { version: 3, entities: [], connections: [], collapsed: [], openNotes: [] }
+const vacuum: Board = { version: 4, entities: [], connections: [], collapsed: [], openNotes: [] }
 async function open(page: Page, board: Board, viewport: Viewport = { x: 0, y: 0, zoom: 1 }) {
   await page.addInitScript(snapshot => localStorage.setItem('visual-workspace:poc:v1', JSON.stringify(snapshot)), { board, viewport })
   await page.goto('/')
@@ -27,7 +27,8 @@ for (const routing of ['curve', 'elbow', 'self-loop', 'proxy'] as const) {
     const edge = relation(proxy ? 'Collapsed child' : 'Outside A', self ? 'Outside A' : 'Outside B', geometry, routing === 'elbow' ? 'elbow' : 'curve')
     if (proxy) {
       // Proxy routes ignore manual geometry, so a far right endpoint makes the automatic route enter.
-      entities[1].position.x = 2100
+      const second = entities[1]
+      if (second.kind !== 'line') second.position.x = 2100
     }
     const board: Board = { ...vacuum, entities, collapsed: proxy ? ['Outside A'] : [], connections: [
       ...(proxy ? [{ ...seed.connections[0], id: 'parent', source: 'Outside A', target: 'Collapsed child' }] : []),
@@ -101,9 +102,13 @@ test('an explicit node drag commits once while the viewport shifts under the cap
   await expect.poll(async () => page.locator('.react-flow__viewport').getAttribute('style')).not.toBe(transform)
   await expect(page.locator('.react-flow__node[data-id="Carry"]')).toHaveCount(1)
   await page.mouse.up()
-  expect((await savedBoard(page)).board.entities[0].position.x).toBeGreaterThan(1010)
+  const carryX = (snap: Awaited<ReturnType<typeof savedBoard>>) => {
+    const e = snap.board.entities[0]
+    return e.kind !== 'line' ? e.position.x : -Infinity
+  }
+  expect(carryX(await savedBoard(page))).toBeGreaterThan(1010)
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  expect((await savedBoard(page)).board.entities[0].position.x).toBe(1010)
+  expect(carryX(await savedBoard(page))).toBe(1010)
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
 })
 

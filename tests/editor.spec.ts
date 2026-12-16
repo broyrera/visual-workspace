@@ -135,7 +135,11 @@ test('ELK anchors scoped layout, translates collapsed descendants, and supports 
   await page.getByRole('button', { name: 'Apply layout' }).click()
   await expect(page.getByText('Layout applied', { exact: true })).toBeVisible()
   const after = (await savedBoard(page)).board
-  const position = (board: typeof before, id: string) => board.entities.find(node => node.id === id)!.position
+  const position = (board: typeof before, id: string) => {
+    const e = board.entities.find(node => node.id === id)!
+    if (e.kind === 'line') throw new Error(`Expected positioned entity for ${id}`)
+    return e.position
+  }
   expect(position(after, 'workspace')).toEqual(position(before, 'workspace'))
   expect(position(after, 'storage')).toEqual(position(before, 'storage'))
   expect(position(after, 'canvas')).not.toEqual(position(before, 'canvas'))
@@ -166,7 +170,7 @@ test('migrates a POC board and preserves the original localStorage backup', asyn
   await page.addInitScript(raw => localStorage.setItem('visual-workspace:poc:v1', raw), legacy)
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Expand Canvas engine, 2/2' })).toBeVisible()
-  expect((await savedBoard(page)).board.version).toBe(3)
+  expect((await savedBoard(page)).board.version).toBe(4)
   expect((await savedBoard(page)).viewport.zoom).toBe(0.85)
   expect(await page.evaluate(() => localStorage.getItem('visual-workspace:poc:v1'))).toBe(legacy)
   await page.getByRole('button', { name: 'Expand Canvas engine, 2/2' }).click()

@@ -80,22 +80,42 @@ function reconcileTransientState(
     }
   }
   const entityIds = new Set(next.board.entities.map(entity => entity.id))
+  const lineIds = new Set(next.board.entities.filter(e => e.kind === 'line').map(e => e.id))
   const connectableIds = new Set(next.board.entities.filter(isConnectableEntity).map(entity => entity.id))
   const linkIds = new Set(next.board.connections.map(link => link.id))
+  const prevLineIds = new Set(previous.board.entities.filter(e => e.kind === 'line').map(e => e.id))
+  const prevLinkIds = new Set(previous.board.connections.map(link => link.id))
 
-  const focus = state.focus
+  let focus = state.focus
     ? (state.focus.kind === 'node'
         ? (entityIds.has(state.focus.id) ? state.focus : null)
         : (linkIds.has(state.focus.id) ? state.focus : null))
     : null
-  const selected = state.selected.filter(id => entityIds.has(id))
+  let selected = state.selected.filter(id => entityIds.has(id))
+
+  // Preserve selection identity seamlessly when a connector promotes (Line -> Connection)
+  // or demotes (Connection -> Line) across the storage boundary.
+  if (!focus && state.selected.length === 1) {
+    const promotedId = state.selected[0]
+    if (prevLineIds.has(promotedId) && !entityIds.has(promotedId) && linkIds.has(promotedId)) {
+      focus = { kind: 'edge', id: promotedId }
+      selected = []
+    }
+  } else if (state.focus?.kind === 'edge' && !linkIds.has(state.focus.id)) {
+    const demotedId = state.focus.id
+    if (prevLinkIds.has(demotedId) && lineIds.has(demotedId)) {
+      focus = null
+      selected = [demotedId]
+    }
+  }
+
   const source = state.source && connectableIds.has(state.source) ? state.source : null
   const target = state.target
     ? (state.target.kind === 'reparent'
         ? (entityIds.has(state.target.id) ? state.target : null)
         : (linkIds.has(state.target.id) ? state.target : null))
     : null
-  const routing = state.routing && linkIds.has(state.routing) ? state.routing : null
+  const routing = state.routing && (linkIds.has(state.routing) || lineIds.has(state.routing)) ? state.routing : null
   const inspector = (state.inspector || state.inspectorPinned) && (focus?.kind === 'edge' || (selected.length === 1 && entityIds.has(selected[0])))
 
   return { focus, selected, source, target, routing, inspector }

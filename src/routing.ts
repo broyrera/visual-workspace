@@ -1,4 +1,4 @@
-import type { ConnectionLabel, Link, Point, VisualEntity } from './domain.ts'
+import type { AnchorSpec, ConnectionLabel, Link, LinkStyle, Point, VisualEntity } from './domain.ts'
 import { boxCenter, getBoxAnchor, getConnectionAnchor, type Box } from './geometry.ts'
 import { estimateEdgeLabelSize, overlaps, padBox } from './viewport.ts'
 
@@ -12,7 +12,7 @@ const inside = (point: Point, box: Box, pad = 9) =>
   point.x > box.x - pad && point.x < box.x + box.width + pad &&
   point.y > box.y - pad && point.y < box.y + box.height + pad
 
-type AnchorEntityHint = Pick<VisualEntity, 'kind'> & {
+export type AnchorEntityHint = Pick<VisualEntity, 'kind'> & {
   shape?: 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'diamond' | 'cylinder'
   style?: unknown
 }
@@ -21,24 +21,52 @@ function resolveAnchor(
   entity: AnchorEntityHint | undefined,
   box: Box,
   toward: Point,
+  anchor?: AnchorSpec,
 ): Point {
-  return entity ? getConnectionAnchor(entity, box, toward) : getBoxAnchor(box, toward)
+  if (box.width <= 0 || box.height <= 0) return boxCenter(box)
+  return entity ? getConnectionAnchor(entity, box, toward, anchor) : getBoxAnchor(box, toward)
 }
 
 function samplePointAt(samples: Point[], t: number): { point: Point; tangent: Point } {
+  if (!samples.length) return { point: { x: 0, y: 0 }, tangent: { x: 1, y: 0 } }
+  if (samples.length === 1) return { point: samples[0], tangent: { x: 1, y: 0 } }
   const clamped = Math.max(0, Math.min(1, t))
   const scaled = clamped * (samples.length - 1)
   const idx = Math.min(samples.length - 2, Math.floor(scaled))
   const localT = scaled - idx
   const p0 = samples[idx]
   const p1 = samples[idx + 1]
+  const rawTan = subtract(p1, p0)
   return {
     point: mix(p0, p1, localT),
-    tangent: subtract(p1, p0),
+    tangent: Math.hypot(rawTan.x, rawTan.y) > 1e-6 ? rawTan : { x: 1, y: 0 },
   }
 }
 
 export type RouteChoice = { extra: number; vertical: boolean; detour: boolean; side: number; labelIndex: number }
+
+export type ConnectorRouteInput = {
+  id: string
+  sourceId?: string
+  targetId?: string
+  source: Box
+  target: Box
+  sourceEntity?: AnchorEntityHint
+  targetEntity?: AnchorEntityHint
+  sourceAnchor?: AnchorSpec
+  targetAnchor?: AnchorSpec
+  style: LinkStyle
+  title: string
+  labels?: ConnectionLabel[]
+  geometry?: Link['geometry']
+  lane: number
+  proxy: boolean
+  obstacles: Box[]
+  labelsBoxes?: Box[]
+  choice?: RouteChoice
+  obstacleAt?: (point: Point) => boolean
+  labelAt?: (box: Box) => boolean
+}
 
 type RouteInput = {
   link: Link
@@ -55,71 +83,92 @@ type RouteInput = {
   labelAt?: (box: Box) => boolean
 }
 
-export function routeRelationship({
-  link,
+export function routeConnector({
+  id,
+  sourceId,
+  targetId,
   source,
   target,
   sourceEntity,
   targetEntity,
+  sourceAnchor,
+  targetAnchor,
+  style,
+  title,
+  labels: connectorLabels,
+  geometry: rawGeometry,
   lane,
   proxy,
   obstacles,
-  labels = [],
+  labelsBoxes = [],
   choice,
   obstacleAt,
   labelAt,
-}: RouteInput) {
-  const geometry = proxy ? undefined : link.geometry
+}: ConnectorRouteInput) {
+  const geometry = proxy ? undefined : rawGeometry
+  const effectiveSourceAnchor = proxy ? undefined : sourceAnchor
+  const effectiveTargetAnchor = proxy ? undefined : targetAnchor
   const start = boxCenter(source)
   const end = boxCenter(target)
-  const self = link.source === link.target
+  const self = Boolean(sourceId && targetId && sourceId === targetId)
   const middle = mix(start, end, 0.5)
   const vector = subtract(end, start)
-  const length = Math.hypot(vector.x, vector.y) || 1
+  const rawLength = Math.hypot(vector.x, vector.y)
+  const length = rawLength > 1e-6 ? rawLength : 1
+  const orderedA = sourceId ?? id
+  const orderedB = targetId ?? `${id}-end`
   // Canonical orientation keeps reverse-direction links in separate lanes too.
-  const sign = link.source < link.target ? 1 : -1
-  const normal = { x: -vector.y / length * sign, y: vector.x / length * sign }
+  const sign = orderedA < orderedB ? 1 : -1
+  const normal = rawLength > 1e-6
+    ? { x: -vector.y / length * sign, y: vector.x / length * sign }
+    : { x: 0, y: -1 * sign }
   const baseline = self ? { x: source.x + source.width + 75 + lane, y: source.y - 55 - lane } : middle
   const waypoints = geometry?.waypoints?.map((offset, index, list) =>
     add(mix(start, end, (index + 1) / (list.length + 1)), offset)) ?? []
-  const manualMode = link.style.routing === 'manual'
-  const candidates = self || manualMode || geometry?.control || waypoints.length
+  const manualMode = style.routing === 'manual'
+  const degenerateZero = !self && rawLength <= 1e-6 && !geometry?.control && !waypoints.length
+  const candidates = self || manualMode || geometry?.control || waypoints.length || degenerateZero
     ? [0] : choice ? [choice.extra] : [0, 65, -65, 140, -140, 250, -250, 370, -370]
 
   const options = candidates.map(extra => {
     const control = geometry?.control ? add(baseline, geometry.control)
       : self ? baseline : add(middle, scale(normal, lane * 2 + extra))
     const points = waypoints.length ? waypoints : [control]
-    const direct = !self && (link.style.routing === 'straight' || (manualMode && !waypoints.length && !geometry?.control)) &&
+    const direct = !self && (style.routing === 'straight' || (manualMode && !waypoints.length && !geometry?.control)) &&
       !waypoints.length && !geometry?.control && lane === 0 && extra === 0
     const vertical = choice?.vertical ?? (Math.abs(vector.y) > Math.abs(vector.x))
     const lateral = vertical ? control.x - middle.x : control.y - middle.y
     const side = choice?.side ?? Math.sign(lateral)
     const detour = choice?.detour ?? (!self && !direct && !manualMode && !waypoints.length && Math.abs(lateral) >
       (vertical ? Math.abs(vector.x) / 2 + 20 : Math.abs(vector.y) / 2 + 20))
-    const sideAnchor = (box: Box, entity?: AnchorEntityHint) => {
+    const sideAnchor = (box: Box, entity?: AnchorEntityHint, anchor?: AnchorSpec) => {
+      if (anchor?.mode === 'perimeter') return resolveAnchor(entity, box, boxCenter(box), anchor)
       const targetPt = add(boxCenter(box), vertical
         ? { x: side * (box.width / 2 + 20), y: 0 }
         : { x: 0, y: side * (box.height / 2 + 20) })
-      return resolveAnchor(entity, box, targetPt)
+      return resolveAnchor(entity, box, targetPt, anchor)
     }
     const a = self
-      ? resolveAnchor(sourceEntity, source, { x: start.x + source.width, y: start.y })
-      : detour ? sideAnchor(source, sourceEntity) : resolveAnchor(sourceEntity, source, direct ? end : points[0])
+      ? resolveAnchor(sourceEntity, source, { x: start.x + source.width, y: start.y }, effectiveSourceAnchor)
+      : effectiveSourceAnchor?.mode === 'perimeter'
+        ? resolveAnchor(sourceEntity, source, end, effectiveSourceAnchor)
+        : detour ? sideAnchor(source, sourceEntity, effectiveSourceAnchor) : resolveAnchor(sourceEntity, source, direct ? end : points[0], effectiveSourceAnchor)
     const b = self
-      ? resolveAnchor(targetEntity, target, { x: start.x, y: target.y - target.height })
-      : detour ? sideAnchor(target, targetEntity) : resolveAnchor(targetEntity, target, direct ? start : points.at(-1)!)
+      ? resolveAnchor(targetEntity, target, { x: start.x, y: target.y - target.height }, effectiveTargetAnchor)
+      : effectiveTargetAnchor?.mode === 'perimeter'
+        ? resolveAnchor(targetEntity, target, start, effectiveTargetAnchor)
+        : detour ? sideAnchor(target, targetEntity, effectiveTargetAnchor) : resolveAnchor(targetEntity, target, direct ? start : points.at(-1)!, effectiveTargetAnchor)
 
     let path: string
     let samples: Point[]
-    if (self && !waypoints.length && link.style.routing !== 'elbow') {
+    if (self && !waypoints.length && style.routing !== 'elbow') {
       const second = { x: control.x - source.width, y: control.y - 40 }
       path = `M ${coordinates(a)} C ${coordinates(control)} ${coordinates(second)} ${coordinates(b)}`
       samples = Array.from({ length: 21 }, (_, index) => {
         const t = index / 20
         return mix(mix(mix(a, control, t), mix(control, second, t), t), mix(mix(control, second, t), mix(second, b, t), t), t)
       })
-    } else if (!waypoints.length && !self && (link.style.routing === 'curve' || (manualMode && !!geometry?.control))) {
+    } else if (!waypoints.length && !self && (style.routing === 'curve' || (manualMode && !!geometry?.control))) {
       path = `M ${coordinates(a)} Q ${coordinates(control)} ${coordinates(b)}`
       samples = Array.from({ length: 21 }, (_, index) => {
         const t = index / 20
@@ -128,7 +177,7 @@ export function routeRelationship({
     } else {
       const stops = direct ? [a, b] : [a, ...points, b]
       const polyline = [a]
-      if (link.style.routing === 'elbow' && !waypoints.length && !self) {
+      if (style.routing === 'elbow' && !waypoints.length && !self) {
         const crosswise = detour === vertical
         const x = detour ? control.x : (a.x + b.x) / 2
         const y = detour ? control.y : (a.y + b.y) / 2
@@ -138,7 +187,7 @@ export function routeRelationship({
       } else {
         for (let i = 1; i < stops.length; i++) {
           const previous = stops[i - 1], next = stops[i]
-          if (link.style.routing === 'elbow') {
+          if (style.routing === 'elbow') {
             polyline.push({ x: next.x, y: previous.y })
           }
           polyline.push(next)
@@ -159,15 +208,15 @@ export function routeRelationship({
     const labelBase = samples[10]
     const score = Math.abs(extra) / 60 + (candidates.length === 1 ? 0 : samples.reduce((sum, point) =>
       sum + ((obstacleAt?.(point) ?? obstacles.some(box => inside(point, box))) ? 3 : 0), 0))
-    return { path, control, labelBase, score, samples, extra, vertical, detour, side }
+    return { path, control, labelBase, score, samples, extra, vertical, detour, side, startPoint: a, endPoint: b }
   })
 
   const best = options.reduce((a, b) => a.score <= b.score ? a : b)
-  const hasTitle = link.title.trim().length > 0
+  const hasTitle = title.trim().length > 0
   const primarySize = hasTitle
-    ? estimateEdgeLabelSize(link.title, 'primary')
+    ? estimateEdgeLabelSize(title, 'primary')
     : { width: 48, height: 22 }
-  const blocked = [...obstacles, source, target, ...labels]
+  const blocked = [...obstacles, source, target, ...labelsBoxes]
   const candidatesForLabel = [10, 8, 12, 6, 14, 4, 16]
   const labelIndex = choice?.labelIndex ?? candidatesForLabel.find(index => {
     const point = best.samples[index]
@@ -204,7 +253,7 @@ export function routeRelationship({
     return ix * iy
   }
 
-  const extraLabels: Array<{ label: ConnectionLabel; position: Point; box: Box }> = (link.labels ?? []).map(item => {
+  const extraLabels: Array<{ label: ConnectionLabel; position: Point; box: Box }> = (connectorLabels ?? []).map(item => {
     const size = estimateEdgeLabelSize(item.text, 'extra')
     const baseT = item.placement.t
     const baseOffset = item.placement.offset
@@ -267,6 +316,44 @@ export function routeRelationship({
     note: geometry?.note ? add(noteBase, geometry.note) : noteBase,
     labelBox: primaryLabelBox,
   }
+}
+
+export function routeRelationship({
+  link,
+  source,
+  target,
+  sourceEntity,
+  targetEntity,
+  lane,
+  proxy,
+  obstacles,
+  labels = [],
+  choice,
+  obstacleAt,
+  labelAt,
+}: RouteInput) {
+  return routeConnector({
+    id: link.id,
+    sourceId: link.source,
+    targetId: link.target,
+    source,
+    target,
+    sourceEntity,
+    targetEntity,
+    sourceAnchor: link.sourceAnchor,
+    targetAnchor: link.targetAnchor,
+    style: link.style,
+    title: link.title,
+    labels: link.labels,
+    geometry: link.geometry,
+    lane,
+    proxy,
+    obstacles,
+    labelsBoxes: labels,
+    choice,
+    obstacleAt,
+    labelAt,
+  })
 }
 
 export function waypointOffsets(points: Point[], source: Box, target: Box) {

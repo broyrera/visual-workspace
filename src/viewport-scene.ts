@@ -37,12 +37,12 @@ class SceneIndex {
     for (const edge of edges) {
       if (!edge.data) continue
       const previous = this.edges.get(edge.id)
-      const path = edge.type === 'relationship' ? edge.data.computed.path : edge.data.path
-      const label = edge.type === 'relationship' ? edge.data.computed.label : edge.data.label
-      const primaryText = edge.type === 'relationship'
-        ? (edge.data.link.title
-            ? (edge.data.proxy ? `${edge.data.link.title} · proxy` : edge.data.link.title)
-            : (edge.data.proxy ? 'Add label · proxy' : 'Relationship'))
+      const path = edge.type !== 'hierarchy' ? edge.data.computed.path : edge.data.path
+      const label = edge.type !== 'hierarchy' ? edge.data.computed.label : edge.data.label
+      const primaryText = edge.type !== 'hierarchy'
+        ? (edge.data.connector.title
+            ? (edge.data.proxy ? `${edge.data.connector.title} · proxy` : edge.data.connector.title)
+            : (edge.data.proxy ? 'Add label · proxy' : edge.type === 'connector-line' ? 'Line' : 'Relationship'))
         : (edge.data.title || 'Child')
       const primarySize = estimateEdgeLabelSize(primaryText, 'primary')
       const labelBox = {
@@ -51,9 +51,9 @@ class SceneIndex {
         width: primarySize.width,
         height: primarySize.height,
       }
-      const note = edge.type === 'relationship' && edge.data.open ? edge.data.computed.note : undefined
+      const note = edge.type !== 'hierarchy' && edge.data.open ? edge.data.computed.note : undefined
       const noteBox = note && { x: note.x - 122, y: note.y - 2, width: 244, height: 188 }
-      const extraBoxes = edge.type === 'relationship'
+      const extraBoxes = edge.type !== 'hierarchy'
         ? edge.data.computed.extraLabels.map(item => {
             const extraSize = estimateEdgeLabelSize(item.label.text, 'extra')
             return {
@@ -64,8 +64,8 @@ class SceneIndex {
             }
           })
         : []
-      const markerKey = edge.type === 'relationship'
-        ? `${edge.data.link.style.width}:${edge.data.link.style.startMarker}:${edge.data.link.style.endMarker}`
+      const markerKey = edge.type !== 'hierarchy'
+        ? `${edge.data.connector.style.width}:${edge.data.connector.style.startMarker}:${edge.data.connector.style.endMarker}`
         : 'h'
       const extrasKey = `${markerKey}|` + extraBoxes.map(b => `${b.x},${b.y},${b.width},${b.height}`).join(';')
       if (previous && previous.path === path && sameBox(previous.label, labelBox) &&
@@ -75,8 +75,8 @@ class SceneIndex {
       }
       const points = previous && previous.path === path ? previous.points : pathBounds(path)
       const markerBoxes: Box[] = []
-      if (edge.type === 'relationship') {
-        const overhang = estimateMarkerOverhang(edge.data.link.style)
+      if (edge.type !== 'hierarchy') {
+        const overhang = estimateMarkerOverhang(edge.data.connector.style)
         const ends = pathEndpoints(path)
         if (ends.start) markerBoxes.push(padBox({ x: ends.start.x, y: ends.start.y, width: 0, height: 0 }, overhang.startPad))
         if (ends.end) markerBoxes.push(padBox({ x: ends.end.x, y: ends.end.y, width: 0, height: 0 }, overhang.endPad))

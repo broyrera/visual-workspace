@@ -1,16 +1,26 @@
 import { z } from 'zod'
 import {
+  DEFAULT_LINE_STYLE,
   MAX_DOCUMENT_BYTES,
+  anchorSpecSchema,
+  compositionMemberFields,
+  computeBoardFingerprint,
   connectionLabelSchema,
   connectionSchema,
   connectionSemanticsSchema,
+  connectorEndpointSchema,
   geometrySchema,
   hexColorSchema,
+  legacyV3DocumentSchema,
+  legacyV3EntitySchema,
+  legacyV3LineStyleSchema,
   mapZodIssues,
   pointSchema,
   sizeSchema,
   visualEntitySchema,
+  type Board,
   type DocumentSnapshot,
+  type LegacyBoardV3,
 } from './domain.ts'
 import {
   MAX_PATCH_OPERATIONS,
@@ -48,17 +58,65 @@ function normalizePatchStyle(style: z.infer<typeof patchLinkStyleSchema> | undef
   return { ...arrowMarkers, ...rest }
 }
 
-export const patchOperationSchema = z.discriminatedUnion('op', [
+const legacyV1EntityPatchSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('mindmap'),
+    title: z.string().trim().min(1).optional(),
+    notes: z.string().nullable().optional(),
+    tone: toneSchema.optional(),
+    color: hexColorSchema.nullable().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('shape'),
+    shape: z.enum(['rectangle', 'rounded-rectangle', 'ellipse', 'diamond', 'cylinder']).optional(),
+    text: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+    style: z.record(z.string(), z.unknown()).optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('text'),
+    content: z.string().optional(),
+    style: z.record(z.string(), z.unknown()).optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('sticky'),
+    content: z.string().optional(),
+    notes: z.string().nullable().optional(),
+    style: z.record(z.string(), z.unknown()).optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('line'),
+    position: pointSchema.optional(),
+    end: pointSchema.optional(),
+    label: z.string().nullable().optional(),
+    style: legacyV3LineStyleSchema.partial().strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('icon'),
+    icon: entityPatchSchema.options[5].shape.icon,
+    color: hexColorSchema.optional(),
+    label: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('container'),
+    title: z.string().optional(),
+    notes: z.string().nullable().optional(),
+    style: z.record(z.string(), z.unknown()).optional(),
+  }).strict(),
+])
+
+export const legacyV1PatchOperationSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('entity.create'),
-    entity: visualEntitySchema,
+    entity: legacyV3EntitySchema,
     parent: z.string().min(1).optional(),
     sibling: z.object({ id: z.string().min(1), before: z.boolean() }).strict().optional(),
   }).strict(),
   z.object({
     op: z.literal('entity.update'),
     id: z.string().min(1),
-    changes: entityPatchSchema,
+    changes: legacyV1EntityPatchSchema,
   }).strict(),
   z.object({
     op: z.literal('entity.move'),
@@ -208,9 +266,208 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
   }).strict(),
 ])
 
-export const patchSchema = z.object({
+export const patchOperationSchema = z.discriminatedUnion('op', [
+  z.object({
+    op: z.literal('entity.create'),
+    entity: visualEntitySchema,
+    parent: z.string().min(1).optional(),
+    sibling: z.object({ id: z.string().min(1), before: z.boolean() }).strict().optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.update'),
+    id: z.string().min(1),
+    changes: entityPatchSchema,
+  }).strict(),
+  z.object({
+    op: z.literal('entity.move'),
+    id: z.string().min(1),
+    position: pointSchema.optional(),
+    end: pointSchema.optional(),
+    delta: pointSchema.optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('entities.move'),
+    moves: z.array(z.object({
+      id: z.string().min(1),
+      position: pointSchema.optional(),
+      end: pointSchema.optional(),
+      delta: pointSchema.optional(),
+    }).strict()).min(1).max(MAX_PATCH_OPERATIONS),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.resize'),
+    id: z.string().min(1),
+    size: sizeSchema,
+    position: pointSchema.optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.delete'),
+    id: z.string().min(1),
+    mode: z.enum(['keep-children', 'subtree']).default('keep-children'),
+  }).strict(),
+  z.object({
+    op: z.literal('entities.delete'),
+    ids: z.array(z.string().min(1)).min(1).max(MAX_PATCH_OPERATIONS),
+    mode: z.enum(['keep-children', 'subtree']).default('keep-children'),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.duplicate'),
+    ids: z.array(z.string().min(1)).min(1).max(MAX_PATCH_OPERATIONS),
+    subtree: z.boolean().default(true),
+    offset: pointSchema.optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('node.create'),
+    id: z.string().min(1).optional(),
+    title: z.string().trim().min(1),
+    position: pointSchema.optional(),
+    parent: z.string().min(1).optional(),
+    notes: z.string().optional(),
+    tone: toneSchema.optional(),
+    color: hexColorSchema.optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('node.update'),
+    id: z.string().min(1),
+    changes: z.object({
+      title: z.string().trim().min(1).optional(),
+      notes: z.string().nullable().optional(),
+      tone: toneSchema.optional(),
+      color: hexColorSchema.nullable().optional(),
+    }).strict(),
+  }).strict(),
+  z.object({
+    op: z.literal('node.move'),
+    id: z.string().min(1),
+    position: pointSchema,
+  }).strict(),
+  z.object({
+    op: z.literal('nodes.move'),
+    moves: z.array(z.object({ id: z.string().min(1), position: pointSchema }).strict()).min(1).max(MAX_PATCH_OPERATIONS),
+  }).strict(),
+  z.object({
+    op: z.literal('node.delete'),
+    id: z.string().min(1),
+    mode: z.enum(['keep-children', 'subtree']),
+  }).strict(),
+  z.object({
+    op: z.literal('nodes.delete'),
+    ids: z.array(z.string().min(1)).min(1).max(MAX_PATCH_OPERATIONS),
+    mode: z.enum(['keep-children', 'subtree']),
+  }).strict(),
+  z.object({
+    op: z.literal('node.reparent'),
+    id: z.string().min(1),
+    parent: z.string().min(1).nullable(),
+  }).strict(),
+  z.object({
+    op: z.literal('node.reorder'),
+    id: z.string().min(1),
+    direction: z.union([z.literal(-1), z.literal(1)]),
+  }).strict(),
+  z.object({
+    op: z.literal('connection.create'),
+    id: z.string().min(1).optional(),
+    kind: connectionSchema.shape.kind.default('relation'),
+    source: z.string().min(1),
+    target: z.string().min(1),
+    sourceAnchor: anchorSpecSchema.optional(),
+    targetAnchor: anchorSpecSchema.optional(),
+    title: z.string().optional(),
+    notes: z.string().optional(),
+    category: z.string().optional(),
+    preset: z.string().min(1).optional(),
+    semantics: connectionSemanticsSchema.partial().strict().optional(),
+    style: patchLinkStyleSchema.optional(),
+    labels: z.array(connectionLabelSchema).optional(),
+    geometry: geometrySchema.optional(),
+    ...compositionMemberFields,
+  }).strict(),
+  z.object({
+    op: z.literal('connection.update'),
+    id: z.string().min(1),
+    changes: z.object({
+      title: z.string().optional(),
+      notes: z.string().nullable().optional(),
+      category: z.string().optional(),
+      semantics: partialConnectionSemanticsSchema.optional(),
+      style: patchLinkStyleSchema.optional(),
+      labels: z.array(connectionLabelSchema).nullable().optional(),
+    }).strict(),
+  }).strict(),
+  z.object({
+    op: z.literal('connection.reconnect'),
+    id: z.string().min(1),
+    source: z.string().min(1).optional(),
+    target: z.string().min(1).optional(),
+    sourceAnchor: anchorSpecSchema.nullable().optional(),
+    targetAnchor: anchorSpecSchema.nullable().optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('connector.create'),
+    id: z.string().min(1).optional(),
+    start: connectorEndpointSchema,
+    end: connectorEndpointSchema,
+    title: z.string().optional(),
+    notes: z.string().optional(),
+    category: z.string().optional(),
+    preset: z.string().min(1).optional(),
+    semantics: connectionSemanticsSchema.partial().strict().optional(),
+    style: patchLinkStyleSchema.optional(),
+    labels: z.array(connectionLabelSchema).optional(),
+    geometry: geometrySchema.optional(),
+    ...compositionMemberFields,
+  }).strict(),
+  z.object({
+    op: z.literal('connector.setEndpoint'),
+    id: z.string().min(1),
+    handle: z.enum(['start', 'end']),
+    endpoint: connectorEndpointSchema,
+  }).strict(),
+  z.object({
+    op: z.literal('connection.reverse'),
+    id: z.string().min(1),
+    representationOnly: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('connection.geometry'),
+    id: z.string().min(1),
+    geometry: geometryPatchSchema.nullable(),
+  }).strict(),
+  z.object({
+    op: z.literal('connection.delete'),
+    id: z.string().min(1),
+  }).strict(),
+  z.object({
+    op: z.literal('hierarchy.setCollapsed'),
+    id: z.string().min(1),
+    collapsed: z.boolean(),
+  }).strict(),
+  z.object({
+    op: z.literal('note.setOpen'),
+    id: z.string().min(1),
+    open: z.boolean(),
+  }).strict(),
+  z.object({
+    op: z.literal('document.rename'),
+    title: z.string().trim().min(1),
+  }).strict(),
+])
+
+export const patchV1Schema = z.object({
   format: z.literal('visual-workspace-patch'),
   version: z.literal(1),
+  documentId: z.string().min(1),
+  baseFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  baseMetadata: z.object({
+    title: z.string().min(1).optional(),
+  }).strict().optional(),
+  operations: z.array(legacyV1PatchOperationSchema).min(1).max(MAX_PATCH_OPERATIONS),
+}).strict()
+
+export const patchV2Schema = z.object({
+  format: z.literal('visual-workspace-patch'),
+  version: z.literal(2),
   documentId: z.string().min(1),
   baseFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   baseMetadata: z.object({
@@ -219,8 +476,48 @@ export const patchSchema = z.object({
   operations: z.array(patchOperationSchema).min(1).max(MAX_PATCH_OPERATIONS),
 }).strict()
 
+export const patchSchema = z.discriminatedUnion('version', [patchV1Schema, patchV2Schema])
+
+export type LegacyV1PatchOperation = z.infer<typeof legacyV1PatchOperationSchema>
 export type PatchOperation = z.infer<typeof patchOperationSchema>
 export type DocumentPatch = z.infer<typeof patchSchema>
+
+function normalizeLegacyV1Operation(operation: LegacyV1PatchOperation): PatchOperation {
+  if (operation.op === 'entity.create') {
+    const entity = operation.entity
+    if (entity.kind === 'line') {
+      return {
+        op: 'entity.create',
+        entity: {
+          id: entity.id,
+          kind: 'line',
+          start: { kind: 'free', point: entity.position },
+          end: { kind: 'free', point: entity.end },
+          ...(entity.label !== undefined ? { label: entity.label } : {}),
+          style: { ...DEFAULT_LINE_STYLE, ...entity.style, routing: 'straight' },
+        },
+        ...(operation.parent !== undefined ? { parent: operation.parent } : {}),
+        ...(operation.sibling !== undefined ? { sibling: operation.sibling } : {}),
+      }
+    }
+    return { ...operation, entity }
+  }
+  if (operation.op === 'entity.update' && operation.changes.kind === 'line') {
+    const { position, end, label, style } = operation.changes
+    return {
+      op: 'entity.update',
+      id: operation.id,
+      changes: {
+        kind: 'line',
+        ...(position !== undefined ? { start: { kind: 'free' as const, point: position } } : {}),
+        ...(end !== undefined ? { end: { kind: 'free' as const, point: end } } : {}),
+        ...(label !== undefined ? { label } : {}),
+        ...(style !== undefined ? { style } : {}),
+      },
+    }
+  }
+  return operation as PatchOperation
+}
 
 function toCommand(operation: PatchOperation): DocumentCommand {
   switch (operation.op) {
@@ -238,8 +535,9 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         type: 'moveEntities',
         moves: [{
           id: operation.id,
-          position: operation.position,
+          ...(operation.position !== undefined ? { position: operation.position } : {}),
           ...(operation.end !== undefined ? { end: operation.end } : {}),
+          ...(operation.delta !== undefined ? { delta: operation.delta } : {}),
         }],
       }
     case 'entities.move':
@@ -294,6 +592,8 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         kind: operation.kind,
         source: operation.source,
         target: operation.target,
+        ...(operation.sourceAnchor !== undefined ? { sourceAnchor: operation.sourceAnchor } : {}),
+        ...(operation.targetAnchor !== undefined ? { targetAnchor: operation.targetAnchor } : {}),
         ...(operation.title !== undefined ? { title: operation.title } : {}),
         ...(operation.notes !== undefined ? { notes: operation.notes } : {}),
         ...(operation.category !== undefined ? { category: operation.category } : {}),
@@ -302,6 +602,9 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         ...(operation.style !== undefined ? { style: normalizePatchStyle(operation.style) } : {}),
         ...(operation.labels !== undefined ? { labels: operation.labels } : {}),
         ...(operation.geometry !== undefined ? { geometry: operation.geometry } : {}),
+        ...(operation.parentId !== undefined ? { parentId: operation.parentId } : {}),
+        ...(operation.locked !== undefined ? { locked: operation.locked } : {}),
+        ...(operation.hidden !== undefined ? { hidden: operation.hidden } : {}),
       }
     case 'connection.update':
       return {
@@ -318,6 +621,33 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         id: operation.id,
         ...(operation.source !== undefined ? { source: operation.source } : {}),
         ...(operation.target !== undefined ? { target: operation.target } : {}),
+        ...(operation.sourceAnchor !== undefined ? { sourceAnchor: operation.sourceAnchor } : {}),
+        ...(operation.targetAnchor !== undefined ? { targetAnchor: operation.targetAnchor } : {}),
+      }
+    case 'connector.create':
+      return {
+        type: 'createConnector',
+        ...(operation.id !== undefined ? { id: operation.id } : {}),
+        start: operation.start,
+        end: operation.end,
+        ...(operation.title !== undefined ? { title: operation.title } : {}),
+        ...(operation.notes !== undefined ? { notes: operation.notes } : {}),
+        ...(operation.category !== undefined ? { category: operation.category } : {}),
+        ...(operation.preset !== undefined ? { preset: operation.preset } : {}),
+        ...(operation.semantics !== undefined ? { semantics: operation.semantics } : {}),
+        ...(operation.style !== undefined ? { style: normalizePatchStyle(operation.style) } : {}),
+        ...(operation.labels !== undefined ? { labels: operation.labels } : {}),
+        ...(operation.geometry !== undefined ? { geometry: operation.geometry } : {}),
+        ...(operation.parentId !== undefined ? { parentId: operation.parentId } : {}),
+        ...(operation.locked !== undefined ? { locked: operation.locked } : {}),
+        ...(operation.hidden !== undefined ? { hidden: operation.hidden } : {}),
+      }
+    case 'connector.setEndpoint':
+      return {
+        type: 'setConnectorEndpoint',
+        id: operation.id,
+        handle: operation.handle,
+        endpoint: operation.endpoint,
       }
     case 'connection.reverse':
       return {
@@ -452,7 +782,7 @@ export function compilePatch(
       issues: [{ code: 'schema_error', path: 'format', message: 'Expected format "visual-workspace-patch"' }],
     }
   }
-  if (raw.version !== 1) {
+  if (raw.version !== 1 && raw.version !== 2) {
     return {
       ok: false,
       issues: [{ code: 'unsupported_version', path: 'version', message: `Unsupported patch version: ${String(raw.version)}` }],
@@ -527,11 +857,69 @@ export function compilePatch(
     }
   }
 
+  const normalizedOps: PatchOperation[] = patch.version === 1
+    ? patch.operations.map(normalizeLegacyV1Operation)
+    : patch.operations
   return {
     ok: true,
     patch,
-    commands: patch.operations.map(toCommand),
+    commands: normalizedOps.map(toCommand),
   }
+}
+
+function boardToLegacyV3IfLossless(board: Board): LegacyBoardV3 | null {
+  for (const entity of board.entities) {
+    if (entity.parentId !== undefined || entity.locked !== undefined || entity.hidden !== undefined) return null
+    if (entity.kind === 'line') {
+      if (
+        entity.start.kind !== 'free' ||
+        entity.end.kind !== 'free' ||
+        entity.style.routing !== 'straight' ||
+        entity.notes !== undefined ||
+        entity.category !== undefined ||
+        entity.semantics !== undefined ||
+        entity.labels !== undefined ||
+        entity.geometry !== undefined
+      ) {
+        return null
+      }
+    }
+  }
+  for (const edge of board.connections) {
+    if (
+      edge.parentId !== undefined ||
+      edge.locked !== undefined ||
+      edge.hidden !== undefined ||
+      edge.sourceAnchor !== undefined ||
+      edge.targetAnchor !== undefined ||
+      edge.style.width > 5
+    ) {
+      return null
+    }
+  }
+  const candidate: LegacyBoardV3 = {
+    version: 3,
+    entities: board.entities.map(entity => {
+      if (entity.kind !== 'line') return entity
+      const { routing: _r, ...styleRest } = entity.style
+      void _r
+      return {
+        id: entity.id,
+        kind: 'line',
+        position: (entity.start as { kind: 'free'; point: { x: number; y: number } }).point,
+        end: (entity.end as { kind: 'free'; point: { x: number; y: number } }).point,
+        ...(entity.label !== undefined ? { label: entity.label } : {}),
+        style: styleRest,
+      }
+    }),
+    connections: board.connections.map(({ sourceAnchor: _sa, targetAnchor: _ta, parentId: _p, locked: _l, hidden: _h, ...edge }) => {
+      void _sa; void _ta; void _p; void _l; void _h
+      return edge
+    }),
+    collapsed: board.collapsed,
+    openNotes: board.openNotes,
+  }
+  return legacyV3DocumentSchema.safeParse(candidate).success ? candidate : null
 }
 
 export async function preparePatchTransaction(
@@ -542,13 +930,30 @@ export async function preparePatchTransaction(
   const compiled = compilePatch(rawInput, snapshot.metadata.id)
   if (!compiled.ok) return compiled
 
+  let verifiedBaseFingerprint = compiled.patch.baseFingerprint
+  const warnings: string[] = []
+  if (compiled.patch.version === 1) {
+    const v4Fingerprint = await computeBoardFingerprint(snapshot.board)
+    if (verifiedBaseFingerprint !== v4Fingerprint) {
+      const losslessV3 = boardToLegacyV3IfLossless(snapshot.board)
+      if (losslessV3) {
+        const v3Fingerprint = await computeBoardFingerprint(losslessV3 as unknown as Board)
+        if (verifiedBaseFingerprint === v3Fingerprint) {
+          verifiedBaseFingerprint = v4Fingerprint
+          warnings.push('Legacy v1 patch base fingerprint matched migrated Board v3 representation.')
+        }
+      }
+    }
+  }
+
   return prepareTransaction(
     snapshot,
     {
       actor: 'patch',
       commands: compiled.commands,
-      baseFingerprint: compiled.patch.baseFingerprint,
+      baseFingerprint: verifiedBaseFingerprint,
       baseMetadataTitle: compiled.patch.baseMetadata?.title,
+      ...(warnings.length ? { warnings } : {}),
     },
     context,
   )

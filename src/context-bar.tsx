@@ -87,6 +87,7 @@ export function ContextBar({
   selectedEntities,
   activeLink,
   edgePoint,
+  resolveEntityBox,
   viewport,
   canvasSize,
   sizes,
@@ -110,6 +111,7 @@ export function ContextBar({
   selectedEntities: VisualEntity[]
   activeLink?: Link
   edgePoint?: { x: number; y: number }
+  resolveEntityBox?: (entityId: string) => Box | undefined
   viewport: Viewport
   canvasSize: { width: number; height: number }
   sizes: Map<string, { width: number; height: number }>
@@ -204,9 +206,9 @@ export function ContextBar({
   if (hidden || canvasSize.width < 120 || canvasSize.height < 120) return null
   if (!activeLink && !selectedEntities.length) return null
 
-  const worldTarget: Box | undefined = activeLink && edgePoint
+  const worldTarget: Box | undefined = (activeLink || selectedEntities.length === 1 && selectedEntities[0].kind === 'line') && edgePoint
     ? { x: edgePoint.x - 42, y: edgePoint.y - 16, width: 84, height: 32 }
-    : unionBoxes(selectedEntities.map(e => getEntityBounds(e, sizes.get(e.id))))
+    : unionBoxes(selectedEntities.map(e => getEntityBounds(e, sizes.get(e.id), resolveEntityBox)))
   if (!worldTarget) return null
 
   const sx = worldTarget.x * viewport.zoom + viewport.x
@@ -706,7 +708,7 @@ export function ContextBar({
 
           {popover === 'more' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Selection secondary actions">
-              {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'icon' || single.kind === 'container') && (
+              {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'icon' || single.kind === 'container' || single.kind === 'line') && (
                 <button type="button" role="menuitem" onClick={() => { onOpenNotes('node', single.id); setPopover(null) }}>
                   <StickyNote size={13} /> Notes
                 </button>

@@ -87,8 +87,8 @@ for (const zoom of [0.25, 0.5, 1, 2]) {
   test(`label drag and Escape cancellation at ${zoom * 100}% zoom`, async ({ page }) => {
     const board: Board = {
       ...seed, entities: [
-        { ...seed.entities[0], position: { x: 0, y: 0 } },
-        { ...seed.entities[1], position: { x: 430, y: 0 } },
+        { ...(seed.entities[0] as Extract<Board['entities'][number], { kind: 'mindmap' }>), position: { x: 0, y: 0 } },
+        { ...(seed.entities[1] as Extract<Board['entities'][number], { kind: 'mindmap' }>), position: { x: 430, y: 0 } },
       ],
       connections: [{ ...seed.connections.at(-1)!, source: 'workspace', target: 'canvas' }],
     }
