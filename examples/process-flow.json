@@ -1,0 +1,60 @@
+{
+  "format": "visual-workspace",
+  "version": 1,
+  "title": "Customer Onboarding Process Flow",
+  "direction": "RIGHT",
+  "nodes": [
+    {
+      "id": "signup",
+      "title": "1. Account Sign-Up",
+      "tone": "blue"
+    },
+    {
+      "id": "verify-email",
+      "title": "2. Email Verification",
+      "tone": "blue"
+    },
+    {
+      "id": "workspace-setup",
+      "title": "3. Workspace Setup",
+      "tone": "green"
+    },
+    {
+      "id": "invite-team",
+      "parent": "workspace-setup",
+      "title": "Invite Team Members",
+      "tone": "green"
+    },
+    {
+      "id": "first-milestone",
+      "title": "4. First Value Milestone",
+      "tone": "purple"
+    }
+  ],
+  "relations": [
+    {
+      "id": "step-1-2",
+      "source": "signup",
+      "target": "verify-email",
+      "title": "Sends token",
+      "category": "flow",
+      "style": { "pattern": "solid", "routing": "straight", "arrows": "end" }
+    },
+    {
+      "id": "step-2-3",
+      "source": "verify-email",
+      "target": "workspace-setup",
+      "title": "Verified",
+      "category": "flow",
+      "style": { "pattern": "solid", "routing": "straight", "arrows": "end" }
+    },
+    {
+      "id": "step-3-4",
+      "source": "workspace-setup",
+      "target": "first-milestone",
+      "title": "Guided checklist",
+      "category": "flow",
+      "style": { "pattern": "solid", "routing": "curve", "arrows": "end" }
+    }
+  ]
+}

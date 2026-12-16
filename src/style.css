@@ -167,3 +167,30 @@ summary { cursor: pointer; }
 .picking-node .scene-edge .react-flow__edge-interaction { pointer-events: none; }
 .scene-edges { z-index: 0; }
 .hierarchy-label { z-index: 1; }
+
+/* Phase 7.1 interoperability dialog and board header controls */
+.rename-board { min-width: 24px; min-height: 24px; opacity: .72; }
+.rename-board:hover { opacity: 1; }
+.topbar-btn { border: 1px solid #3c424d; border-radius: 5px; background: #20242c; padding: 5px 10px; font-size: 12px; color: #d3d8e0; white-space: nowrap; }
+.topbar-btn:hover { background: #2b303a; border-color: #535c6b; }
+.editor-dialog:has(.exchange-tabs) { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; }
+.exchange-tabs { display: flex; gap: 6px; margin-bottom: 12px; border-bottom: 1px solid #2e333c; padding-bottom: 10px; }
+.exchange-section { display: flex; flex-direction: column; gap: 8px; }
+.meta-summary { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 6px; padding: 10px; border: 1px solid #2e333c; border-radius: 6px; background: #14171c; font-size: 12px; }
+.meta-summary > div { display: contents; }
+.meta-summary dt { color: var(--muted); }
+.meta-summary dd { margin: 0; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.exchange-hint { color: var(--muted); font-size: 11px; margin: 2px 0 0; }
+.file-picker input[type="file"] { padding: 5px; font-size: 11px; }
+.checkbox-stack { display: flex; flex-direction: column; justify-content: center; gap: 6px; margin-bottom: 10px; }
+.editor-dialog label.inline-check { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; cursor: pointer; }
+.editor-dialog label.inline-check input { width: auto; margin: 0; }
+.exchange-preview, .exchange-issues, .exchange-alert { border: 1px solid #384454; border-radius: 6px; padding: 9px 11px; font-size: 12px; background: #151920; }
+.exchange-preview p { margin: 0 0 4px; font-size: 12px; }
+.exchange-issues { border-color: #845a5a; background: #1f1618; color: #f0baba; list-style: none; margin: 0; }
+.exchange-issues li + li, .exchange-warnings li + li { margin-top: 4px; }
+.exchange-warnings { margin: 6px 0 0; padding-left: 16px; color: #d0b078; font-size: 11px; }
+.exchange-alert.warning { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-color: #7c6745; background: #1f1b14; color: #e2c58d; }
+.exchange-status { color: #86b5a0; font-size: 12px; margin: 8px 0 0; }
+@media (max-width: 620px) { .topbar-btn { padding: 4px 7px; font-size: 11px; } }

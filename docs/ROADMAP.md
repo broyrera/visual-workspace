@@ -1,0 +1,16 @@
+# Development Roadmap
+
+Visual Workspace is a general-purpose, AI-editable visual thinking canvas. Development follows the agreed dependency order below rather than numerical numbering.
+
+| Order | Phase | Status | Summary |
+|---:|---|---|---|
+| — | Phase 4.2 — Rendering scalability | Complete | Geometry-aware viewport culling, shared SVG edge layer, semantic zoom, compact minimap, production benchmarks |
+| 1 | Phase 7.1 — Interoperability foundation | In progress | Persistent document metadata, revisions/fingerprints, lossless & compact JSON exchange, compiler with injectable layout provider, scoped context export, JSON Schemas |
+| 2 | Phase 7.2 — Unified commands and atomic transactions | Planned | Unified `DocumentCommand` union covering all UI & programmatic mutations, atomic transactions, `DocumentPatch`, diff/conflict preview |
+| 3 | Phase 5.1 — General-purpose visual primitives | Planned | Generalized entity model (v2 -> v3 migration), shapes (rectangle, rounded rectangle, ellipse, diamond, cylinder, text, sticky note, container, line/arrow), shape registry & geometry |
+| 4 | Phase 5.2 — Visual composition engine | Planned | Grouping, containment, layer ordering, alignment/distribution, multi-algorithm layout, composition diagnostics |
+| 5 | Phase 7.3 — MCP and live canvas interaction | Planned | Companion MCP server, authenticated local WebSocket bridge, paired browser sessions, permissions |
+| 6 | Phase 7.4 — Visual reasoning agent skill | Planned | `visual-workspace` agent skill, representation selection & composition guides, validated examples |
+| 7 | Phase 7.5 — Visual inspection and feedback | Planned | Scoped SVG/PNG render inspection (`get_canvas_render`) and bounded visual feedback loop |
+| 8 | Phase 6 — Workspace management | Planned | Multiple boards, search, organization, board-level permissions, backup/restore |
+| 9 | Phase 8 — Personal release | Planned | PWA packaging, offline shell, companion server distribution, accessibility & cross-browser release checks |

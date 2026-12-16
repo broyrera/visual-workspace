@@ -1,0 +1,236 @@
+{
+  "format": "visual-workspace-document",
+  "version": 1,
+  "metadata": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "title": "Product foundations",
+    "createdAt": "2026-12-16T00:00:00.000Z",
+    "updatedAt": "2026-12-16T00:00:00.000Z"
+  },
+  "fingerprint": "a6c6c0c060531c97ae304094f83bd4db7828325bcb78ce8c4d8e1e3f61126c26",
+  "exportedAt": "2026-12-16T00:00:00.000Z",
+  "document": {
+    "version": 2,
+    "nodes": [
+      {
+        "id": "workspace",
+        "title": "Visual workspace",
+        "tone": "blue",
+        "position": {
+          "x": 85,
+          "y": 244
+        }
+      },
+      {
+        "id": "canvas",
+        "title": "Canvas engine",
+        "tone": "blue",
+        "position": {
+          "x": 352,
+          "y": 120
+        }
+      },
+      {
+        "id": "model",
+        "title": "Knowledge model",
+        "tone": "blue",
+        "position": {
+          "x": 352,
+          "y": 244
+        }
+      },
+      {
+        "id": "tools",
+        "title": "Drawing tools",
+        "tone": "blue",
+        "position": {
+          "x": 352,
+          "y": 370
+        }
+      },
+      {
+        "id": "coordinates",
+        "title": "Shared coordinates",
+        "tone": "blue",
+        "position": {
+          "x": 626,
+          "y": 72
+        }
+      },
+      {
+        "id": "navigation",
+        "title": "Pan & zoom",
+        "tone": "blue",
+        "position": {
+          "x": 626,
+          "y": 155
+        }
+      },
+      {
+        "id": "storage",
+        "title": "Local data",
+        "tone": "green",
+        "position": {
+          "x": 85,
+          "y": 540
+        }
+      },
+      {
+        "id": "autosave",
+        "title": "Autosave",
+        "tone": "green",
+        "position": {
+          "x": 352,
+          "y": 505
+        }
+      },
+      {
+        "id": "schema",
+        "title": "Board schema",
+        "tone": "green",
+        "position": {
+          "x": 352,
+          "y": 595
+        }
+      }
+    ],
+    "connections": [
+      {
+        "id": "workspace-canvas",
+        "source": "workspace",
+        "target": "canvas",
+        "kind": "hierarchy",
+        "title": "",
+        "notes": "",
+        "category": "",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      },
+      {
+        "id": "workspace-model",
+        "source": "workspace",
+        "target": "model",
+        "kind": "hierarchy",
+        "title": "",
+        "notes": "",
+        "category": "",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      },
+      {
+        "id": "workspace-tools",
+        "source": "workspace",
+        "target": "tools",
+        "kind": "hierarchy",
+        "title": "",
+        "notes": "",
+        "category": "",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      },
+      {
+        "id": "canvas-coordinates",
+        "source": "canvas",
+        "target": "coordinates",
+        "kind": "hierarchy",
+        "title": "",
+        "notes": "",
+        "category": "",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      },
+      {
+        "id": "canvas-navigation",
+        "source": "canvas",
+        "target": "navigation",
+        "kind": "hierarchy",
+        "title": "",
+        "notes": "",
+        "category": "",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      },
+      {
+        "id": "storage-autosave",
+        "source": "storage",
+        "target": "autosave",
+        "kind": "hierarchy",
+        "title": "",
+        "notes": "",
+        "category": "",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      },
+      {
+        "id": "storage-schema",
+        "source": "storage",
+        "target": "schema",
+        "kind": "hierarchy",
+        "title": "",
+        "notes": "",
+        "category": "",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      },
+      {
+        "id": "model-schema",
+        "source": "model",
+        "target": "schema",
+        "kind": "relation",
+        "title": "Persists to",
+        "category": "depends_on",
+        "notes": "The **board schema** stores nodes, relationships, and strokes in shared coordinates.",
+        "style": {
+          "pattern": "dashed",
+          "routing": "curve",
+          "color": "#b4a0ce",
+          "width": 2,
+          "arrows": "end"
+        }
+      }
+    ],
+    "collapsed": [],
+    "openNotes": [],
+    "strokes": []
+  },
+  "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+  }
+}

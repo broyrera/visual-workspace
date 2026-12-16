@@ -1,0 +1,52 @@
+{
+  "format": "visual-workspace",
+  "version": 1,
+  "title": "Retention Brainstorming",
+  "direction": "DOWN",
+  "nodes": [
+    {
+      "id": "retention-goal",
+      "title": "Improve 90-Day Retention",
+      "tone": "blue"
+    },
+    {
+      "id": "activation",
+      "parent": "retention-goal",
+      "title": "Faster Activation",
+      "tone": "green"
+    },
+    {
+      "id": "interactive-templates",
+      "parent": "activation",
+      "title": "Starter Playbooks",
+      "tone": "green"
+    },
+    {
+      "id": "habit-loops",
+      "parent": "retention-goal",
+      "title": "Weekly Digest",
+      "tone": "amber"
+    },
+    {
+      "id": "risks",
+      "title": "Open Risks",
+      "tone": "purple"
+    },
+    {
+      "id": "notification-fatigue",
+      "parent": "risks",
+      "title": "Notification Fatigue",
+      "tone": "purple"
+    }
+  ],
+  "relations": [
+    {
+      "id": "digest-risk",
+      "source": "habit-loops",
+      "target": "notification-fatigue",
+      "title": "Can cause",
+      "category": "risk",
+      "style": { "color": "#cd8c8c", "pattern": "dashed" }
+    }
+  ]
+}

@@ -7,6 +7,50 @@ import { hierarchy, type Board, type Point } from './domain'
 export const cardSize = { width: 178, height: 48 }
 export type LayoutScope = 'all' | 'root' | 'subtree' | 'selection'
 export type Direction = 'RIGHT' | 'LEFT' | 'DOWN' | 'UP'
+
+export interface LayoutRequest {
+  scope: LayoutScope
+  entityIds?: string[]
+  direction: Direction
+  spacing: number
+  levels: number
+}
+
+export interface LayoutPlan {
+  positions: Record<string, Point>
+  warnings: string[]
+  fallbackUsed: boolean
+  reason?: string
+}
+
+export interface LayoutProvider {
+  compute(
+    board: Board,
+    request: LayoutRequest,
+    dimensions?: Map<string, typeof cardSize>,
+    signal?: AbortSignal,
+  ): Promise<LayoutPlan>
+}
+
+export const browserElkLayoutProvider: LayoutProvider = {
+  async compute(board, request, dimensions = new Map(), signal) {
+    const positions = await layoutBoard(
+      board,
+      request.scope,
+      request.entityIds ?? [],
+      dimensions,
+      request.direction,
+      request.spacing,
+      request.levels,
+      signal,
+    )
+    return {
+      positions: Object.fromEntries(positions),
+      warnings: [],
+      fallbackUsed: false,
+    }
+  },
+}
 export async function layoutBoard(board: Board, scope: LayoutScope, ids: string[],
   dimensions: Map<string, typeof cardSize>, direction: Direction, spacing: number, levels: number, signal?: AbortSignal) {
   signal?.throwIfAborted()
@@ -43,8 +87,10 @@ export async function layoutBoard(board: Board, scope: LayoutScope, ids: string[
       layoutOptions: {
         'elk.algorithm': 'layered', 'elk.direction': direction,
         'elk.spacing.nodeNode': String(spacing), 'elk.layered.spacing.nodeNodeBetweenLayers': String(levels),
-        'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-        'elk.layered.crossingMinimization.forceNodeModelOrder': 'true',
+        ...(ordered.length <= 250 ? {
+          'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+          'elk.layered.crossingMinimization.forceNodeModelOrder': 'true',
+        } : {}),
       },
       children: ordered.map(node => ({ id: node.id, ...(dimensions.get(node.id) ?? cardSize) })),
       edges: board.connections.filter(edge => edge.kind === 'hierarchy' && inLayout.has(edge.source) && inLayout.has(edge.target))

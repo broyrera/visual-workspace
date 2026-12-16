@@ -1,0 +1,48 @@
+{
+  "format": "visual-workspace",
+  "version": 1,
+  "title": "How HTTP Caching Works",
+  "direction": "RIGHT",
+  "nodes": [
+    {
+      "id": "http-caching",
+      "title": "HTTP Caching",
+      "tone": "blue",
+      "notes": "Reduces latency and origin load by reusing stored responses when policy allows."
+    },
+    {
+      "id": "cache-control",
+      "parent": "http-caching",
+      "title": "Cache-Control Policy",
+      "tone": "blue"
+    },
+    {
+      "id": "max-age",
+      "parent": "cache-control",
+      "title": "max-age freshness",
+      "tone": "green"
+    },
+    {
+      "id": "revalidation",
+      "parent": "http-caching",
+      "title": "Conditional Revalidation",
+      "tone": "purple"
+    },
+    {
+      "id": "etag",
+      "parent": "revalidation",
+      "title": "ETag / If-None-Match",
+      "tone": "purple"
+    }
+  ],
+  "relations": [
+    {
+      "id": "stale-triggers-revalidation",
+      "source": "max-age",
+      "target": "revalidation",
+      "title": "When expired",
+      "category": "triggers",
+      "notes": "Once `max-age` elapses, the client sends a conditional request instead of downloading the body again."
+    }
+  ]
+}

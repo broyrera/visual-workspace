@@ -11,19 +11,20 @@ import {
 } from '@xyflow/react'
 import {
   AudioLines, CircleHelp, GitFork, Maximize, Minus,
-  Network, Plus, Redo2, Undo2, X,
+  Network, Pencil, Plus, Redo2, Undo2, X,
 } from 'lucide-react'
-import { toggle, record, type Board, type Link, type Point } from './domain'
+import { DEFAULT_BOARD_TITLE, createMetadata, toggle, type Board, type Link, type Point } from './domain'
 import { canReparent, fragment, insertNode, makeLink, paste, remove, reparent, reorderSibling } from './commands'
 import { seed } from './seed'
 import { nodeTypes, type WorkspaceNode } from './renderers'
 import { createEditor, type Tool } from './editor-state'
-import { initialViewport, openBoard, saveBoard, exportRecovery, type Snapshot } from './storage'
+import { initialViewport, openBoard, saveBoard, saveRecoveryBackup, exportRecovery } from './storage'
 import { hint, useShortcuts, type Shortcut } from './shortcuts'
 import { cardSize, layoutBoard, type LayoutScope } from './layout'
 import { routeRelationship, waypointOffsets } from './routing'
 import { createCanvasProjection } from './canvas-model'
 import { CanvasMenu, Dialog, LayoutDialog, type LayoutOptions, type MenuAction } from './editor-ui'
+import { ExchangeDialog, type ExchangeTab } from './exchange-ui'
 import { Inspector } from './inspector'
 import { Drawing } from './drawing'
 
@@ -33,14 +34,18 @@ type Initial = Awaited<ReturnType<typeof openBoard>>
 type MenuTarget = { point: Point; node?: string; edge?: string; waypoint?: number }
 type EditorDialog = { kind: 'name'; id?: string; parent?: string; point?: Point; sibling?: { id: string; before: boolean } } |
   { kind: 'color' | 'childLabel'; id: string } | { kind: 'notes'; item: 'node' | 'edge'; id: string } |
-  { kind: 'delete'; ids: string[] } | { kind: 'layout'; scope: LayoutScope; ids: string[] }
+  { kind: 'delete'; ids: string[] } | { kind: 'layout'; scope: LayoutScope; ids: string[] } |
+  { kind: 'exchange'; tab: ExchangeTab; contextIds?: string[] } | { kind: 'boardTitle' }
 
 export function Workspace() {
   const [initial, setInitial] = useState<Initial | null>(null)
   useEffect(() => {
     let mounted = true
     openBoard().then(result => { if (mounted) setInitial(result) }).catch(() => {
-      if (mounted) setInitial({ board: seed, viewport: initialViewport, revision: 0, restored: false, error: true })
+      if (mounted) setInitial({
+        metadata: createMetadata(DEFAULT_BOARD_TITLE),
+        board: seed, viewport: initialViewport, revision: 0, restored: false, error: true,
+      })
     })
     return () => { mounted = false }
   }, [])
@@ -49,10 +54,13 @@ export function Workspace() {
 
 function BoardView({ initial }: { initial: Initial }) {
   const [canvasModel] = useState(createCanvasProjection)
-  const [editor] = useState(() => createEditor(initial.board, initial.viewport))
-  const { history, viewport, tool, focus, selected, source, target, routing, inspector, change, back, forward } = useStore(editor)
+  const [editor] = useState(() => createEditor(initial.board, initial.metadata, initial.viewport))
+  const {
+    history, editorRevision, viewport, tool, focus, selected, source, target, routing, inspector,
+    change, editPresent, renameDocument, commitImport, back, forward,
+  } = useStore(editor)
   const set = editor.setState
-  const board = history.present
+  const { board, metadata } = history.present
   const flow = useReactFlow<WorkspaceNode, Edge>()
   const section = useRef<HTMLElement>(null)
   const cursor = useRef<Point | null>(null)
@@ -67,31 +75,32 @@ function BoardView({ initial }: { initial: Initial }) {
   const [menu, setMenu] = useState<MenuTarget>({ point: { x: 0, y: 0 } })
   const [dialog, setDialog] = useState<EditorDialog | null>(null)
   const [saveStatus, setSaveStatus] = useState(initial.error ? 'Local data unavailable · saving paused' : 'Saved locally')
+  const storageRevision = useRef(initial.revision)
   const [saveQueue] = useState(() => {
     let revision = initial.revision
     let conflict = false
     const recoveryId = crypto.randomUUID()
-    return createSaveQueue<Snapshot>(async snapshot => {
+    return createSaveQueue<Parameters<typeof saveBoard>[0]>(async snapshot => {
       const result = await saveBoard(snapshot, revision, recoveryId)
       revision = result.revision
+      storageRevision.current = result.revision
       conflict = result.conflict
     }, error => setSaveStatus(error ? 'Could not save locally' : conflict ? 'Conflict · draft backed up' : 'Saved locally'))
   })
-  const previousSave = useRef({ board, viewport })
+  const previousSave = useRef({ present: history.present, viewport })
   const [notice, setNotice] = useState('')
   const [help, setHelp] = useState(false)
   const [temporaryPan, setTemporaryPan] = useState(false)
   const pan = tool === 'pan' || temporaryPan
   const [drag, setDrag] = useState<Record<string, Point>>({})
-  const [notePreview, setNotePreview] = useState<string>()
   const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
-    if (initial.error || (previousSave.current.board === board && previousSave.current.viewport === viewport)) return
-    previousSave.current = { board, viewport }
+    if (initial.error || (previousSave.current.present === history.present && previousSave.current.viewport === viewport)) return
+    previousSave.current = { present: history.present, viewport }
     setSaveStatus('Saving…')
-    saveQueue.schedule({ board, viewport })
-  }, [board, viewport, initial.error, saveQueue])
+    saveQueue.schedule({ board, metadata, viewport })
+  }, [board, metadata, history.present, viewport, initial.error, saveQueue])
   useEffect(() => {
     const flush = () => { void saveQueue.flush() }
     const hidden = () => { if (document.visibilityState === 'hidden') flush() }
@@ -117,12 +126,14 @@ function BoardView({ initial }: { initial: Initial }) {
 
   function retrySave() {
     setSaveStatus('Saving…')
-    saveQueue.schedule({ board: editor.getState().history.present, viewport: editor.getState().viewport })
+    const current = editor.getState()
+    saveQueue.schedule({ ...current.history.present, viewport: current.viewport })
     void saveQueue.flush()
   }
 
   async function downloadRecovery() {
-    const current = { board: editor.getState().history.present, viewport: editor.getState().viewport }
+    const currentState = editor.getState()
+    const current = { ...currentState.history.present, viewport: currentState.viewport }
     const backup = await exportRecovery(current).catch(() => ({ current, copies: [] }))
     const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }))
     const link = document.createElement('a')
@@ -132,7 +143,7 @@ function BoardView({ initial }: { initial: Initial }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  const clear = () => { setNotePreview(undefined); set({ focus: null, selected: [], source: null, target: null, routing: null }); setNotice('') }
+  const clear = () => { set({ focus: null, selected: [], source: null, target: null, routing: null }); setNotice('') }
   const choose = (next: Tool) => { clear(); set({ tool: next }) }
   const selectEdge = (id: string) => {
     set({ focus: { kind: 'edge', id }, selected: [], inspector: true, routing: routing === id ? id : null, target: null })
@@ -141,11 +152,11 @@ function BoardView({ initial }: { initial: Initial }) {
     ...current, connections: current.connections.map(link => link.id === id ? { ...link, ...patch } : link),
   }))
   function editText(id: string, patch: Partial<Link>, finish?: boolean) {
-    const current = editor.getState().history
     if (finish) { textEditing.current = false; return }
-    const present = { ...current.present, connections: current.present.connections.map(link =>
-      link.id === id ? { ...link, ...patch } : link) }
-    set({ history: textEditing.current ? { ...current, present } : record(current, present) })
+    editPresent(current => ({
+      ...current,
+      connections: current.connections.map(link => link.id === id ? { ...link, ...patch } : link),
+    }), textEditing.current)
     textEditing.current = true
   }
   const toggleBranch = (id: string) => change(current => ({ ...current, collapsed: toggle(current.collapsed, id) }))
@@ -173,8 +184,8 @@ function BoardView({ initial }: { initial: Initial }) {
     label: id => latest.current.label(id),
   }))
   const model = useMemo(() => canvasModel(board, { selected, focus, source: target?.id ?? source, routing, drag, dragging,
-    notePreview, editingNodes: tool === 'select' && !pan && !target, sizes: sizes() }, events),
-  [board, selected, focus, target, source, routing, drag, dragging, notePreview, tool, pan, events])
+    editingNodes: tool === 'select' && !pan && !target, sizes: sizes() }, events),
+  [board, selected, focus, target, source, routing, drag, dragging, tool, pan, events])
   const { graph, active } = model
   const selectedNodes = selected.filter(id => model.nodes.some(node => node.type === 'card' && node.id === id))
   const single = selected.length === 1 ? board.nodes.find(node => node.id === selectedNodes[0]) : undefined
@@ -201,8 +212,8 @@ function BoardView({ initial }: { initial: Initial }) {
       window.removeEventListener('blur', release)
     }
   }, [])
-  const pinned = useMemo(() => new Set([held, active?.id, target?.id, source, routing, notePreview, ...Object.keys(drag)]
-    .filter((id): id is string => id !== undefined)), [held, active?.id, target?.id, source, routing, notePreview, drag])
+  const pinned = useMemo(() => new Set([held, active?.id, target?.id, source, routing, ...Object.keys(drag)]
+    .filter((id): id is string => id !== undefined)), [held, active?.id, target?.id, source, routing, drag])
   const scene = useViewportScene(model.nodes, model.edges, initial.viewport, pinned)
   // The complete logical board drives the minimap. Drag previews never rebuild its paths.
   const mapItems = useMemo(() => [
@@ -249,7 +260,7 @@ function BoardView({ initial }: { initial: Initial }) {
 
   function connectParent(id: string, parent?: string) {
     if (!parent) { startTarget('reparent', id); return }
-    if (!canReparent(editor.getState().history.present, id, parent)) {
+    if (!canReparent(editor.getState().history.present.board, id, parent)) {
       setNotice('Choose a different parent outside this subtree')
       return
     }
@@ -305,7 +316,7 @@ function BoardView({ initial }: { initial: Initial }) {
     const mode = editor.getState().target
     if (!mode) return
     if (mode.kind === 'reparent') {
-      if (!canReparent(editor.getState().history.present, mode.id, id)) {
+      if (!canReparent(editor.getState().history.present.board, mode.id, id)) {
         setNotice('Choose a different parent outside this subtree')
         return
       }
@@ -382,13 +393,13 @@ function BoardView({ initial }: { initial: Initial }) {
     layoutTask.current?.abort()
     const controller = new AbortController()
     layoutTask.current = controller
-    const snapshot = editor.getState().history.present
+    const snapshot = editor.getState().history.present.board
     const ids = dialog.ids
     setDialog(null)
     setNotice('Calculating layout…')
     try {
       const positions = await layoutBoard(snapshot, options.scope, ids, sizes(), options.direction, options.spacing, options.levels, controller.signal)
-      if (serial !== layoutSerial.current || snapshot !== editor.getState().history.present) {
+      if (serial !== layoutSerial.current || snapshot !== editor.getState().history.present.board) {
         if (serial === layoutSerial.current) setNotice('Layout skipped because the board changed')
         return
       }
@@ -489,6 +500,8 @@ function BoardView({ initial }: { initial: Initial }) {
       { label: 'Select all', shortcut: 'selectAll', run: selectAll },
       { label: 'Auto layout entire canvas', shortcut: 'layout', run: () => openLayout('all', []) },
       { label: 'Fit canvas', run: fit },
+      { label: 'Import / Export JSON', run: () => setDialog({ kind: 'exchange', tab: 'import' }) },
+      { label: 'Rename board', run: () => setDialog({ kind: 'boardTitle' }) },
     ]
     const ids = selected.includes(id) && selected.length > 1 ? selected : [id]
     const node = ids.length === 1 && board.nodes.find(node => node.id === id)
@@ -512,6 +525,7 @@ function BoardView({ initial }: { initial: Initial }) {
         { label: 'Auto layout subtree', shortcut: 'layout' as const, run: () => openLayout('subtree', [id]) },
       ] : []),
       { label: 'Copy', shortcut: 'copy', run: () => { clipboard.current = fragment(board, ids) } },
+      { label: 'Copy context JSON', run: () => setDialog({ kind: 'exchange', tab: 'context', contextIds: ids }) },
       { label: 'Duplicate', shortcut: 'duplicate', run: () => duplicate(ids) },
       ...(ids.filter(id => board.nodes.some(node => node.id === id)).length > 1 ? [
         { label: 'Align left', run: () => align(ids.filter(id => board.nodes.some(node => node.id === id))) },
@@ -580,11 +594,17 @@ function BoardView({ initial }: { initial: Initial }) {
   return <main className="workspace">
     <header className="topbar">
       <div className="brand"><span className="brand-icon"><Network size={17} /></span>Visual Workspace</div>
-      <div className="board-name"><span className="breadcrumb">Workspace</span><span className="slash">/</span>Product foundations</div>
+      <div className="board-name">
+        <span className="breadcrumb">Workspace</span><span className="slash">/</span>
+        <span>{metadata.title}</span>
+        <button type="button" className="icon rename-board" aria-label="Rename board" title="Rename board"
+          onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
+      </div>
       <div className="top-actions"><span className="save" role="status" title={saveStatus}><i /><span>{saveStatus}</span></span>
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
+        <button type="button" className="topbar-btn" onClick={() => setDialog({ kind: 'exchange', tab: 'export' })}>Import / Export</button>
         <button className="icon" aria-label="Help" onClick={() => setHelp(!help)}><CircleHelp size={18} /></button>
       </div>
     </header>
@@ -635,7 +655,7 @@ function BoardView({ initial }: { initial: Initial }) {
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="#333845" />
         <Panel position="top-left" className="board-info">
           <span className="board-icon"><GitFork size={17} /></span>
-          <div><strong>Product foundations</strong><div className="subtle">{board.nodes.length} nodes · {model.routes.size} visible {model.routes.size === 1 ? 'link' : 'links'}</div></div>
+          <div><strong>{metadata.title}</strong><div className="subtle">{board.nodes.length} nodes · {model.routes.size} visible {model.routes.size === 1 ? 'link' : 'links'}</div></div>
         </Panel>
         <Toolbar active={pan ? 'pan' : tool} choose={choose} create={() => newNode()} layout={() => openLayout()}
           focus={single ? () => focusNode(single.id) : undefined}
@@ -671,9 +691,53 @@ function BoardView({ initial }: { initial: Initial }) {
     {dialog?.kind === 'notes' && noteItem && <NotesDialog title={noteItem.title || ('kind' in noteItem && noteItem.kind === 'hierarchy' ? 'Child' : 'Relationship')}
       value={noteItem.notes ?? ''} save={saveNote} close={closeDialog}
       preview={'kind' in noteItem && noteItem.kind === 'relation' ? {
-        shown: notePreview === noteItem.id,
-        toggle: value => { setNotePreview(notePreview === noteItem.id ? undefined : noteItem.id); saveNote(value) },
+        shown: board.openNotes.includes(noteItem.id),
+        toggle: value => {
+          change(current => ({
+            ...current,
+            connections: value !== (noteItem.notes ?? '')
+              ? current.connections.map(link => link.id === noteItem.id ? { ...link, notes: value } : link)
+              : current.connections,
+            openNotes: toggle(current.openNotes, noteItem.id),
+          }))
+          closeDialog()
+        },
       } : undefined} />}
+    {dialog?.kind === 'exchange' && <ExchangeDialog
+      initialTab={dialog.tab}
+      snapshot={{ board, metadata, viewport }}
+      editorRevision={editorRevision}
+      selectedNodeIds={dialog.contextIds ?? selectedNodes}
+      getCurrent={() => {
+        const current = editor.getState()
+        return {
+          documentId: current.history.present.metadata.id,
+          editorRevision: current.editorRevision,
+          snapshot: { ...current.history.present, viewport: current.viewport },
+        }
+      }}
+      backupBeforeReplace={async currentSnapshot => {
+        await saveRecoveryBackup(currentSnapshot, storageRevision.current)
+      }}
+      commitImport={commitImport}
+      onImported={(importMode, nextViewport) => {
+        if (nextViewport) void flow.setViewport(nextViewport)
+        setNotice(importMode === 'replace' ? 'Board replaced from import' : 'Imported items appended to board')
+      }}
+      close={closeDialog}
+    />}
+    {dialog?.kind === 'boardTitle' && <Dialog title="Rename board" close={closeDialog}>
+      <form onSubmit={event => {
+        event.preventDefault()
+        const title = String(new FormData(event.currentTarget).get('title')).trim()
+        if (!title) return
+        renameDocument(title)
+        closeDialog()
+      }}>
+        <label>Board title<input autoFocus required name="title" defaultValue={metadata.title} /></label>
+        <button className="primary" type="submit">Save title</button>
+      </form>
+    </Dialog>}
     {dialog?.kind === 'name' && <Dialog title={dialog.id ? 'Rename node' : 'Add node'} close={closeDialog}>
       <form onSubmit={submitName}>
         <label>Node title<input autoFocus required name="title" defaultValue={board.nodes.find(node => node.id === dialog.id)?.title ?? ''} /></label>

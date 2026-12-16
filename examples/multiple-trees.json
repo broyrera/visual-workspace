@@ -1,0 +1,59 @@
+{
+  "format": "visual-workspace",
+  "version": 1,
+  "title": "Operations & Risk Trees",
+  "direction": "RIGHT",
+  "nodes": [
+    {
+      "id": "supply-chain",
+      "title": "Supply Chain Operations",
+      "tone": "blue"
+    },
+    {
+      "id": "sourcing",
+      "parent": "supply-chain",
+      "title": "Multi-Region Sourcing",
+      "tone": "blue"
+    },
+    {
+      "id": "fulfillment",
+      "parent": "supply-chain",
+      "title": "Regional Fulfillment",
+      "tone": "blue"
+    },
+    {
+      "id": "risk-register",
+      "title": "Operational Risks",
+      "tone": "amber"
+    },
+    {
+      "id": "port-delay",
+      "parent": "risk-register",
+      "title": "Port Congestion",
+      "tone": "amber"
+    },
+    {
+      "id": "single-vendor",
+      "parent": "risk-register",
+      "title": "Single-Vendor Bottleneck",
+      "tone": "amber",
+      "collapsed": false
+    }
+  ],
+  "relations": [
+    {
+      "id": "sourcing-mitigates-vendor",
+      "source": "sourcing",
+      "target": "single-vendor",
+      "title": "Reduces exposure",
+      "category": "mitigates"
+    },
+    {
+      "id": "fulfillment-mitigates-port",
+      "source": "fulfillment",
+      "target": "port-delay",
+      "title": "Buffers stock",
+      "category": "mitigates"
+    }
+  ]
+}

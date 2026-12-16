@@ -1,42 +1,111 @@
 import { z } from 'zod'
 
-const point = z.object({ x: z.number(), y: z.number() })
-const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i)
-const node = z.object({
-  id: z.string(), position: point, title: z.string(), notes: z.string().optional(),
-  tone: z.enum(['blue', 'purple', 'green', 'amber']), color: hexColor.optional(),
-})
-const style = z.object({
+export const DEFAULT_BOARD_TITLE = 'Product foundations'
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+
+export const pointSchema = z.object({ x: z.number(), y: z.number() }).strict()
+export const hexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i)
+export const nodeSchema = z.object({
+  id: z.string().min(1),
+  position: pointSchema,
+  title: z.string(),
+  notes: z.string().optional(),
+  tone: z.enum(['blue', 'purple', 'green', 'amber']),
+  color: hexColorSchema.optional(),
+}).strict()
+export const linkStyleSchema = z.object({
   pattern: z.enum(['solid', 'dashed', 'dotted']),
   routing: z.enum(['straight', 'curve', 'elbow']),
-  color: hexColor,
+  color: hexColorSchema,
   width: z.number().min(1).max(5),
   arrows: z.enum(['none', 'end', 'both']),
-})
-const geometry = z.object({
-  control: point.optional(), waypoints: z.array(point).optional(),
-  label: point.optional(), note: point.optional(),
-})
-const connection = z.object({
-  id: z.string(), source: z.string(), target: z.string(),
+}).strict()
+export const geometrySchema = z.object({
+  control: pointSchema.optional(),
+  waypoints: z.array(pointSchema).optional(),
+  label: pointSchema.optional(),
+  note: pointSchema.optional(),
+}).strict()
+export const connectionSchema = z.object({
+  id: z.string().min(1),
+  source: z.string().min(1),
+  target: z.string().min(1),
   kind: z.enum(['hierarchy', 'relation']),
-  title: z.string(), notes: z.string(), category: z.string(), style, geometry: geometry.optional(),
-})
-const documentSchema = z.object({
-  version: z.literal(2), nodes: z.array(node), connections: z.array(connection),
-  strokes: z.array(z.object({
-    id: z.string(), position: point, points: z.array(point).min(1),
-    width: z.number().positive(), height: z.number().positive(),
-  })),
-  collapsed: z.array(z.string()), openNotes: z.array(z.string()),
-})
-const viewportSchema = point.extend({ zoom: z.number().min(0.2).max(2.5) })
-export type Point = z.infer<typeof point>
+  title: z.string(),
+  notes: z.string(),
+  category: z.string(),
+  style: linkStyleSchema,
+  geometry: geometrySchema.optional(),
+}).strict()
+export const strokeSchema = z.object({
+  id: z.string().min(1),
+  position: pointSchema,
+  points: z.array(pointSchema).min(1),
+  width: z.number().positive(),
+  height: z.number().positive(),
+}).strict()
+export const documentSchema = z.object({
+  version: z.literal(2),
+  nodes: z.array(nodeSchema),
+  connections: z.array(connectionSchema),
+  strokes: z.array(strokeSchema),
+  collapsed: z.array(z.string().min(1)),
+  openNotes: z.array(z.string().min(1)),
+}).strict()
+export const viewportSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  zoom: z.number().min(0.2).max(2.5),
+}).strict()
+export const metadataSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+}).strict()
+
+export type Point = z.infer<typeof pointSchema>
 export type Board = z.infer<typeof documentSchema>
-export type Geometry = z.infer<typeof geometry>
-export type Link = z.infer<typeof connection>
+export type Geometry = z.infer<typeof geometrySchema>
+export type Link = z.infer<typeof connectionSchema>
 export type Stroke = Board['strokes'][number]
 export type Viewport = z.infer<typeof viewportSchema>
+export type DocumentMetadata = z.infer<typeof metadataSchema>
+export type DocumentSnapshot = {
+  metadata: DocumentMetadata
+  board: Board
+  viewport: Viewport
+}
+
+export type ValidationCode =
+  | 'invalid_json'
+  | 'too_large'
+  | 'unsupported_version'
+  | 'unknown_field'
+  | 'invalid_coordinate'
+  | 'schema_error'
+  | 'duplicate_id'
+  | 'missing_endpoint'
+  | 'multiple_parents'
+  | 'hierarchy_cycle'
+  | 'invalid_view_ref'
+  | 'unknown_parent'
+  | 'revision_conflict'
+
+export interface ValidationIssue {
+  code: ValidationCode
+  path: string
+  entityId?: string
+  message: string
+}
+
+export function createMetadata(
+  title = DEFAULT_BOARD_TITLE,
+  id: string = crypto.randomUUID(),
+  now = new Date().toISOString(),
+): DocumentMetadata {
+  return { id, title, createdAt: now, updatedAt: now }
+}
 
 export function hierarchy(board: Board) {
   const nodes = new Map(board.nodes.map(node => [node.id, node]))
@@ -125,37 +194,178 @@ export const defaultStyle: Link['style'] = {
   pattern: 'dashed', routing: 'curve', color: '#b4a0ce', width: 2, arrows: 'end',
 }
 
-export function decode(raw: string): { board: Board; viewport: Viewport } {
-  const parsed = z.object({ board: z.object({ version: z.number() }).passthrough(), viewport: viewportSchema }).parse(JSON.parse(raw))
-  const board = documentSchema.parse(parsed.board.version === 1
-    ? { ...parsed.board, version: 2, connections: z.array(connection.omit({ geometry: true })).parse(parsed.board.connections) }
-    : parsed.board)
-  const { viewport } = parsed
-  const nodeIds = new Set(board.nodes.map(node => node.id))
-  const ids = [...board.nodes, ...board.strokes, ...board.connections].map(item => item.id)
-  if (new Set(ids).size !== ids.length) throw new Error('Duplicate ID')
-  const { parents, visited } = hierarchy(board)
-  if (parents.size !== board.connections.filter(link => link.kind === 'hierarchy').length) throw new Error('Multiple parents')
-  for (const edge of board.connections) {
-    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) throw new Error('Missing endpoint')
-  }
-  if (visited !== nodeIds.size) throw new Error('Hierarchy cycle')
-  const relationIds = new Set(board.connections.filter(link => link.kind === 'relation').map(link => link.id))
-  if (board.collapsed.some(id => !nodeIds.has(id)) || board.openNotes.some(id => !relationIds.has(id))) {
-    throw new Error('Unknown view ID')
-  }
-  return { board, viewport }
+export function formatZodPath(path: PropertyKey[], prefix = '') {
+  const formatted = path.reduce<string>((acc, part) => {
+    if (typeof part === 'number') return `${acc}[${part}]`
+    const key = String(part)
+    return acc ? `${acc}.${key}` : key
+  }, '')
+  if (!prefix) return formatted || 'root'
+  return formatted ? `${prefix}.${formatted}` : prefix
 }
 
-export type History = { past: Board[]; present: Board; future: Board[] }
-export function record(history: History, board: Board): History {
-  return board === history.present ? history : { past: [...history.past.slice(-49), history.present], present: board, future: [] }
+export function mapZodIssues(issues: z.core.$ZodIssue[], prefix = ''): ValidationIssue[] {
+  return issues.map(issue => {
+    const path = formatZodPath(issue.path, prefix)
+    const leaf = issue.path.at(-1)
+    if (issue.code === 'unrecognized_keys') {
+      return {
+        code: 'unknown_field',
+        path,
+        message: `Unsupported field(s) at ${path}: ${issue.keys.join(', ')}`,
+      }
+    }
+    if ((leaf === 'x' || leaf === 'y' || leaf === 'width' || leaf === 'height' || leaf === 'zoom') &&
+        (issue.code === 'invalid_type' || issue.code === 'too_small' || issue.code === 'too_big')) {
+      return {
+        code: 'invalid_coordinate',
+        path,
+        message: `Invalid coordinate or dimension at ${path}: ${issue.message}`,
+      }
+    }
+    return { code: 'schema_error', path, message: `${path}: ${issue.message}` }
+  })
 }
-export function undo(history: History): History {
+
+export function validateBoard(
+  input: unknown,
+  options: { allowV1?: boolean; prefix?: string } = {},
+): { ok: true; board: Board } | { ok: false; issues: ValidationIssue[] } {
+  const prefix = options.prefix ?? ''
+  const pathOf = (sub: string) => (prefix ? `${prefix}.${sub}` : sub)
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {
+      ok: false,
+      issues: [{ code: 'schema_error', path: prefix || 'document', message: 'Document must be an object' }],
+    }
+  }
+  const raw = input as Record<string, unknown>
+  if (raw.version !== 2 && !(options.allowV1 && raw.version === 1)) {
+    return {
+      ok: false,
+      issues: [{
+        code: 'unsupported_version',
+        path: pathOf('version'),
+        message: `Unsupported document version: ${String(raw.version)}`,
+      }],
+    }
+  }
+  let candidate: unknown = raw
+  if (options.allowV1 && raw.version === 1) {
+    const v1Connections = z.array(connectionSchema.omit({ geometry: true })).safeParse(raw.connections)
+    if (!v1Connections.success) {
+      return { ok: false, issues: mapZodIssues(v1Connections.error.issues, pathOf('connections')) }
+    }
+    candidate = { ...raw, version: 2, connections: v1Connections.data }
+  }
+  const parsed = documentSchema.safeParse(candidate)
+  if (!parsed.success) {
+    return { ok: false, issues: mapZodIssues(parsed.error.issues, prefix) }
+  }
+  const board = parsed.data
+  const issues: ValidationIssue[] = []
+  const seenIds = new Set<string>()
+  const recordId = (id: string, path: string) => {
+    if (seenIds.has(id)) {
+      issues.push({ code: 'duplicate_id', path, entityId: id, message: `Duplicate ID "${id}"` })
+    } else seenIds.add(id)
+  }
+  board.nodes.forEach((node, index) => recordId(node.id, pathOf(`nodes[${index}].id`)))
+  board.strokes.forEach((stroke, index) => recordId(stroke.id, pathOf(`strokes[${index}].id`)))
+  board.connections.forEach((edge, index) => recordId(edge.id, pathOf(`connections[${index}].id`)))
+
+  const nodeIds = new Set(board.nodes.map(node => node.id))
+  const parents = new Map<string, string>()
+  const relationIds = new Set<string>()
+  board.connections.forEach((edge, index) => {
+    if (!nodeIds.has(edge.source)) {
+      issues.push({
+        code: 'missing_endpoint',
+        path: pathOf(`connections[${index}].source`),
+        entityId: edge.id,
+        message: `Connection "${edge.id}" references missing source "${edge.source}"`,
+      })
+    }
+    if (!nodeIds.has(edge.target)) {
+      issues.push({
+        code: 'missing_endpoint',
+        path: pathOf(`connections[${index}].target`),
+        entityId: edge.id,
+        message: `Connection "${edge.id}" references missing target "${edge.target}"`,
+      })
+    }
+    if (edge.kind === 'hierarchy') {
+      if (parents.has(edge.target)) {
+        issues.push({
+          code: 'multiple_parents',
+          path: pathOf(`connections[${index}].target`),
+          entityId: edge.target,
+          message: `Multiple parents for node "${edge.target}"`,
+        })
+      } else {
+        parents.set(edge.target, edge.source)
+      }
+    } else {
+      relationIds.add(edge.id)
+    }
+  })
+
+  if (!issues.some(issue => issue.code === 'missing_endpoint' || issue.code === 'multiple_parents')) {
+    const graph = hierarchy(board)
+    if (graph.visited !== nodeIds.size) {
+      const cycleNode = board.nodes.find(node => !graph.totals.has(node.id) && graph.parents.has(node.id))?.id
+      issues.push({
+        code: 'hierarchy_cycle',
+        path: pathOf('connections'),
+        entityId: cycleNode,
+        message: 'Hierarchy cycle detected in structural connections',
+      })
+    }
+  }
+
+  board.collapsed.forEach((id, index) => {
+    if (!nodeIds.has(id)) {
+      issues.push({
+        code: 'invalid_view_ref',
+        path: pathOf(`collapsed[${index}]`),
+        entityId: id,
+        message: `Unknown node ID "${id}" in collapsed list`,
+      })
+    }
+  })
+  board.openNotes.forEach((id, index) => {
+    if (!relationIds.has(id)) {
+      issues.push({
+        code: 'invalid_view_ref',
+        path: pathOf(`openNotes[${index}]`),
+        entityId: id,
+        message: `Unknown relation ID "${id}" in openNotes list`,
+      })
+    }
+  })
+
+  return issues.length ? { ok: false, issues } : { ok: true, board }
+}
+
+export function decode(raw: string): { board: Board; viewport: Viewport } {
+  const parsed = z.object({
+    board: z.object({ version: z.number() }).passthrough(),
+    viewport: viewportSchema,
+  }).parse(JSON.parse(raw))
+  const validated = validateBoard(parsed.board, { allowV1: true })
+  if (!validated.ok) throw new Error(validated.issues[0].message)
+  return { board: validated.board, viewport: parsed.viewport }
+}
+
+export type History<T = Board> = { past: T[]; present: T; future: T[] }
+export function record<T>(history: History<T>, present: T): History<T> {
+  return present === history.present ? history : { past: [...history.past.slice(-49), history.present], present, future: [] }
+}
+export function undo<T>(history: History<T>): History<T> {
   const previous = history.past.at(-1)
   return previous ? { past: history.past.slice(0, -1), present: previous, future: [history.present, ...history.future] } : history
 }
-export function redo(history: History): History {
+export function redo<T>(history: History<T>): History<T> {
   const next = history.future[0]
   return next ? { past: [...history.past, history.present], present: next, future: history.future.slice(1) } : history
 }
