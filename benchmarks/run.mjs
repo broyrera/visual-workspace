@@ -54,9 +54,9 @@ try {
         }
         let history = { past: [], present: board, future: [] }
         for (let n = 0; n < 50; n++) history = record(history, { ...history.present,
-          nodes: history.present.nodes.map((node, i) => i === 0 ? { ...node, position: { x: n, y: 540 } } : node) })
+          entities: history.present.entities.map((entity, i) => i === 0 ? { ...entity, position: { x: n, y: 540 } } : entity) })
         result.historyRetained = history.past.length
-        result.historyNodeRefSlots = history.past.reduce((sum, item) => sum + item.nodes.length, 0)
+        result.historyNodeRefSlots = history.past.reduce((sum, item) => sum + item.entities.length, 0)
         result.undoRedo = ms(() => redo(undo(history)), 1000)
         let time = performance.now()
         // On revision-aware builds, use the recovery transaction so this write probe
@@ -64,7 +64,7 @@ try {
         await saveBoard({ board, viewport }, -1, 'benchmark-probe')
         result.autosave = performance.now() - time
         for (const scope of ['subtree', 'all']) {
-          if (board.nodes.length > 1000 && scope === 'all') continue
+          if (board.entities.length > 1000 && scope === 'all') continue
           time = performance.now()
           try {
             await layoutBoard(board, scope, ['node-0'], new Map(), 'RIGHT', 45, 125)

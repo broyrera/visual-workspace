@@ -8,15 +8,17 @@ import {
   executeImportCommit, exportCompactExchange, exportDocument,
   fullDocumentExportSchema, prepareImport,
 } from '../src/exchange.ts'
-import { benchmarkBoard } from './fixture.mjs'
+import { benchmarkBoard, mixedBenchmarkBoard } from './fixture.mjs'
 
 const round = value => Math.round(value * 10) / 10
 const sizes = (process.env.BENCH_SIZES ?? '100,1000,5000').split(',').map(Number)
 const baseUrl = process.env.BENCH_URL
+const mixed = process.env.BENCH_MIXED === '1'
+const boardFor = mixed ? mixedBenchmarkBoard : benchmarkBoard
 const baseElk = createNodeElkLayoutProvider()
 
 for (const count of sizes) {
-  const board = benchmarkBoard(count, Math.round(count * 0.3))
+  const board = boardFor(count, Math.round(count * 0.3))
   const meta = createMetadata(`Benchmark ${count}`, '00000000-0000-4000-8000-000000000999', '2026-12-16T00:00:00.000Z')
   const fullPayload = await exportDocument({ metadata: meta, board, viewport: { x: 110, y: -175, zoom: 0.7 } })
   const fullRaw = JSON.stringify(fullPayload)
@@ -68,10 +70,11 @@ for (const count of sizes) {
       getCurrent: () => ({
         documentId: editor.getState().history.present.metadata.id,
         editorRevision: editor.getState().editorRevision,
+        activeInteraction: editor.getState().activeInteraction,
         snapshot: { ...editor.getState().history.present, viewport: editor.getState().viewport },
       }),
       backupBeforeReplace: async () => {},
-      commit: editor.getState().commitImport,
+      commit: editor.getState().commitPreparedTransaction,
     })
     importCommitMs = round(performance.now() - tCommit0)
   }

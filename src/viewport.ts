@@ -121,3 +121,68 @@ export class VisibilityGrid {
     return result
   }
 }
+
+function measureLineInnerWidth(line: string, variant: 'primary' | 'extra'): number {
+  const baseAscii = variant === 'primary' ? 7.8 : 7.2
+  const wideAscii = variant === 'primary' ? 9.4 : 8.6
+  let width = 0
+  for (const ch of line) {
+    const cp = ch.codePointAt(0) ?? 0
+    if (cp >= 0x1100) width += 14.5
+    else if (cp > 0x7f) width += 10.5
+    else if (ch >= 'A' && ch <= 'Z' || ch === '@' || ch === '%' || ch === '&' || ch === '#') width += wideAscii
+    else width += baseAscii
+  }
+  return Math.max(24, width)
+}
+
+/**
+ * Conservative edge-label bounds derived from CSS typography, explicit newlines, wide Unicode glyphs,
+ * padding, and focus ring margins, avoiding synchronous DOM measurement inside spatial indexing.
+ */
+export function estimateEdgeLabelSize(text: string, variant: 'primary' | 'extra' = 'primary'): { width: number; height: number } {
+  const padX = variant === 'primary' ? 28 : 20
+  const maxInnerWidth = 196
+  const maxWidth = 228
+  const explicitLines = text.split(/\r?\n/)
+  const lineWidths = explicitLines.map(line => measureLineInnerWidth(line, variant))
+  const maxInner = Math.max(...lineWidths)
+  const wrappedLines = lineWidths.reduce((sum, w) => sum + Math.max(1, Math.ceil(w / maxInnerWidth)), 0)
+  const width = Math.min(maxWidth, Math.max(variant === 'primary' ? 48 : 36, Math.ceil(maxInner + padX)))
+  const lineHeight = variant === 'primary' ? 16 : 14
+  const padY = variant === 'primary' ? 14 : 12
+  return { width, height: wrappedLines * lineHeight + padY }
+}
+
+/**
+ * Conservative overhang radius for SVG endpoint markers (`viewBox 0 0 12 12`, `markerUnits="userSpaceOnUse"`,
+ * `orient="auto-start-reverse"`, stroke width 1–5 px) centered around the path endpoint.
+ */
+export function estimateMarkerOverhang(style?: {
+  width?: number
+  startMarker?: string
+  endMarker?: string
+}): { startPad: number; endPad: number } {
+  const stroke = style?.width ?? 2
+  const baseCap = Math.ceil(stroke / 2 + 4)
+  const markerRadius = Math.ceil(12 + stroke / 2 + 2)
+  return {
+    startPad: style?.startMarker && style.startMarker !== 'none' ? markerRadius : baseCap,
+    endPad: style?.endMarker && style.endMarker !== 'none' ? markerRadius : baseCap,
+  }
+}
+
+export function pathEndpoints(path: string): { start?: Point; end?: Point } {
+  const matches = [...path.matchAll(/([MLQC])([^MLQC]+)/g)]
+  if (!matches.length) return {}
+  const parseCoords = (segment: string) => {
+    const nums = [...segment.matchAll(/[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?/gi)].map(m => Number(m[0]))
+    return Array.from({ length: Math.floor(nums.length / 2) }, (_, i) => ({ x: nums[i * 2], y: nums[i * 2 + 1] }))
+  }
+  const firstPts = parseCoords(matches[0][2])
+  const lastPts = parseCoords(matches[matches.length - 1][2])
+  return {
+    start: firstPts[0],
+    end: lastPts.at(-1),
+  }
+}

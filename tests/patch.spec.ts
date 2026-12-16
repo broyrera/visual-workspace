@@ -54,9 +54,9 @@ test('patch preview, atomic apply, destructive diff, single undo, and reload per
   await page.getByRole('button', { name: 'Preview patch' }).click()
 
   const preview = page.getByLabel('Patch preview')
-  await expect(preview).toContainText('+1 / ~1 / -1 nodes')
+  await expect(preview).toContainText('+1 / ~1 / -1 items')
   await expect(preview).toContainText('Patched Workspace')
-  await expect(page.getByLabel('Destructive operations')).toContainText('Deletes 1 node(s)')
+  await expect(page.getByLabel('Destructive operations')).toContainText('Deletes 1 entity(s)')
 
   // Preview must not mutate the active board before Apply is clicked
   await expect(page.getByText('Refresh Token', { exact: true })).toHaveCount(0)

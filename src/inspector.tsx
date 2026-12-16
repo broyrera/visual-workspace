@@ -1,31 +1,744 @@
-import { ArrowUpRight, ChevronDown, X } from 'lucide-react'
-import type { Link } from './domain'
+import { useId, useState } from 'react'
+import {
+  ArrowLeftRight,
+  ArrowUpRight,
+  ChevronDown,
+  Pin,
+  Plus,
+  Shapes,
+  StickyNote,
+  Trash2,
+  X,
+} from 'lucide-react'
+import {
+  CONNECTION_PRESETS,
+  ICON_NAMES,
+  type ConnectionLabel,
+  type ConnectionLabelRole,
+  type ConnectionPreset,
+  type Directionality,
+  type EndpointMarker,
+  type IconName,
+  type Link,
+  type RoutingKind,
+  type ShapeKind,
+  type Size,
+  type StrokePattern,
+  type Tone,
+  type VisualEntity,
+} from './domain'
+import type { EntityPatch } from './command-types'
+import { MarkerSvgDef, strokeDashArray } from './renderers'
 
-export function Inspector({ link, update, text, close, routing }: {
-  link: Link; update: (patch: Partial<Link>) => void; text: (patch: Partial<Link>, finish?: boolean) => void; close: () => void
+const markers: ReadonlyArray<{ value: EndpointMarker; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'arrow', label: 'Open arrow' },
+  { value: 'filled-arrow', label: 'Filled arrow' },
+  { value: 'triangle', label: 'Hollow triangle' },
+  { value: 'diamond', label: 'Hollow diamond' },
+  { value: 'filled-diamond', label: 'Filled diamond' },
+  { value: 'circle', label: 'Hollow circle' },
+  { value: 'filled-circle', label: 'Filled circle' },
+  { value: 'bar', label: 'Bar' },
+  { value: 'crow-foot', label: "Crow's foot" },
+]
+
+const patterns: ReadonlyArray<{ value: StrokePattern; label: string }> = [
+  { value: 'solid', label: 'Solid' },
+  { value: 'dashed', label: 'Dashed' },
+  { value: 'dotted', label: 'Dotted' },
+  { value: 'dash-dot', label: 'Dash-dot' },
+]
+
+const routings: ReadonlyArray<{ value: RoutingKind; label: string }> = [
+  { value: 'curve', label: 'Curved' },
+  { value: 'straight', label: 'Straight' },
+  { value: 'elbow', label: 'Elbow' },
+  { value: 'manual', label: 'Manual' },
+]
+
+const directions: ReadonlyArray<{ value: Directionality; label: string }> = [
+  { value: 'forward', label: 'Forward (A → B)' },
+  { value: 'reverse', label: 'Reverse (B → A)' },
+  { value: 'bidirectional', label: 'Bidirectional (↔)' },
+  { value: 'undirected', label: 'Undirected (—)' },
+]
+
+const labelRoles: ReadonlyArray<{ value: ConnectionLabelRole; label: string; defaultT: number; defaultOffset: number }> = [
+  { value: 'secondary', label: 'Secondary', defaultT: 0.5, defaultOffset: 20 },
+  { value: 'sequence', label: 'Sequence #', defaultT: 0.22, defaultOffset: -14 },
+  { value: 'condition', label: 'Condition', defaultT: 0.38, defaultOffset: -16 },
+  { value: 'cardinality', label: 'Cardinality', defaultT: 0.85, defaultOffset: -14 },
+  { value: 'source', label: 'Source label', defaultT: 0.14, defaultOffset: -14 },
+  { value: 'target', label: 'Target label', defaultT: 0.86, defaultOffset: -14 },
+]
+
+const PRESET_CATEGORIES: ReadonlyArray<{ id: 'all' | ConnectionPreset['category']; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'general', label: 'General' },
+  { id: 'architecture', label: 'Arch' },
+  { id: 'uml', label: 'UML' },
+  { id: 'reasoning', label: 'Reason' },
+  { id: 'process', label: 'Process' },
+]
+
+const NOTATION_BADGE: Record<ConnectionPreset['notation'], string> = {
+  'general-convention': 'General',
+  'application-convention': 'App convention',
+  'uml-inspired': 'UML-inspired',
+  'erd-inspired': 'ERD-inspired',
+}
+
+export interface ConnectionUpdatePatch {
+  title?: string
+  notes?: string | null
+  category?: string
+  semantics?: { type?: string | null; direction?: Directionality; description?: string | null }
+  style?: Partial<Link['style']>
+  labels?: ConnectionLabel[] | null
+}
+
+function ConnectionPreviewSvg({
+  style,
+  showEndpoints = true,
+}: {
+  style: Pick<Link['style'], 'startMarker' | 'endMarker' | 'color' | 'opacity' | 'width' | 'pattern'>
+  showEndpoints?: boolean
+}) {
+  const uid = useId().replace(/:/g, '')
+  const startId = `p-start-${uid}`
+  const endId = `p-end-${uid}`
+  return (
+    <svg className="inspector-preview-svg" viewBox="0 0 220 34" width="220" height="34" aria-label="Connection style preview">
+      <defs>
+        <MarkerSvgDef id={startId} marker={style.startMarker} color={style.color} opacity={style.opacity} />
+        <MarkerSvgDef id={endId} marker={style.endMarker} color={style.color} opacity={style.opacity} />
+      </defs>
+      {showEndpoints && (
+        <>
+          <rect x="6" y="7" width="26" height="20" rx="4" fill="#171c25" stroke="#414a5a" strokeWidth="1" />
+          <text x="19" y="21" textAnchor="middle" fontSize="10" fill="#9aa3b2">A</text>
+          <rect x="188" y="7" width="26" height="20" rx="4" fill="#171c25" stroke="#414a5a" strokeWidth="1" />
+          <text x="201" y="21" textAnchor="middle" fontSize="10" fill="#9aa3b2">B</text>
+        </>
+      )}
+      <line
+        x1={showEndpoints ? 36 : 16}
+        y1="17"
+        x2={showEndpoints ? 184 : 204}
+        y2="17"
+        stroke={style.color}
+        strokeWidth={style.width}
+        strokeDasharray={strokeDashArray(style.pattern)}
+        strokeOpacity={style.opacity}
+        strokeLinecap="round"
+        markerStart={style.startMarker !== 'none' ? `url(#${startId})` : undefined}
+        markerEnd={style.endMarker !== 'none' ? `url(#${endId})` : undefined}
+      />
+    </svg>
+  )
+}
+
+export function Inspector({
+  link,
+  update,
+  text,
+  close,
+  pinned = false,
+  togglePin,
+  reverse,
+  openNotes,
+  routing,
+}: {
+  link: Link
+  update: (patch: ConnectionUpdatePatch) => void
+  text: (patch: ConnectionUpdatePatch, finish?: boolean) => void
+  close: () => void
+  pinned?: boolean
+  togglePin?: () => void
+  reverse?: () => void
+  openNotes?: () => void
   routing?: { active: boolean; toggle: () => void; add: () => void; reset: () => void }
 }) {
-  const style = (patch: Partial<Link['style']>) => update({ style: { ...link.style, ...patch } })
-  return <aside className="inspector" aria-label="Relationship inspector">
-    <header><strong><ArrowUpRight size={16} /> Relationship</strong><button className="icon" aria-label="Close inspector" onClick={close}><X size={17} /></button></header>
-    <label>Title<input value={link.title} onChange={event => text({ title: event.target.value })} onBlur={() => text({}, true)} /></label>
-    <label>Category<input value={link.category} onChange={event => text({ category: event.target.value })} onBlur={() => text({}, true)} /></label>
-    <details open><summary>Line style <ChevronDown size={14} /></summary>
-      <div className="fields">
-        <label>Pattern<select value={link.style.pattern} onChange={event => style({ pattern: event.target.value as Link['style']['pattern'] })}>
-          <option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
-        <label>Routing<select value={link.style.routing} onChange={event => style({ routing: event.target.value as Link['style']['routing'] })}>
-          <option value="curve">Curved</option><option value="straight">Straight</option><option value="elbow">Elbow</option></select></label>
-        <label>Arrows<select value={link.style.arrows} onChange={event => style({ arrows: event.target.value as Link['style']['arrows'] })}>
-          <option value="none">None</option><option value="end">End</option><option value="both">Both</option></select></label>
-        <label>Thickness<input type="number" min="1" max="5" value={link.style.width} onChange={event => style({ width: Math.max(1, Math.min(5, Number(event.target.value))) })} /></label>
-        <label>Color<input type="color" value={link.style.color} onChange={event => style({ color: event.target.value })} /></label>
+  const [presetOpen, setPresetOpen] = useState(false)
+  const [presetCategory, setPresetCategory] = useState<'all' | ConnectionPreset['category']>('all')
+  const style = (patch: Partial<Link['style']>) => update({ style: patch })
+  const labels = link.labels ?? []
+  const matchedPreset = CONNECTION_PRESETS.find(preset =>
+    preset.semantics.type === link.semantics.type &&
+    preset.semantics.direction === link.semantics.direction &&
+    preset.style.pattern === link.style.pattern &&
+    preset.style.startMarker === link.style.startMarker &&
+    preset.style.endMarker === link.style.endMarker,
+  )
+
+  const filteredPresets = presetCategory === 'all'
+    ? CONNECTION_PRESETS
+    : CONNECTION_PRESETS.filter(p => p.category === presetCategory)
+
+  const addLabel = () => {
+    const next: ConnectionLabel = {
+      id: `lbl-${crypto.randomUUID().slice(0, 8)}`,
+      text: '1',
+      role: 'sequence',
+      placement: { t: 0.22, offset: -14 },
+    }
+    update({ labels: [...labels, next] })
+  }
+
+  const updateLabel = (index: number, patch: Partial<ConnectionLabel>, isText = false) => {
+    const next = labels.map((item, i) => (i === index ? { ...item, ...patch } : item))
+    if (isText) text({ labels: next })
+    else update({ labels: next })
+  }
+
+  const removeLabel = (index: number) => {
+    const next = labels.filter((_, i) => i !== index)
+    update({ labels: next.length ? next : null })
+  }
+
+  return (
+    <aside className="inspector" aria-label="Relationship inspector">
+      <header>
+        <strong><ArrowUpRight size={15} /> Relationship</strong>
+        <div className="insp-header-actions">
+          {togglePin && (
+            <button
+              type="button"
+              className={`icon insp-pin ${pinned ? 'chosen' : ''}`}
+              aria-label="Pin inspector"
+              aria-pressed={pinned}
+              title={pinned ? 'Unpin inspector' : 'Pin inspector open'}
+              onClick={togglePin}
+            >
+              <Pin size={14} />
+            </button>
+          )}
+          <button type="button" className="icon" aria-label="Close inspector" onClick={close}><X size={16} /></button>
+        </div>
+      </header>
+
+      <div className="insp-preview-card">
+        <ConnectionPreviewSvg style={link.style} />
+        <div className="insp-preview-meta">
+          <span className="insp-preset-name">{matchedPreset ? matchedPreset.name : 'Custom connection'}</span>
+          {matchedPreset && <span className="notation-tag">{NOTATION_BADGE[matchedPreset.notation]}</span>}
+        </div>
+        {matchedPreset && <p className="insp-preset-desc">{matchedPreset.description}</p>}
       </div>
-    </details>
-    {routing && <div className="inspector-actions">
-      <button aria-pressed={routing.active} onClick={routing.toggle}>Edit path</button>
-      <button onClick={routing.add}>Add waypoint</button>
-      {link.geometry && <button onClick={routing.reset}>Reset routing</button>}
-    </div>}
-  </aside>
+
+      <section className="insp-section">
+        <button
+          type="button"
+          className="preset-picker-trigger"
+          aria-label="Choose connection preset"
+          aria-expanded={presetOpen}
+          onClick={() => setPresetOpen(open => !open)}
+        >
+          <span>Connection presets ({CONNECTION_PRESETS.length})</span>
+          <ChevronDown size={14} className={presetOpen ? 'rotated' : ''} />
+        </button>
+
+        {presetOpen && (
+          <div className="preset-gallery" role="listbox" aria-label="Connection presets">
+            <div className="preset-cats">
+              {PRESET_CATEGORIES.map(cat => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={presetCategory === cat.id ? 'chosen' : ''}
+                  onClick={() => setPresetCategory(cat.id)}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            <div className="preset-grid">
+              {filteredPresets.map(preset => {
+                const selected = matchedPreset?.id === preset.id
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`preset-card ${selected ? 'selected' : ''}`}
+                    onClick={() => {
+                      update({
+                        semantics: { ...preset.semantics },
+                        style: { ...preset.style },
+                      })
+                      setPresetOpen(false)
+                    }}
+                  >
+                    <ConnectionPreviewSvg style={preset.style} showEndpoints={false} />
+                    <div className="preset-card-title">
+                      <span>{preset.name}</span>
+                      <span className="notation-tag">{NOTATION_BADGE[preset.notation]}</span>
+                    </div>
+                    <span className="preset-card-desc">{preset.description}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        <label>Title<input value={link.title} onChange={event => text({ title: event.target.value })} onBlur={() => text({}, true)} /></label>
+        <div className="fields">
+          <label>
+            Semantic type
+            <input
+              aria-label="Semantic type"
+              placeholder="request, causes..."
+              value={link.semantics.type ?? ''}
+              onChange={event => text({ semantics: { type: event.target.value || null } })}
+              onBlur={() => text({}, true)}
+            />
+          </label>
+          <label>
+            Directionality
+            <select
+              aria-label="Directionality"
+              value={link.semantics.direction}
+              onChange={event => update({ semantics: { direction: event.target.value as Directionality } })}
+            >
+              {directions.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <details open>
+        <summary>Endpoint markers <ChevronDown size={14} /></summary>
+        <div className="fields">
+          <label>Start marker
+            <select aria-label="Start marker" value={link.style.startMarker} onChange={event => style({ startMarker: event.target.value as EndpointMarker })}>
+              {markers.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+          </label>
+          <label>End marker
+            <select aria-label="End marker" value={link.style.endMarker} onChange={event => style({ endMarker: event.target.value as EndpointMarker })}>
+              {markers.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+          </label>
+        </div>
+        {reverse && (
+          <div className="inspector-actions">
+            <button type="button" onClick={reverse}><ArrowLeftRight size={13} /> Reverse relationship</button>
+          </div>
+        )}
+      </details>
+
+      <details>
+        <summary>
+          <span>Stroke &amp; routing <span className="insp-summary-meta">{link.style.pattern} · {link.style.routing}</span></span>
+          <ChevronDown size={14} />
+        </summary>
+        <div className="fields">
+          <label>Pattern
+            <select aria-label="Pattern" value={link.style.pattern} onChange={event => style({ pattern: event.target.value as StrokePattern })}>
+              {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </label>
+          <label>Routing
+            <select value={link.style.routing} onChange={event => style({ routing: event.target.value as RoutingKind })}>
+              {routings.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+            </select>
+          </label>
+          <label>Thickness
+            <input type="number" min="1" max="5" value={link.style.width}
+              onChange={event => style({ width: Math.max(1, Math.min(5, Number(event.target.value) || 1)) })} />
+          </label>
+          <label>Opacity
+            <input type="number" min="0.1" max="1" step="0.1" aria-label="Opacity" value={link.style.opacity}
+              onChange={event => style({ opacity: Math.max(0.1, Math.min(1, Number(event.target.value) || 1)) })} />
+          </label>
+          <label>Color<input type="color" value={link.style.color} onChange={event => style({ color: event.target.value })} /></label>
+          <label>Category<input value={link.category} onChange={event => text({ category: event.target.value })} onBlur={() => text({}, true)} /></label>
+        </div>
+      </details>
+
+      <details open={labels.length > 0}>
+        <summary>Labels ({labels.length}) <ChevronDown size={14} /></summary>
+        <div className="inspector-labels">
+          {labels.map((item, index) => (
+            <div key={item.id} className="inspector-label-row">
+              <div className="fields">
+                <select
+                  aria-label={`Label ${index + 1} role`}
+                  value={item.role}
+                  onChange={event => {
+                    const role = event.target.value as ConnectionLabelRole
+                    const preset = labelRoles.find(r => r.value === role)
+                    updateLabel(index, {
+                      role,
+                      ...(preset ? { placement: { t: preset.defaultT, offset: preset.defaultOffset } } : {}),
+                    })
+                  }}
+                >
+                  {labelRoles.map(role => <option key={role.value} value={role.value}>{role.label}</option>)}
+                </select>
+                <button type="button" className="icon" aria-label={`Remove label ${index + 1}`} onClick={() => removeLabel(index)}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+              <input
+                aria-label={`Label ${index + 1} text`}
+                value={item.text}
+                onChange={event => updateLabel(index, { text: event.target.value }, true)}
+                onBlur={() => text({}, true)}
+              />
+              <div className="fields">
+                <label>Along ({Math.round(item.placement.t * 100)}%)
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={item.placement.t}
+                    onChange={event => updateLabel(index, { placement: { ...item.placement, t: Number(event.target.value) } })}
+                  />
+                </label>
+                <label>Offset
+                  <input
+                    type="number"
+                    min="-120"
+                    max="120"
+                    value={item.placement.offset}
+                    onChange={event => updateLabel(index, { placement: { ...item.placement, offset: Math.max(-240, Math.min(240, Number(event.target.value) || 0)) } })}
+                  />
+                </label>
+              </div>
+            </div>
+          ))}
+          <button type="button" onClick={addLabel}><Plus size={13} /> Add label</button>
+        </div>
+      </details>
+
+      {(routing || openNotes) && (
+        <div className="inspector-actions">
+          {routing && (
+            <>
+              <button type="button" aria-pressed={routing.active} onClick={routing.toggle}>Edit path</button>
+              <button type="button" onClick={routing.add}>Add waypoint</button>
+              {link.geometry && <button type="button" onClick={routing.reset}>Reset routing</button>}
+            </>
+          )}
+          {openNotes && (
+            <button type="button" onClick={openNotes}><StickyNote size={13} /> Edit notes</button>
+          )}
+        </div>
+      )}
+    </aside>
+  )
+}
+
+export function EntityInspector({
+  entity,
+  update,
+  text,
+  close,
+  pinned = false,
+  togglePin,
+  move,
+  resize,
+  openNotes,
+}: {
+  entity: Exclude<VisualEntity, { kind: 'freehand' }>
+  update: (changes: EntityPatch) => void
+  text: (changes: EntityPatch, finish?: boolean) => void
+  close: () => void
+  pinned?: boolean
+  togglePin?: () => void
+  move?: (position: { x: number; y: number }) => void
+  resize?: (size: Size) => void
+  openNotes?: () => void
+}) {
+  return (
+    <aside className="inspector" aria-label="Entity inspector">
+      <header>
+        <strong><Shapes size={15} /> {entity.kind.charAt(0).toUpperCase() + entity.kind.slice(1)}</strong>
+        <div className="insp-header-actions">
+          {togglePin && (
+            <button
+              type="button"
+              className={`icon insp-pin ${pinned ? 'chosen' : ''}`}
+              aria-label="Pin inspector"
+              aria-pressed={pinned}
+              title={pinned ? 'Unpin inspector' : 'Pin inspector open'}
+              onClick={togglePin}
+            >
+              <Pin size={14} />
+            </button>
+          )}
+          <button type="button" className="icon" aria-label="Close inspector" onClick={close}><X size={16} /></button>
+        </div>
+      </header>
+
+      {entity.kind === 'mindmap' && (
+        <>
+          <label>
+            Title
+            <input
+              aria-label="Mindmap title"
+              value={entity.title}
+              onChange={event => text({ kind: 'mindmap', title: event.target.value })}
+              onBlur={() => text({ kind: 'mindmap' }, true)}
+            />
+          </label>
+          <div className="fields">
+            <label>
+              Tone
+              <select
+                value={entity.tone}
+                onChange={event => update({ kind: 'mindmap', tone: event.target.value as Tone, color: null })}
+              >
+                <option value="blue">Slate Blue</option>
+                <option value="purple">Muted Plum</option>
+                <option value="green">Sage Green</option>
+                <option value="amber">Warm Ochre</option>
+              </select>
+            </label>
+            <label>
+              Custom color
+              <input
+                type="color"
+                value={entity.color ?? '#7da5d4'}
+                onChange={event => update({ kind: 'mindmap', color: event.target.value })}
+              />
+            </label>
+          </div>
+        </>
+      )}
+
+      {entity.kind === 'shape' && (
+        <>
+          <label>
+            Shape
+            <select
+              aria-label="Shape kind"
+              value={entity.shape}
+              onChange={event => update({ kind: 'shape', shape: event.target.value as ShapeKind })}
+            >
+              <option value="rectangle">Rectangle</option>
+              <option value="rounded-rectangle">Rounded rectangle</option>
+              <option value="ellipse">Ellipse</option>
+              <option value="diamond">Diamond</option>
+              <option value="cylinder">Cylinder</option>
+            </select>
+          </label>
+          <label>
+            Text
+            <input
+              aria-label="Shape text"
+              value={entity.text ?? ''}
+              onChange={event => text({ kind: 'shape', text: event.target.value || null })}
+              onBlur={() => text({ kind: 'shape' }, true)}
+            />
+          </label>
+          <details open><summary>Appearance <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <label>Fill<input type="color" aria-label="Fill color" value={entity.style.fill}
+                onChange={event => update({ kind: 'shape', style: { fill: event.target.value } })} /></label>
+              <label>Border<input type="color" aria-label="Border color" value={entity.style.borderColor}
+                onChange={event => update({ kind: 'shape', style: { borderColor: event.target.value } })} /></label>
+              <label>Border width<input type="number" min="0" max="8" value={entity.style.borderWidth}
+                onChange={event => update({ kind: 'shape', style: { borderWidth: Math.max(0, Math.min(8, Number(event.target.value) || 0)) } })} /></label>
+              <label>Border style
+                <select value={entity.style.borderPattern} onChange={event => update({ kind: 'shape', style: { borderPattern: event.target.value as StrokePattern } })}>
+                  {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </label>
+              <label>Text color<input type="color" value={entity.style.textColor}
+                onChange={event => update({ kind: 'shape', style: { textColor: event.target.value } })} /></label>
+              <label>Font size<input type="number" min="10" max="48" value={entity.style.fontSize}
+                onChange={event => update({ kind: 'shape', style: { fontSize: Math.max(10, Math.min(48, Number(event.target.value) || 13)) } })} /></label>
+            </div>
+          </details>
+        </>
+      )}
+
+      {entity.kind === 'text' && (
+        <>
+          <label>
+            Content
+            <textarea
+              rows={3}
+              aria-label="Text content"
+              value={entity.content}
+              onChange={event => text({ kind: 'text', content: event.target.value })}
+              onBlur={() => text({ kind: 'text' }, true)}
+            />
+          </label>
+          <details open><summary>Typography <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <label>Color<input type="color" value={entity.style.textColor}
+                onChange={event => update({ kind: 'text', style: { textColor: event.target.value } })} /></label>
+              <label>Font size<input type="number" min="10" max="64" value={entity.style.fontSize}
+                onChange={event => update({ kind: 'text', style: { fontSize: Math.max(10, Math.min(64, Number(event.target.value) || 15)) } })} /></label>
+              <label>Family
+                <select value={entity.style.fontFamily} onChange={event => update({ kind: 'text', style: { fontFamily: event.target.value as 'sans' | 'serif' | 'mono' } })}>
+                  <option value="sans">Sans</option><option value="serif">Serif</option><option value="mono">Mono</option>
+                </select>
+              </label>
+              <label>Align
+                <select value={entity.style.textAlign} onChange={event => update({ kind: 'text', style: { textAlign: event.target.value as 'left' | 'center' | 'right' } })}>
+                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                </select>
+              </label>
+            </div>
+          </details>
+        </>
+      )}
+
+      {entity.kind === 'sticky' && (
+        <>
+          <label>
+            Content
+            <textarea
+              rows={4}
+              aria-label="Sticky content"
+              value={entity.content}
+              onChange={event => text({ kind: 'sticky', content: event.target.value })}
+              onBlur={() => text({ kind: 'sticky' }, true)}
+            />
+          </label>
+          <details open><summary>Appearance <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <label>Background<input type="color" value={entity.style.backgroundColor}
+                onChange={event => update({ kind: 'sticky', style: { backgroundColor: event.target.value } })} /></label>
+              <label>Text<input type="color" value={entity.style.textColor}
+                onChange={event => update({ kind: 'sticky', style: { textColor: event.target.value } })} /></label>
+            </div>
+          </details>
+        </>
+      )}
+
+      {entity.kind === 'line' && (
+        <>
+          <label>
+            Label
+            <input
+              aria-label="Line label"
+              value={entity.label ?? ''}
+              onChange={event => text({ kind: 'line', label: event.target.value || null })}
+              onBlur={() => text({ kind: 'line' }, true)}
+            />
+          </label>
+          <details open><summary>Line style <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <label>Start marker
+                <select value={entity.style.startMarker}
+                  onChange={event => update({ kind: 'line', style: { startMarker: event.target.value as EndpointMarker } })}>
+                  {markers.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </label>
+              <label>End marker
+                <select value={entity.style.endMarker}
+                  onChange={event => update({ kind: 'line', style: { endMarker: event.target.value as EndpointMarker } })}>
+                  {markers.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </label>
+              <label>Pattern
+                <select value={entity.style.pattern}
+                  onChange={event => update({ kind: 'line', style: { pattern: event.target.value as StrokePattern } })}>
+                  {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </label>
+              <label>Thickness<input type="number" min="1" max="8" value={entity.style.width}
+                onChange={event => update({ kind: 'line', style: { width: Math.max(1, Math.min(8, Number(event.target.value) || 2)) } })} /></label>
+              <label>Color<input type="color" value={entity.style.color}
+                onChange={event => update({ kind: 'line', style: { color: event.target.value } })} /></label>
+            </div>
+          </details>
+        </>
+      )}
+
+      {entity.kind === 'icon' && (
+        <>
+          <label>
+            Icon
+            <select aria-label="Icon choice" value={entity.icon}
+              onChange={event => update({ kind: 'icon', icon: event.target.value as IconName })}>
+              {ICON_NAMES.map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+          <label>
+            Label
+            <input
+              aria-label="Icon label"
+              value={entity.label ?? ''}
+              onChange={event => text({ kind: 'icon', label: event.target.value || null })}
+              onBlur={() => text({ kind: 'icon' }, true)}
+            />
+          </label>
+          <label>Color<input type="color" value={entity.color}
+            onChange={event => update({ kind: 'icon', color: event.target.value })} /></label>
+        </>
+      )}
+
+      {entity.kind === 'container' && (
+        <>
+          <label>
+            Title
+            <input
+              aria-label="Container title"
+              value={entity.title}
+              onChange={event => text({ kind: 'container', title: event.target.value })}
+              onBlur={() => text({ kind: 'container' }, true)}
+            />
+          </label>
+          <details open><summary>Frame style <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <label>Fill<input type="color" value={entity.style.fill}
+                onChange={event => update({ kind: 'container', style: { fill: event.target.value } })} /></label>
+              <label>Border<input type="color" value={entity.style.borderColor}
+                onChange={event => update({ kind: 'container', style: { borderColor: event.target.value } })} /></label>
+              <label>Title color<input type="color" value={entity.style.titleColor}
+                onChange={event => update({ kind: 'container', style: { titleColor: event.target.value } })} /></label>
+              <label>Border style
+                <select value={entity.style.borderPattern}
+                  onChange={event => update({ kind: 'container', style: { borderPattern: event.target.value as StrokePattern } })}>
+                  {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </label>
+            </div>
+          </details>
+        </>
+      )}
+
+      <details>
+        <summary>Geometry <ChevronDown size={14} /></summary>
+        <div className="fields">
+          <label>X
+            <input type="number" value={Math.round(entity.position.x)}
+              onChange={event => move?.({ x: Number(event.target.value) || 0, y: entity.position.y })} />
+          </label>
+          <label>Y
+            <input type="number" value={Math.round(entity.position.y)}
+              onChange={event => move?.({ x: entity.position.x, y: Number(event.target.value) || 0 })} />
+          </label>
+          {'size' in entity && (
+            <>
+              <label>Width
+                <input type="number" min="24" value={Math.round(entity.size.width)}
+                  onChange={event => resize?.({ width: Number(event.target.value) || entity.size.width, height: entity.size.height })} />
+              </label>
+              <label>Height
+                <input type="number" min="24" value={Math.round(entity.size.height)}
+                  onChange={event => resize?.({ width: entity.size.width, height: Number(event.target.value) || entity.size.height })} />
+              </label>
+            </>
+          )}
+        </div>
+      </details>
+
+      {openNotes && entity.kind !== 'text' && entity.kind !== 'line' && (
+        <div className="inspector-actions">
+          <button type="button" onClick={openNotes}><StickyNote size={13} /> Edit notes</button>
+        </div>
+      )}
+    </aside>
+  )
 }

@@ -1,11 +1,36 @@
 import { useEffect } from 'react'
 
 const bindings = {
-  v: 'select', h: 'pan', c: 'connect', p: 'draw', n: 'create', l: 'layout', f: 'focus', m: 'notes',
-  ContextMenu: 'menu', 'Shift+F10': 'menu', Tab: 'child', Enter: 'sibling', F2: 'rename', Delete: 'delete', Escape: 'cancel',
-  ' ': 'temporaryPan', 'mod+z': 'undo', 'mod+shift+z': 'redo', 'mod+d': 'duplicate',
-  'mod+c': 'copy', 'mod+v': 'paste', 'mod+a': 'selectAll',
+  v: 'select',
+  h: 'pan',
+  c: 'connect',
+  p: 'draw',
+  r: 'shape',
+  t: 'text',
+  s: 'sticky',
+  a: 'line',
+  g: 'container',
+  n: 'create',
+  l: 'layout',
+  f: 'focus',
+  m: 'notes',
+  i: 'inspect',
+  ContextMenu: 'menu',
+  'Shift+F10': 'menu',
+  Tab: 'child',
+  Enter: 'sibling',
+  F2: 'rename',
+  Delete: 'delete',
+  Escape: 'cancel',
+  ' ': 'temporaryPan',
+  'mod+z': 'undo',
+  'mod+shift+z': 'redo',
+  'mod+d': 'duplicate',
+  'mod+c': 'copy',
+  'mod+v': 'paste',
+  'mod+a': 'selectAll',
 } as const
+
 export type Shortcut = typeof bindings[keyof typeof bindings]
 export const hint = (action: Shortcut) => {
   const key = Object.entries(bindings).find(([, value]) => value === action)?.[0] ?? ''

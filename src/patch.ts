@@ -1,12 +1,28 @@
 import { z } from 'zod'
 import {
-  MAX_DOCUMENT_BYTES, connectionSchema, geometrySchema, hexColorSchema,
-  mapZodIssues, pointSchema,
+  MAX_DOCUMENT_BYTES,
+  connectionLabelSchema,
+  connectionSchema,
+  connectionSemanticsSchema,
+  geometrySchema,
+  hexColorSchema,
+  mapZodIssues,
+  pointSchema,
+  sizeSchema,
+  visualEntitySchema,
   type DocumentSnapshot,
 } from './domain.ts'
 import {
-  defaultCommandContext, geometryPatchSchema, MAX_PATCH_OPERATIONS, partialLinkStyleSchema, toneSchema,
-  type CommandExecutionContext, type CommandIssue, type DocumentCommand,
+  MAX_PATCH_OPERATIONS,
+  defaultCommandContext,
+  entityPatchSchema,
+  geometryPatchSchema,
+  partialConnectionSemanticsSchema,
+  partialLinkStyleSchema,
+  toneSchema,
+  type CommandExecutionContext,
+  type CommandIssue,
+  type DocumentCommand,
   type PrepareTransactionResult,
 } from './command-types.ts'
 import { prepareTransaction } from './transactions.ts'
@@ -15,7 +31,71 @@ export const MAX_PATCH_BYTES = MAX_DOCUMENT_BYTES
 export const MAX_PATCH_NESTING_DEPTH = 64
 export { MAX_PATCH_OPERATIONS }
 
+const patchLinkStyleSchema = partialLinkStyleSchema.extend({
+  arrows: z.enum(['none', 'end', 'both']).optional(),
+}).strict()
+
+function normalizePatchStyle(style: z.infer<typeof patchLinkStyleSchema> | undefined) {
+  if (!style) return undefined
+  const { arrows, ...rest } = style
+  const arrowMarkers = arrows === 'none'
+    ? { startMarker: 'none' as const, endMarker: 'none' as const }
+    : arrows === 'both'
+      ? { startMarker: 'filled-arrow' as const, endMarker: 'filled-arrow' as const }
+      : arrows === 'end'
+        ? { startMarker: 'none' as const, endMarker: 'filled-arrow' as const }
+        : {}
+  return { ...arrowMarkers, ...rest }
+}
+
 export const patchOperationSchema = z.discriminatedUnion('op', [
+  z.object({
+    op: z.literal('entity.create'),
+    entity: visualEntitySchema,
+    parent: z.string().min(1).optional(),
+    sibling: z.object({ id: z.string().min(1), before: z.boolean() }).strict().optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.update'),
+    id: z.string().min(1),
+    changes: entityPatchSchema,
+  }).strict(),
+  z.object({
+    op: z.literal('entity.move'),
+    id: z.string().min(1),
+    position: pointSchema,
+    end: pointSchema.optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('entities.move'),
+    moves: z.array(z.object({
+      id: z.string().min(1),
+      position: pointSchema,
+      end: pointSchema.optional(),
+    }).strict()).min(1).max(MAX_PATCH_OPERATIONS),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.resize'),
+    id: z.string().min(1),
+    size: sizeSchema,
+    position: pointSchema.optional(),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.delete'),
+    id: z.string().min(1),
+    mode: z.enum(['keep-children', 'subtree']).default('keep-children'),
+  }).strict(),
+  z.object({
+    op: z.literal('entities.delete'),
+    ids: z.array(z.string().min(1)).min(1).max(MAX_PATCH_OPERATIONS),
+    mode: z.enum(['keep-children', 'subtree']).default('keep-children'),
+  }).strict(),
+  z.object({
+    op: z.literal('entity.duplicate'),
+    ids: z.array(z.string().min(1)).min(1).max(MAX_PATCH_OPERATIONS),
+    subtree: z.boolean().default(true),
+    offset: pointSchema.optional(),
+  }).strict(),
   z.object({
     op: z.literal('node.create'),
     id: z.string().min(1).optional(),
@@ -74,7 +154,10 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
     title: z.string().optional(),
     notes: z.string().optional(),
     category: z.string().optional(),
-    style: partialLinkStyleSchema.optional(),
+    preset: z.string().min(1).optional(),
+    semantics: connectionSemanticsSchema.partial().strict().optional(),
+    style: patchLinkStyleSchema.optional(),
+    labels: z.array(connectionLabelSchema).optional(),
     geometry: geometrySchema.optional(),
   }).strict(),
   z.object({
@@ -84,7 +167,9 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
       title: z.string().optional(),
       notes: z.string().nullable().optional(),
       category: z.string().optional(),
-      style: partialLinkStyleSchema.optional(),
+      semantics: partialConnectionSemanticsSchema.optional(),
+      style: patchLinkStyleSchema.optional(),
+      labels: z.array(connectionLabelSchema).nullable().optional(),
     }).strict(),
   }).strict(),
   z.object({
@@ -96,6 +181,7 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('connection.reverse'),
     id: z.string().min(1),
+    representationOnly: z.boolean().optional(),
   }).strict(),
   z.object({
     op: z.literal('connection.geometry'),
@@ -138,6 +224,44 @@ export type DocumentPatch = z.infer<typeof patchSchema>
 
 function toCommand(operation: PatchOperation): DocumentCommand {
   switch (operation.op) {
+    case 'entity.create':
+      return {
+        type: 'createEntity',
+        entity: operation.entity,
+        ...(operation.parent !== undefined ? { parent: operation.parent } : {}),
+        ...(operation.sibling !== undefined ? { sibling: operation.sibling } : {}),
+      }
+    case 'entity.update':
+      return { type: 'updateEntity', id: operation.id, changes: operation.changes }
+    case 'entity.move':
+      return {
+        type: 'moveEntities',
+        moves: [{
+          id: operation.id,
+          position: operation.position,
+          ...(operation.end !== undefined ? { end: operation.end } : {}),
+        }],
+      }
+    case 'entities.move':
+      return { type: 'moveEntities', moves: operation.moves }
+    case 'entity.resize':
+      return {
+        type: 'resizeEntity',
+        id: operation.id,
+        size: operation.size,
+        ...(operation.position !== undefined ? { position: operation.position } : {}),
+      }
+    case 'entity.delete':
+      return { type: 'deleteEntities', ids: [operation.id], mode: operation.mode }
+    case 'entities.delete':
+      return { type: 'deleteEntities', ids: operation.ids, mode: operation.mode }
+    case 'entity.duplicate':
+      return {
+        type: 'duplicateEntities',
+        ids: operation.ids,
+        subtree: operation.subtree,
+        ...(operation.offset !== undefined ? { offset: operation.offset } : {}),
+      }
     case 'node.create':
       return {
         type: 'createNode',
@@ -173,11 +297,21 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         ...(operation.title !== undefined ? { title: operation.title } : {}),
         ...(operation.notes !== undefined ? { notes: operation.notes } : {}),
         ...(operation.category !== undefined ? { category: operation.category } : {}),
-        ...(operation.style !== undefined ? { style: operation.style } : {}),
+        ...(operation.preset !== undefined ? { preset: operation.preset } : {}),
+        ...(operation.semantics !== undefined ? { semantics: operation.semantics } : {}),
+        ...(operation.style !== undefined ? { style: normalizePatchStyle(operation.style) } : {}),
+        ...(operation.labels !== undefined ? { labels: operation.labels } : {}),
         ...(operation.geometry !== undefined ? { geometry: operation.geometry } : {}),
       }
     case 'connection.update':
-      return { type: 'updateConnection', id: operation.id, changes: operation.changes }
+      return {
+        type: 'updateConnection',
+        id: operation.id,
+        changes: {
+          ...operation.changes,
+          ...(operation.changes.style !== undefined ? { style: normalizePatchStyle(operation.changes.style) } : {}),
+        },
+      }
     case 'connection.reconnect':
       return {
         type: 'reconnectConnection',
@@ -186,7 +320,11 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         ...(operation.target !== undefined ? { target: operation.target } : {}),
       }
     case 'connection.reverse':
-      return { type: 'reverseConnection', id: operation.id }
+      return {
+        type: 'reverseConnection',
+        id: operation.id,
+        ...(operation.representationOnly !== undefined ? { representationOnly: operation.representationOnly } : {}),
+      }
     case 'connection.geometry':
       return { type: 'setConnectionGeometry', id: operation.id, geometry: operation.geometry }
     case 'connection.delete':
@@ -352,7 +490,7 @@ export function compilePatch(
               code: 'too_large',
               path: `operations[${i}].ids`,
               operationIndex: i,
-              message: `Batch delete ID count (${op.ids.length}) exceeds maximum allowed (${MAX_PATCH_OPERATIONS})`,
+              message: `Batch ID count (${op.ids.length}) exceeds maximum allowed (${MAX_PATCH_OPERATIONS})`,
             }],
           }
         }

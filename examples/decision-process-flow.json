@@ -1,0 +1,108 @@
+{
+  "format": "visual-workspace",
+  "version": 2,
+  "title": "Incident Triage Process Flow",
+  "entities": [
+    {
+      "id": "start",
+      "kind": "shape",
+      "shape": "ellipse",
+      "text": "Alert Fired",
+      "position": { "x": 40, "y": 140 },
+      "size": { "width": 150, "height": 84 }
+    },
+    {
+      "id": "triage",
+      "kind": "shape",
+      "shape": "rectangle",
+      "text": "Assess Blast Radius",
+      "position": { "x": 260, "y": 140 },
+      "size": { "width": 180, "height": 84 }
+    },
+    {
+      "id": "sev-check",
+      "kind": "shape",
+      "shape": "diamond",
+      "text": "Customer Impact?",
+      "position": { "x": 510, "y": 130 },
+      "size": { "width": 160, "height": 104 }
+    },
+    {
+      "id": "page-oncall",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Declare Sev-1",
+      "position": { "x": 750, "y": 60 },
+      "size": { "width": 170, "height": 84 }
+    },
+    {
+      "id": "queue-ticket",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Schedule Fix",
+      "position": { "x": 750, "y": 220 },
+      "size": { "width": 170, "height": 84 }
+    },
+    {
+      "id": "done",
+      "kind": "shape",
+      "shape": "ellipse",
+      "text": "Resolved",
+      "position": { "x": 990, "y": 140 },
+      "size": { "width": 140, "height": 84 }
+    },
+    {
+      "id": "runbook-note",
+      "kind": "sticky",
+      "content": "Post status update within 15 minutes for Sev-1 incidents.",
+      "position": { "x": 750, "y": -60 },
+      "size": { "width": 220, "height": 88 }
+    }
+  ],
+  "relations": [
+    {
+      "id": "f1",
+      "source": "start",
+      "target": "triage",
+      "title": "Trigger",
+      "preset": "directed-flow",
+      "labels": [{ "id": "s1", "role": "sequence", "text": "1", "placement": { "t": 0.5, "offset": -14 } }]
+    },
+    {
+      "id": "f2",
+      "source": "triage",
+      "target": "sev-check",
+      "title": "Classify",
+      "preset": "directed-flow",
+      "labels": [{ "id": "s2", "role": "sequence", "text": "2", "placement": { "t": 0.5, "offset": -14 } }]
+    },
+    {
+      "id": "f3-yes",
+      "source": "sev-check",
+      "target": "page-oncall",
+      "title": "Yes",
+      "preset": "branch-condition",
+      "labels": [{ "id": "c-yes", "role": "condition", "text": "Impact >= 1%", "placement": { "t": 0.45, "offset": -14 } }]
+    },
+    {
+      "id": "f3-no",
+      "source": "sev-check",
+      "target": "queue-ticket",
+      "title": "No",
+      "preset": "branch-condition",
+      "labels": [{ "id": "c-no", "role": "condition", "text": "Internal only", "placement": { "t": 0.45, "offset": 14 } }]
+    },
+    {
+      "id": "f4",
+      "source": "page-oncall",
+      "target": "done",
+      "preset": "directed-flow"
+    },
+    {
+      "id": "f5",
+      "source": "queue-ticket",
+      "target": "done",
+      "preset": "directed-flow"
+    }
+  ]
+}

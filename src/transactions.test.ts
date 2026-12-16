@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { computeBoardFingerprint, createMetadata, type Board } from './domain.ts'
+import { computeBoardFingerprint, createMetadata, type Board, type MindmapEntity } from './domain.ts'
 import { executeCommand } from './commands.ts'
 import type { CommandExecutionContext, DocumentCommand } from './command-types.ts'
 import { createEditor } from './editor-state.ts'
@@ -41,7 +41,7 @@ test('executeCommand covers all command families, clearing semantics, reserved k
   }, ctx)
   assert.equal(createdProto.ok, true)
   if (!createdProto.ok) return
-  assert.ok(createdProto.nextState.board.nodes.some(n => n.id === '__proto__'))
+  assert.ok(createdProto.nextState.board.entities.some(n => n.id === '__proto__'))
 
   const createdChild = executeCommand(createdProto.nextState, {
     type: 'createNode',
@@ -51,8 +51,8 @@ test('executeCommand covers all command families, clearing semantics, reserved k
   }, ctx)
   assert.equal(createdChild.ok, true)
   if (!createdChild.ok) return
-  assert.equal(createdChild.nextState.board.nodes.find(n => n.id === 'constructor')?.position.x,
-    createdProto.nextState.board.nodes.find(n => n.id === '__proto__')!.position.x + 260)
+  assert.equal(createdChild.nextState.board.entities.find(n => n.id === 'constructor')?.position.x,
+    createdProto.nextState.board.entities.find(n => n.id === '__proto__')!.position.x + 260)
 
   // updateNode: omitted fields stay untouched, explicit null clears optional fields
   const updated = executeCommand(createdChild.nextState, {
@@ -62,7 +62,7 @@ test('executeCommand covers all command families, clearing semantics, reserved k
   }, ctx)
   assert.equal(updated.ok, true)
   if (!updated.ok) return
-  const protoNode = updated.nextState.board.nodes.find(n => n.id === '__proto__')!
+  const protoNode = updated.nextState.board.entities.find(n => n.id === '__proto__') as MindmapEntity
   assert.equal(protoNode.title, 'Updated Proto')
   assert.equal(protoNode.notes, undefined)
   assert.equal(protoNode.color, undefined)
@@ -141,7 +141,7 @@ test('executeCommand covers all command families, clearing semantics, reserved k
   }, ctx)
   assert.equal(strokeDeleted.ok, true)
   if (!strokeDeleted.ok) return
-  assert.equal(strokeDeleted.nextState.board.strokes.length, 0)
+  assert.equal(strokeDeleted.nextState.board.entities.filter(e => e.kind === 'freehand').length, 0)
 
   // setNoteOpen rejects hierarchy links
   const hLinkId = strokeDeleted.nextState.board.connections.find(c => c.kind === 'hierarchy')!.id
@@ -161,7 +161,7 @@ test('executeCommand covers all command families, clearing semantics, reserved k
   }, ctx)
   assert.equal(deletedKeep.ok, true)
   if (!deletedKeep.ok) return
-  assert.ok(deletedKeep.nextState.board.nodes.some(n => n.id === 'constructor'))
+  assert.ok(deletedKeep.nextState.board.entities.some(n => n.id === 'constructor'))
 
   // Missing entity fails cleanly
   const missingMove = executeCommand(base, {
@@ -205,7 +205,7 @@ test('atomic transactions support chained references, rollback on failure, no-op
   )
   assert.equal(prep.ok, true)
   if (!prep.ok) return
-  assert.equal(prep.prepared.diff.addedNodes.length, 1)
+  assert.equal(prep.prepared.diff.addedEntities.length, 1)
   assert.equal(prep.prepared.diff.addedConnections.length, 2)
   assert.ok(Object.isFrozen(prep.prepared))
 
@@ -237,7 +237,7 @@ test('atomic transactions support chained references, rollback on failure, no-op
   editor.getState().back()
   assert.equal(editor.getState().history.present.board, seed)
   editor.getState().forward()
-  assert.ok(editor.getState().history.present.board.nodes.some(n => n.id === 'auth-node'))
+  assert.ok(editor.getState().history.present.board.entities.some(n => n.id === 'auth-node'))
 
   // No-op transaction does not advance editorRevision or add history entry
   const revBeforeNoOp = editor.getState().editorRevision
@@ -384,7 +384,7 @@ test('patch compiler validates schemas, metadata conflicts, fingerprints, and bu
     if (!prepared.ok) continue
     assert.equal(prepared.prepared.diff.isNoOp, false)
     const boardAfterCheck: Board = baseCompiled.board
-    assert.ok(boardAfterCheck.nodes.length > 0)
+    assert.ok(boardAfterCheck.entities.length > 0)
   }
 })
 
@@ -408,14 +408,14 @@ test('transaction previews are detached and deeply immutable', async () => {
 
   const { diff } = prep.prepared
   assert.equal(Object.isFrozen(diff), true)
-  assert.equal(Object.isFrozen(diff.addedNodes), true)
-  assert.equal(Object.isFrozen(diff.addedNodes[0]), true)
-  assert.equal(Object.isFrozen(diff.addedNodes[0].position), true)
+  assert.equal(Object.isFrozen(diff.addedEntities), true)
+  assert.equal(Object.isFrozen(diff.addedEntities[0]), true)
+  assert.equal(Object.isFrozen(diff.addedEntities[0].position), true)
   assert.equal(Object.isFrozen(diff.modifiedConnections[0].after), true)
   assert.equal(Object.isFrozen(diff.modifiedConnections[0].after.style), true)
 
   assert.throws(() => {
-    ;(diff.addedNodes[0].position as { x: number }).x = 9999
+    ;(diff.addedEntities[0].position as { x: number }).x = 9999
   }, TypeError)
   assert.throws(() => {
     ;((diff.modifiedConnections[0].after as { style: { color: string } }).style).color = '#ffffff'
@@ -434,22 +434,26 @@ test('transaction previews are detached and deeply immutable', async () => {
     commit: editor.getState().commitPreparedTransaction,
   })
   assert.equal(committed.ok, true)
-  assert.equal(editor.getState().history.present.board.nodes.find(n => n.id === 'det-node')?.position.x, 42)
+  assert.equal(editor.getState().history.present.board.entities.find(n => n.id === 'det-node')?.position.x, 42)
   assert.equal(editor.getState().history.present.board.connections.find(c => c.id === 'model-schema')?.style.color, '#7da5d4')
 })
 
 test('authoritative no-op detection catches stroke points, connection kind, ordering, and reverted batches', async () => {
   const baseWithStroke: Board = {
     ...seed,
-    strokes: [{ id: 's-1', position: { x: 10, y: 20 }, points: [{ x: 0, y: 0 }, { x: 10, y: 10 }], width: 40, height: 30 }],
+    entities: [
+      ...seed.entities,
+      { id: 's-1', kind: 'freehand', position: { x: 10, y: 20 }, points: [{ x: 0, y: 0 }, { x: 10, y: 10 }], size: { width: 40, height: 30 } },
+    ],
   }
   const editor = createEditor(baseWithStroke, meta, viewport)
   const ctx = makeDeterministicContext('noop')
 
-  // Same stroke id, position, width, height — only stroke.points changed
+  // Same stroke id, position, size — only stroke.points changed
   const changedPointsBoard: Board = {
     ...baseWithStroke,
-    strokes: [{ id: 's-1', position: { x: 10, y: 20 }, points: [{ x: 0, y: 0 }, { x: 25, y: 35 }], width: 40, height: 30 }],
+    entities: baseWithStroke.entities.map(e =>
+      e.id === 's-1' && e.kind === 'freehand' ? { ...e, points: [{ x: 0, y: 0 }, { x: 25, y: 35 }] } : e),
   }
   const pointsDiff = computeTransactionDiff(
     { board: baseWithStroke, metadata: meta },
@@ -457,14 +461,14 @@ test('authoritative no-op detection catches stroke points, connection kind, orde
     [{ type: 'replaceDocument', state: { board: changedPointsBoard, metadata: meta } }],
   )
   assert.equal(pointsDiff.isNoOp, false)
-  assert.deepEqual(pointsDiff.modifiedStrokes, ['s-1'])
+  assert.deepEqual(pointsDiff.modifiedEntities.map(e => e.id), ['s-1'])
 
   // Same nodes/connections/metadata except connection kind and array order
   const isolated: Board = {
-    version: 2,
-    nodes: [
-      { id: 'n1', position: { x: 0, y: 0 }, title: 'One', tone: 'blue' },
-      { id: 'n2', position: { x: 200, y: 0 }, title: 'Two', tone: 'green' },
+    version: 3,
+    entities: [
+      { id: 'n1', kind: 'mindmap', position: { x: 0, y: 0 }, title: 'One', tone: 'blue' },
+      { id: 'n2', kind: 'mindmap', position: { x: 200, y: 0 }, title: 'Two', tone: 'green' },
     ],
     connections: [{
       id: 'c1',
@@ -474,9 +478,9 @@ test('authoritative no-op detection catches stroke points, connection kind, orde
       title: '',
       notes: '',
       category: '',
-      style: { pattern: 'solid', routing: 'curve', color: '#7b8494', width: 2, arrows: 'end' },
+      semantics: { direction: 'forward' },
+      style: { pattern: 'solid', routing: 'curve', color: '#7b8494', width: 2, opacity: 1, startMarker: 'none', endMarker: 'filled-arrow' },
     }],
-    strokes: [],
     collapsed: [],
     openNotes: [],
   }
@@ -494,7 +498,7 @@ test('authoritative no-op detection catches stroke points, connection kind, orde
 
   const nodeOrderChanged: Board = {
     ...isolated,
-    nodes: [isolated.nodes[1], isolated.nodes[0]],
+    entities: [isolated.entities[1], isolated.entities[0]],
   }
   const orderDiff = computeTransactionDiff(
     { board: isolated, metadata: meta },
@@ -508,7 +512,7 @@ test('authoritative no-op detection catches stroke points, connection kind, orde
   const pastBefore = editor.getState().history.past.length
   const revertedTx = editor.getState().dispatchTransaction([
     { type: 'moveNodes', moves: [{ id: 'model', position: { x: 500, y: 500 } }] },
-    { type: 'moveNodes', moves: [{ id: 'model', position: baseWithStroke.nodes.find(n => n.id === 'model')!.position }] },
+    { type: 'moveNodes', moves: [{ id: 'model', position: baseWithStroke.entities.find(n => n.id === 'model')!.position }] },
   ], { context: ctx })
   assert.equal(revertedTx.ok, true)
   assert.equal(editor.getState().editorRevision, revBefore)
@@ -519,7 +523,7 @@ test('replaceDocument mandates recovery backup across all public dispatch and tr
   const editor = createEditor(seed, meta, viewport)
   const replacementBoard: Board = {
     ...seed,
-    nodes: seed.nodes.slice(0, 2),
+    entities: seed.entities.slice(0, 2),
     connections: seed.connections.filter(c => c.target === 'canvas' || c.source === 'canvas').slice(0, 1),
     collapsed: [],
     openNotes: [],

@@ -75,7 +75,7 @@ test('persists document UUID across reloads, migrates legacy IDB records, and re
   await page.getByLabel('Board title').fill('Auth Architecture')
   await page.getByRole('button', { name: 'Save title' }).click()
   await expect(page.locator('.board-name')).toContainText('Auth Architecture')
-  await expect(page.locator('.board-info')).toContainText('Auth Architecture')
+  await expect(page.locator('.board-name')).toContainText('Auth Architecture')
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(page.locator('.board-name')).toContainText('Product foundations')
   await page.getByRole('button', { name: 'Redo', exact: true }).click()
@@ -175,8 +175,8 @@ test('invalid import leaves board untouched, compact append preserves existing n
   await expect(page.getByText('Auth Root', { exact: true })).toBeVisible()
   await expect(page.getByText('Access Token', { exact: true })).toBeVisible()
   const after = (await savedBoard(page)).board
-  expect(after.nodes).toHaveLength(seed.nodes.length + 2)
-  expect(after.nodes.find(n => n.id === 'workspace')?.position).toEqual(seed.nodes[0].position)
+  expect(after.entities).toHaveLength(seed.entities.length + 2)
+  expect(after.entities.find(n => n.id === 'workspace')?.position).toEqual(seed.entities[0].position)
 
   // Context export for selected node
   await page.getByText('Knowledge model', { exact: true }).click({ button: 'right' })
@@ -184,11 +184,11 @@ test('invalid import leaves board untouched, compact append preserves existing n
   const contextText = await page.getByLabel('Scoped context JSON').inputValue()
   const contextJson = JSON.parse(contextText) as {
     format: string
-    nodes: Array<{ id: string }>
+    entities: Array<{ id: string }>
     boundaryConnections: Array<{ outsideId: string }>
   }
   expect(contextJson.format).toBe('visual-workspace-context')
-  expect(contextJson.nodes.map(n => n.id)).toEqual(['model'])
+  expect(contextJson.entities.map(n => n.id)).toEqual(['model'])
   expect(contextJson.boundaryConnections.some(b => b.outsideId === 'schema')).toBe(true)
 })
 
@@ -213,7 +213,7 @@ test('importing a 1,000-node document keeps viewport culling active', async ({ p
   await expect(page.getByLabel('Import preview')).toContainText('total 1000 nodes', { timeout: 15000 })
   await page.getByRole('button', { name: 'Backup & replace board' }).click()
 
-  await expect(page.locator('.board-info')).toContainText('1000 nodes')
+  await expect(page.locator('.board-name')).toContainText('1000 items')
   const mountedNodes = await page.locator('.react-flow__node').count()
   expect(mountedNodes).toBeGreaterThan(0)
   expect(mountedNodes).toBeLessThan(150)

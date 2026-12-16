@@ -3,14 +3,15 @@
   "version": 1,
   "documentId": "00000000-0000-4000-8000-000000000001",
   "title": "Product foundations",
-  "fingerprint": "a6c6c0c060531c97ae304094f83bd4db7828325bcb78ce8c4d8e1e3f61126c26",
+  "fingerprint": "f052b8eeb0baa2fc5619d1db021a2d856117ebe5f241ff062c6eb81d2049344d",
   "scope": "subtree",
   "focusIds": [
     "canvas"
   ],
-  "nodes": [
+  "entities": [
     {
       "id": "canvas",
+      "kind": "mindmap",
       "title": "Canvas engine",
       "tone": "blue",
       "collapsed": false,
@@ -19,6 +20,7 @@
     },
     {
       "id": "coordinates",
+      "kind": "mindmap",
       "title": "Shared coordinates",
       "parent": "canvas",
       "tone": "blue",
@@ -28,6 +30,7 @@
     },
     {
       "id": "navigation",
+      "kind": "mindmap",
       "title": "Pan & zoom",
       "parent": "canvas",
       "tone": "blue",
@@ -59,13 +62,16 @@
       "outsideId": "workspace",
       "outsideTitle": "Visual workspace",
       "direction": "incoming",
+      "semantics": {
+        "type": "hierarchy",
+        "direction": "forward"
+      },
       "title": "",
       "category": ""
     }
   ],
   "omitted": {
     "notes": false,
-    "geometry": true,
-    "strokes": 0
+    "geometry": true
   }
 }

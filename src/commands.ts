@@ -1,22 +1,56 @@
 import {
-  defaultStyle, hierarchy, mapZodIssues, validateBoard,
-  type Board, type DocumentMetadata, type Geometry, type Link, type Point,
+  MINDMAP_CARD_SIZE,
+  createDefaultEntity,
+  defaultHierarchySemantics,
+  defaultHierarchyStyle,
+  defaultRelationSemantics,
+  defaultStyle,
+  getConnectionPreset,
+  getEntityCapabilities,
+  hierarchy,
+  isConnectableEntity,
+  isHierarchyParticipant,
+  isResizableEntity,
+  mapZodIssues,
+  validateBoard,
+  visualEntitySchema,
+  type Board,
+  type ConnectionLabel,
+  type ConnectionSemantics,
+  type DocumentMetadata,
+  type Geometry,
+  type Link,
+  type Point,
+  type VisualEntity,
 } from './domain.ts'
+import { clampResize, getEntityBounds } from './geometry.ts'
 import {
-  defaultCommandContext, documentCommandSchema,
-  type CommandExecutionContext, type CommandIssue, type CommandResult, type DocumentCommand,
+  defaultCommandContext,
+  documentCommandSchema,
+  type CommandExecutionContext,
+  type CommandIssue,
+  type CommandResult,
+  type DocumentCommand,
+  type EntityPatch,
 } from './command-types.ts'
 
 export function makeLink(source: string, target: string, kind: Link['kind'], id: string = crypto.randomUUID()): Link {
   return {
-    id, source, target, kind, title: kind === 'relation' ? 'Relationship' : '',
-    notes: '', category: '', style: defaultStyle,
+    id,
+    source,
+    target,
+    kind,
+    title: kind === 'relation' ? 'Relationship' : '',
+    notes: '',
+    category: '',
+    semantics: kind === 'hierarchy' ? { ...defaultHierarchySemantics } : { ...defaultRelationSemantics },
+    style: kind === 'hierarchy' ? { ...defaultHierarchyStyle } : { ...defaultStyle },
   }
 }
 
 export function insertNode(board: Board, id: string, position: Point, parent?: string, sibling?: { id: string; before: boolean }): Board {
-  const owner = board.nodes.find(node => node.id === parent)
-  if (parent && !owner) return board
+  const owner = board.entities.find(entity => entity.id === parent)
+  if (parent && (!owner || !isHierarchyParticipant(owner))) return board
   const connections = [...board.connections]
   if (parent) {
     const link = makeLink(parent, id, 'hierarchy')
@@ -24,8 +58,14 @@ export function insertNode(board: Board, id: string, position: Point, parent?: s
       edge.kind === 'hierarchy' && edge.source === parent && edge.target === sibling.id) : -1
     connections.splice(index < 0 ? connections.length : index + (sibling?.before ? 0 : 1), 0, link)
   }
+  const newNode = createDefaultEntity('mindmap', id, position, {
+    title: 'New node',
+    tone: owner && owner.kind === 'mindmap' ? owner.tone : 'blue',
+    color: owner && owner.kind === 'mindmap' ? owner.color : undefined,
+  })
   return {
-    ...board, nodes: [...board.nodes, { id, position, title: 'New node', tone: owner?.tone ?? 'blue', color: owner?.color }],
+    ...board,
+    entities: [...board.entities, newNode],
     connections,
     collapsed: parent ? board.collapsed.filter(item => item !== parent) : board.collapsed,
   }
@@ -33,8 +73,12 @@ export function insertNode(board: Board, id: string, position: Point, parent?: s
 
 export function canReparent(board: Board, id: string, parent?: string) {
   const graph = hierarchy(board)
-  return board.nodes.some(node => node.id === id) && graph.parents.get(id) !== parent &&
-    (!parent || (parent !== id && board.nodes.some(node => node.id === parent) && !graph.descendants(id).has(parent)))
+  const target = graph.entities.get(id)
+  if (!target || !isHierarchyParticipant(target)) return false
+  if (graph.parents.get(id) === parent) return false
+  if (!parent) return true
+  const parentEntity = graph.entities.get(parent)
+  return !!parentEntity && isHierarchyParticipant(parentEntity) && parent !== id && !graph.descendants(id).has(parent)
 }
 
 export function reparent(board: Board, id: string, parent?: string, linkId?: string): Board {
@@ -71,36 +115,59 @@ export function remove(board: Board, ids: string[], mode: 'subtree' | 'keep-chil
     return source ? [{ ...edge, source }] : []
   })
   const retained = new Set(connections.map(edge => edge.id))
-  return { ...board, connections, nodes: board.nodes.filter(node => !deleted.has(node.id)),
-    strokes: board.strokes.filter(stroke => !deleted.has(stroke.id)),
-    collapsed: board.collapsed.filter(id => !deleted.has(id)), openNotes: board.openNotes.filter(id => retained.has(id)) }
+  return {
+    ...board,
+    entities: board.entities.filter(entity => !deleted.has(entity.id)),
+    connections,
+    collapsed: board.collapsed.filter(id => !deleted.has(id)),
+    openNotes: board.openNotes.filter(id => retained.has(id)),
+  }
 }
 
 export function fragment(board: Board, ids: string[], subtree = false, keepParent = false): Board {
   const chosen = new Set(ids)
   const graph = hierarchy(board)
   if (subtree) ids.forEach(id => graph.descendants(id).forEach(child => chosen.add(child)))
-  return { ...board, nodes: board.nodes.filter(node => chosen.has(node.id)),
-    strokes: board.strokes.filter(item => chosen.has(item.id)),
+  return {
+    ...board,
+    entities: board.entities.filter(entity => chosen.has(entity.id)),
     connections: board.connections.filter(edge => chosen.has(edge.target) &&
       (chosen.has(edge.source) || (keepParent && edge.kind === 'hierarchy'))),
     collapsed: board.collapsed.filter(id => chosen.has(id)),
     openNotes: board.openNotes.filter(id => board.connections.some(edge =>
-      edge.id === id && chosen.has(edge.source) && chosen.has(edge.target))) }
+      edge.id === id && chosen.has(edge.source) && chosen.has(edge.target))),
+  }
 }
 
-export function paste(board: Board, copy: Board, at?: Point, nextId: () => string = () => crypto.randomUUID()) {
-  const items = [...copy.nodes, ...copy.strokes]
-  if (!items.length) return { board, ids: [] as string[], linkIds: [] as string[] }
-  const ids = new Map(items.map(item => [item.id, nextId()]))
-  const delta = at ? { x: at.x - Math.min(...items.map(item => item.position.x)),
-    y: at.y - Math.min(...items.map(item => item.position.y)) } : { x: 30, y: 65 }
-  const move = <T extends { id: string; position: Point }>(item: T): T => ({
-    ...item, id: ids.get(item.id)!, position: { x: item.position.x + delta.x, y: item.position.y + delta.y },
-  })
-  const nodeIds = new Set(board.nodes.map(node => node.id))
+function translateEntity(entity: VisualEntity, id: string, delta: Point): VisualEntity {
+  if (entity.kind === 'line') {
+    return {
+      ...entity,
+      id,
+      position: { x: entity.position.x + delta.x, y: entity.position.y + delta.y },
+      end: { x: entity.end.x + delta.x, y: entity.end.y + delta.y },
+    }
+  }
+  return {
+    ...entity,
+    id,
+    position: { x: entity.position.x + delta.x, y: entity.position.y + delta.y },
+  }
+}
+
+export function paste(board: Board, copy: Board, at?: Point, nextId: () => string = () => crypto.randomUUID(), offset?: Point) {
+  if (!copy.entities.length) return { board, ids: [] as string[], linkIds: [] as string[] }
+  const ids = new Map(copy.entities.map(entity => [entity.id, nextId()]))
+  const boundsList = copy.entities.map(entity => getEntityBounds(entity))
+  const delta = offset ?? (at
+    ? {
+        x: at.x - Math.min(...boundsList.map(box => box.x)),
+        y: at.y - Math.min(...boundsList.map(box => box.y)),
+      }
+    : { x: 30, y: 65 })
+  const hierarchyIds = new Set(board.entities.filter(isHierarchyParticipant).map(entity => entity.id))
   const links = copy.connections.flatMap(edge => {
-    const source = ids.get(edge.source) ?? (edge.kind === 'hierarchy' && nodeIds.has(edge.source) ? edge.source : undefined)
+    const source = ids.get(edge.source) ?? (edge.kind === 'hierarchy' && hierarchyIds.has(edge.source) ? edge.source : undefined)
     const target = ids.get(edge.target)
     if (!source || !target) return []
     return [{ ...edge, id: nextId(), source, target }]
@@ -109,11 +176,18 @@ export function paste(board: Board, copy: Board, at?: Point, nextId: () => strin
   return {
     ids: [...ids.values()],
     linkIds: links.map(link => link.id),
-    board: { ...board, nodes: [...board.nodes, ...copy.nodes.map(move)], strokes: [...board.strokes, ...copy.strokes.map(move)],
+    board: {
+      ...board,
+      entities: [...board.entities, ...copy.entities.map(entity => translateEntity(entity, ids.get(entity.id)!, delta))],
       connections: [...board.connections, ...links],
-      collapsed: [...board.collapsed, ...copy.collapsed.map(id => ids.get(id)!)],
-      openNotes: [...board.openNotes, ...links.filter(link => copy.connections.some(edge =>
-        openNoteSet.has(edge.id) && ids.get(edge.source) === link.source && ids.get(edge.target) === link.target)).map(link => link.id)] },
+      collapsed: [...board.collapsed, ...copy.collapsed.map(id => ids.get(id)!).filter(Boolean)],
+      openNotes: [
+        ...board.openNotes,
+        ...links.filter(link => copy.connections.some(edge =>
+          openNoteSet.has(edge.id) && ids.get(edge.source) === link.source && ids.get(edge.target) === link.target))
+          .map(link => link.id),
+      ],
+    },
   }
 }
 
@@ -132,9 +206,8 @@ function uniqueIds(...ids: Array<string | undefined>): string[] {
 
 function collectUsedIds(board: Board) {
   const used = new Set<string>()
-  for (const node of board.nodes) used.add(node.id)
+  for (const entity of board.entities) used.add(entity.id)
   for (const edge of board.connections) used.add(edge.id)
-  for (const stroke of board.strokes) used.add(stroke.id)
   return used
 }
 
@@ -147,31 +220,28 @@ function allocateUniqueId(used: Set<string>, nextId: () => string) {
 
 function defaultNodePosition(board: Board, parentId?: string): Point {
   if (parentId) {
-    const parent = board.nodes.find(node => node.id === parentId)!
+    const parent = board.entities.find(entity => entity.id === parentId)!
     const childIds = new Set(
       board.connections
         .filter(edge => edge.kind === 'hierarchy' && edge.source === parentId)
         .map(edge => edge.target),
     )
     let maxY = parent.position.y
-    for (const node of board.nodes) {
-      if (childIds.has(node.id)) maxY = Math.max(maxY, node.position.y)
+    for (const entity of board.entities) {
+      if (childIds.has(entity.id)) maxY = Math.max(maxY, entity.position.y)
     }
     return {
       x: parent.position.x + 260,
       y: maxY + (childIds.size ? 75 : 0),
     }
   }
-  if (!board.nodes.length && !board.strokes.length) return { x: 85, y: 120 }
+  if (!board.entities.length) return { x: 85, y: 120 }
   let minX = Infinity
   let maxY = -Infinity
-  for (const node of board.nodes) {
-    minX = Math.min(minX, node.position.x)
-    maxY = Math.max(maxY, node.position.y + 48)
-  }
-  for (const stroke of board.strokes) {
-    minX = Math.min(minX, stroke.position.x)
-    maxY = Math.max(maxY, stroke.position.y + stroke.height)
+  for (const entity of board.entities) {
+    const box = getEntityBounds(entity, entity.kind === 'mindmap' ? MINDMAP_CARD_SIZE : undefined)
+    minX = Math.min(minX, box.x)
+    maxY = Math.max(maxY, box.y + box.height)
   }
   return { x: Number.isFinite(minX) ? minX : 85, y: Number.isFinite(maxY) ? maxY + 80 : 120 }
 }
@@ -190,6 +260,10 @@ function hasAncestor(parents: Map<string, string>, start: string, candidateAnces
 
 function samePoint(a?: Point, b?: Point) {
   return a === b || (!!a && !!b && a.x === b.x && a.y === b.y)
+}
+
+function sameJson(a: unknown, b: unknown) {
+  return a === b || JSON.stringify(a) === JSON.stringify(b)
 }
 
 function sameGeometry(a?: Geometry, b?: Geometry) {
@@ -221,6 +295,106 @@ function commitState(
   }
 }
 
+function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualEntity {
+  switch (changes.kind) {
+    case 'mindmap': {
+      if (existing.kind !== 'mindmap') return existing
+      const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      const nextColor = changes.color === null ? undefined : changes.color !== undefined ? changes.color : existing.color
+      return {
+        id: existing.id,
+        kind: 'mindmap',
+        position: existing.position,
+        title: changes.title ?? existing.title,
+        tone: changes.tone ?? existing.tone,
+        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        ...(nextColor !== undefined ? { color: nextColor } : {}),
+      }
+    }
+    case 'shape': {
+      if (existing.kind !== 'shape') return existing
+      const nextText = changes.text === null ? undefined : changes.text !== undefined ? changes.text : existing.text
+      const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
+      return {
+        id: existing.id,
+        kind: 'shape',
+        shape: changes.shape ?? existing.shape,
+        position: existing.position,
+        size: existing.size,
+        ...(nextText !== undefined ? { text: nextText } : {}),
+        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        style: nextStyle,
+      }
+    }
+    case 'text': {
+      if (existing.kind !== 'text') return existing
+      const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
+      return {
+        ...existing,
+        content: changes.content ?? existing.content,
+        style: nextStyle,
+      }
+    }
+    case 'sticky': {
+      if (existing.kind !== 'sticky') return existing
+      const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
+      return {
+        id: existing.id,
+        kind: 'sticky',
+        position: existing.position,
+        size: existing.size,
+        content: changes.content ?? existing.content,
+        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        style: nextStyle,
+      }
+    }
+    case 'line': {
+      if (existing.kind !== 'line') return existing
+      const nextLabel = changes.label === null ? undefined : changes.label !== undefined ? changes.label : existing.label
+      const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
+      return {
+        id: existing.id,
+        kind: 'line',
+        position: changes.position ?? existing.position,
+        end: changes.end ?? existing.end,
+        ...(nextLabel !== undefined ? { label: nextLabel } : {}),
+        style: nextStyle,
+      }
+    }
+    case 'icon': {
+      if (existing.kind !== 'icon') return existing
+      const nextLabel = changes.label === null ? undefined : changes.label !== undefined ? changes.label : existing.label
+      const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      return {
+        id: existing.id,
+        kind: 'icon',
+        position: existing.position,
+        size: existing.size,
+        icon: changes.icon ?? existing.icon,
+        color: changes.color ?? existing.color,
+        ...(nextLabel !== undefined ? { label: nextLabel } : {}),
+        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+      }
+    }
+    case 'container': {
+      if (existing.kind !== 'container') return existing
+      const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
+      return {
+        id: existing.id,
+        kind: 'container',
+        position: existing.position,
+        size: existing.size,
+        title: changes.title ?? existing.title,
+        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        style: nextStyle,
+      }
+    }
+  }
+}
+
 export function executeCommand(
   state: { board: Board; metadata: DocumentMetadata },
   rawCommand: DocumentCommand,
@@ -228,25 +402,197 @@ export function executeCommand(
 ): CommandResult {
   const parsed = documentCommandSchema.safeParse(rawCommand)
   if (!parsed.success) {
-    return {
-      ok: false,
-      issues: mapZodIssues(parsed.error.issues),
-    }
+    return { ok: false, issues: mapZodIssues(parsed.error.issues) }
   }
   const command = parsed.data
   const { board, metadata } = state
 
   switch (command.type) {
+    case 'createEntity': {
+      const used = collectUsedIds(board)
+      if (used.has(command.entity.id)) {
+        return { ok: false, issues: [issue('duplicate_id', 'entity.id', `Duplicate ID "${command.entity.id}"`, command.entity.id)] }
+      }
+      if (command.parent !== undefined) {
+        if (!isHierarchyParticipant(command.entity)) {
+          return {
+            ok: false,
+            issues: [issue('invalid_precondition', 'parent', `Entity kind "${command.entity.kind}" cannot participate in hierarchy`, command.entity.id)],
+          }
+        }
+        const owner = board.entities.find(entity => entity.id === command.parent)
+        if (!owner) {
+          return { ok: false, issues: [issue('unknown_parent', 'parent', `Parent node "${command.parent}" does not exist`, command.parent)] }
+        }
+        if (!isHierarchyParticipant(owner)) {
+          return { ok: false, issues: [issue('invalid_precondition', 'parent', `Entity "${command.parent}" cannot be a hierarchy parent`, command.parent)] }
+        }
+      }
+      if (command.sibling && !board.entities.some(entity => entity.id === command.sibling!.id && isHierarchyParticipant(entity))) {
+        return { ok: false, issues: [issue('missing_entity', 'sibling.id', `Sibling node "${command.sibling.id}" does not exist`, command.sibling.id)] }
+      }
+      const connections = [...board.connections]
+      const createdIds = [command.entity.id]
+      const affectedIds = [command.entity.id]
+      if (command.parent) {
+        used.add(command.entity.id)
+        const linkId = allocateUniqueId(used, context.nextId)
+        const link = makeLink(command.parent, command.entity.id, 'hierarchy', linkId)
+        const index = command.sibling
+          ? connections.findIndex(edge =>
+              edge.kind === 'hierarchy' && edge.source === command.parent && edge.target === command.sibling!.id)
+          : -1
+        connections.splice(index < 0 ? connections.length : index + (command.sibling?.before ? 0 : 1), 0, link)
+        createdIds.push(linkId)
+        affectedIds.push(linkId, command.parent)
+      }
+      const nextBoard: Board = {
+        ...board,
+        entities: [...board.entities, command.entity],
+        connections,
+        collapsed: command.parent ? board.collapsed.filter(item => item !== command.parent) : board.collapsed,
+      }
+      return commitState(state, nextBoard, undefined, context, affectedIds, createdIds)
+    }
+
+    case 'updateEntity': {
+      const index = board.entities.findIndex(entity => entity.id === command.id)
+      if (index < 0) {
+        return { ok: false, issues: [issue('missing_entity', 'id', `Entity "${command.id}" does not exist`, command.id)] }
+      }
+      const existing = board.entities[index]
+      if (existing.kind !== command.changes.kind) {
+        return {
+          ok: false,
+          issues: [issue('invalid_command', 'changes.kind', `Entity "${command.id}" is "${existing.kind}", not "${command.changes.kind}"`, command.id)],
+        }
+      }
+      const nextEntity = applyEntityPatch(existing, command.changes)
+      const checked = visualEntitySchema.safeParse(nextEntity)
+      if (!checked.success) {
+        return { ok: false, issues: mapZodIssues(checked.error.issues, 'changes') }
+      }
+      if (sameJson(existing, checked.data)) {
+        return commitState(state, board, undefined, context, [])
+      }
+      const entities = [...board.entities]
+      entities[index] = checked.data
+      return commitState(state, { ...board, entities }, undefined, context, [existing.id])
+    }
+
+    case 'moveEntities': {
+      const moveMap = new Map<string, { position: Point; end?: Point }>()
+      for (const move of command.moves) moveMap.set(move.id, move)
+      const entitySet = new Set(board.entities.map(entity => entity.id))
+      const missing = [...moveMap.keys()].find(id => !entitySet.has(id))
+      if (missing) {
+        return { ok: false, issues: [issue('missing_entity', 'moves', `Entity "${missing}" does not exist`, missing)] }
+      }
+      const movedIds: string[] = []
+      const entities = board.entities.map((entity): VisualEntity => {
+        const move = moveMap.get(entity.id)
+        if (!move) return entity
+        if (entity.kind === 'line') {
+          const nextEnd = move.end ?? {
+            x: entity.end.x + (move.position.x - entity.position.x),
+            y: entity.end.y + (move.position.y - entity.position.y),
+          }
+          if (samePoint(entity.position, move.position) && samePoint(entity.end, nextEnd)) return entity
+          movedIds.push(entity.id)
+          return { ...entity, position: move.position, end: nextEnd }
+        }
+        if (samePoint(entity.position, move.position)) return entity
+        movedIds.push(entity.id)
+        return { ...entity, position: move.position }
+      })
+      if (!movedIds.length) return commitState(state, board, undefined, context, [])
+      return commitState(state, { ...board, entities }, undefined, context, movedIds)
+    }
+
+    case 'resizeEntity': {
+      const index = board.entities.findIndex(entity => entity.id === command.id)
+      if (index < 0) {
+        return { ok: false, issues: [issue('missing_entity', 'id', `Entity "${command.id}" does not exist`, command.id)] }
+      }
+      const existing = board.entities[index]
+      if (!isResizableEntity(existing)) {
+        return {
+          ok: false,
+          issues: [issue('invalid_precondition', 'id', `Entity kind "${existing.kind}" does not support resizing`, command.id)],
+        }
+      }
+      if (existing.kind !== 'shape' && existing.kind !== 'text' && existing.kind !== 'sticky' &&
+          existing.kind !== 'icon' && existing.kind !== 'container') {
+        return {
+          ok: false,
+          issues: [issue('invalid_precondition', 'id', `Entity kind "${existing.kind}" does not support resizing`, command.id)],
+        }
+      }
+      const clampedSize = clampResize(existing.kind, command.size, getEntityCapabilities(existing).aspectLocked)
+      const nextPos = command.position ?? existing.position
+      if (existing.size.width === clampedSize.width &&
+          existing.size.height === clampedSize.height &&
+          samePoint(existing.position, nextPos)) {
+        return commitState(state, board, undefined, context, [])
+      }
+      const entities = [...board.entities]
+      entities[index] = { ...existing, position: nextPos, size: clampedSize }
+      return commitState(state, { ...board, entities }, undefined, context, [existing.id])
+    }
+
+    case 'deleteEntities': {
+      const entitySet = new Set(board.entities.map(entity => entity.id))
+      const missing = command.ids.find(id => !entitySet.has(id))
+      if (missing) {
+        return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${missing}" does not exist`, missing)] }
+      }
+      const graph = hierarchy(board)
+      const deletedEntities = new Set(command.ids)
+      if (command.mode === 'subtree') {
+        for (const id of command.ids) {
+          for (const desc of graph.descendants(id)) deletedEntities.add(desc)
+        }
+      }
+      const affected = new Set<string>(deletedEntities)
+      for (const edge of board.connections) {
+        if (deletedEntities.has(edge.source) || deletedEntities.has(edge.target)) {
+          affected.add(edge.id)
+          if (!deletedEntities.has(edge.source)) affected.add(edge.source)
+          if (!deletedEntities.has(edge.target)) affected.add(edge.target)
+        }
+      }
+      const nextBoard = remove(board, command.ids, command.mode)
+      return commitState(state, nextBoard, undefined, context, [...affected])
+    }
+
+    case 'duplicateEntities': {
+      const entitySet = new Set(board.entities.map(entity => entity.id))
+      const missing = command.ids.find(id => !entitySet.has(id))
+      if (missing) {
+        return { ok: false, issues: [issue('missing_entity', 'ids', `Entity "${missing}" does not exist`, missing)] }
+      }
+      const copied = fragment(board, command.ids, command.subtree, true)
+      const result = paste(board, copied, undefined, context.nextId, command.offset)
+      if (!result.ids.length) return commitState(state, board, undefined, context, [])
+      const valid = validateBoard(result.board)
+      if (!valid.ok) return { ok: false, issues: valid.issues }
+      const createdIds = [...result.ids, ...result.linkIds]
+      return commitState(state, valid.board, undefined, context, createdIds, createdIds)
+    }
+
     case 'createNode': {
       const used = collectUsedIds(board)
       if (command.id && used.has(command.id)) {
         return { ok: false, issues: [issue('duplicate_id', 'id', `Duplicate ID "${command.id}"`, command.id)] }
       }
-      const owner = command.parent ? board.nodes.find(node => node.id === command.parent) : undefined
+      const owner = command.parent ? board.entities.find(entity => entity.id === command.parent) : undefined
       if (command.parent && !owner) {
         return { ok: false, issues: [issue('unknown_parent', 'parent', `Parent node "${command.parent}" does not exist`, command.parent)] }
       }
-      if (command.sibling && !board.nodes.some(node => node.id === command.sibling!.id)) {
+      if (owner && !isHierarchyParticipant(owner)) {
+        return { ok: false, issues: [issue('invalid_precondition', 'parent', `Entity "${command.parent}" cannot be a structural parent`, command.parent)] }
+      }
+      if (command.sibling && !board.entities.some(entity => entity.id === command.sibling!.id && isHierarchyParticipant(entity))) {
         return { ok: false, issues: [issue('missing_entity', 'sibling.id', `Sibling node "${command.sibling.id}" does not exist`, command.sibling.id)] }
       }
       const id = command.id ?? allocateUniqueId(used, context.nextId)
@@ -266,17 +612,20 @@ export function executeCommand(
         createdIds.push(linkId)
         affectedIds.push(linkId, command.parent)
       }
-      const nextNode: Board['nodes'][number] = {
+      const ownerTone = owner?.kind === 'mindmap' ? owner.tone : undefined
+      const ownerColor = owner?.kind === 'mindmap' ? owner.color : undefined
+      const nextNode: VisualEntity = {
         id,
+        kind: 'mindmap',
         position,
         title: command.title,
-        tone: command.tone ?? owner?.tone ?? 'blue',
+        tone: command.tone ?? ownerTone ?? 'blue',
         ...(command.notes !== undefined ? { notes: command.notes } : {}),
-        ...(command.color !== undefined ? { color: command.color } : owner?.color !== undefined ? { color: owner.color } : {}),
+        ...(command.color !== undefined ? { color: command.color } : ownerColor !== undefined ? { color: ownerColor } : {}),
       }
       const nextBoard: Board = {
         ...board,
-        nodes: [...board.nodes, nextNode],
+        entities: [...board.entities, nextNode],
         connections,
         collapsed: command.parent ? board.collapsed.filter(item => item !== command.parent) : board.collapsed,
       }
@@ -284,81 +633,51 @@ export function executeCommand(
     }
 
     case 'updateNode': {
-      const index = board.nodes.findIndex(node => node.id === command.id)
+      const index = board.entities.findIndex(entity => entity.id === command.id && entity.kind === 'mindmap')
       if (index < 0) {
         return { ok: false, issues: [issue('missing_entity', 'id', `Node "${command.id}" does not exist`, command.id)] }
       }
-      const existing = board.nodes[index]
-      const { title, notes, tone, color } = command.changes
-      const nextTitle = title ?? existing.title
-      const nextTone = tone ?? existing.tone
-      const nextNotes = notes === null ? undefined : notes !== undefined ? notes : existing.notes
-      const nextColor = color === null ? undefined : color !== undefined ? color : existing.color
-      if (nextTitle === existing.title && nextTone === existing.tone &&
-          nextNotes === existing.notes && nextColor === existing.color) {
-        return commitState(state, board, undefined, context, [])
-      }
-      const nextNode: Board['nodes'][number] = {
-        id: existing.id,
-        position: existing.position,
-        title: nextTitle,
-        tone: nextTone,
-        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
-        ...(nextColor !== undefined ? { color: nextColor } : {}),
-      }
-      const nodes = [...board.nodes]
-      nodes[index] = nextNode
-      return commitState(state, { ...board, nodes }, undefined, context, [existing.id])
+      return executeCommand(
+        state,
+        { type: 'updateEntity', id: command.id, changes: { kind: 'mindmap', ...command.changes } },
+        context,
+      )
     }
 
     case 'moveNodes': {
-      const moveMap = new Map<string, Point>()
-      for (const move of command.moves) moveMap.set(move.id, move.position)
-      const nodeSet = new Set(board.nodes.map(node => node.id))
-      const missing = [...moveMap.keys()].find(id => !nodeSet.has(id))
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const missing = command.moves.find(m => !entityMap.has(m.id))
       if (missing) {
-        return { ok: false, issues: [issue('missing_entity', 'moves', `Node "${missing}" does not exist`, missing)] }
+        return { ok: false, issues: [issue('missing_entity', 'moves', `Node "${missing.id}" does not exist`, missing.id)] }
       }
-      const movedIds: string[] = []
-      const nodes = board.nodes.map(node => {
-        const next = moveMap.get(node.id)
-        if (!next || (next.x === node.position.x && next.y === node.position.y)) return node
-        movedIds.push(node.id)
-        return { ...node, position: next }
-      })
-      if (!movedIds.length) return commitState(state, board, undefined, context, [])
-      return commitState(state, { ...board, nodes }, undefined, context, movedIds)
+      return executeCommand(state, { type: 'moveEntities', moves: command.moves }, context)
     }
 
     case 'deleteNodes': {
-      const nodeSet = new Set(board.nodes.map(node => node.id))
-      const missing = command.ids.find(id => !nodeSet.has(id))
+      const entitySet = new Set(board.entities.map(entity => entity.id))
+      const missing = command.ids.find(id => !entitySet.has(id))
       if (missing) {
         return { ok: false, issues: [issue('missing_entity', 'ids', `Node "${missing}" does not exist`, missing)] }
       }
-      const graph = hierarchy(board)
-      const deletedNodes = new Set(command.ids)
-      if (command.mode === 'subtree') {
-        for (const id of command.ids) {
-          for (const desc of graph.descendants(id)) deletedNodes.add(desc)
-        }
-      }
-      const affected = new Set<string>(deletedNodes)
-      for (const edge of board.connections) {
-        if (deletedNodes.has(edge.source) || deletedNodes.has(edge.target)) affected.add(edge.id)
-      }
-      const nextBoard = remove(board, command.ids, command.mode)
-      return commitState(state, nextBoard, undefined, context, [...affected])
+      return executeCommand(state, { type: 'deleteEntities', ids: command.ids, mode: command.mode }, context)
     }
 
     case 'reparentNode': {
-      const nodeSet = new Set(board.nodes.map(node => node.id))
-      if (!nodeSet.has(command.id)) {
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const child = entityMap.get(command.id)
+      if (!child) {
         return { ok: false, issues: [issue('missing_entity', 'id', `Node "${command.id}" does not exist`, command.id)] }
       }
+      if (!isHierarchyParticipant(child)) {
+        return { ok: false, issues: [issue('invalid_precondition', 'id', `Entity "${command.id}" cannot participate in hierarchy`, command.id)] }
+      }
       if (command.parent !== null) {
-        if (!nodeSet.has(command.parent)) {
+        const parentEntity = entityMap.get(command.parent)
+        if (!parentEntity) {
           return { ok: false, issues: [issue('unknown_parent', 'parent', `Parent node "${command.parent}" does not exist`, command.parent)] }
+        }
+        if (!isHierarchyParticipant(parentEntity)) {
+          return { ok: false, issues: [issue('invalid_precondition', 'parent', `Entity "${command.parent}" cannot be a hierarchy parent`, command.parent)] }
         }
         if (command.parent === command.id) {
           return { ok: false, issues: [issue('hierarchy_cycle', 'parent', `Node "${command.id}" cannot be its own parent`, command.id)] }
@@ -394,8 +713,8 @@ export function executeCommand(
     }
 
     case 'reorderChild': {
-      const nodeSet = new Set(board.nodes.map(node => node.id))
-      if (!nodeSet.has(command.id)) {
+      const entity = board.entities.find(item => item.id === command.id)
+      if (!entity) {
         return { ok: false, issues: [issue('missing_entity', 'id', `Node "${command.id}" does not exist`, command.id)] }
       }
       const hierarchyEdge = board.connections.find(edge => edge.kind === 'hierarchy' && edge.target === command.id)
@@ -409,14 +728,28 @@ export function executeCommand(
       if (command.id && used.has(command.id)) {
         return { ok: false, issues: [issue('duplicate_id', 'id', `Duplicate ID "${command.id}"`, command.id)] }
       }
-      const nodeSet = new Set(board.nodes.map(node => node.id))
-      if (!nodeSet.has(command.source)) {
-        return { ok: false, issues: [issue('missing_endpoint', 'source', `Source node "${command.source}" does not exist`, command.source)] }
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const sourceEntity = entityMap.get(command.source)
+      const targetEntity = entityMap.get(command.target)
+      if (!sourceEntity) {
+        return { ok: false, issues: [issue('missing_endpoint', 'source', `Source entity "${command.source}" does not exist`, command.source)] }
       }
-      if (!nodeSet.has(command.target)) {
-        return { ok: false, issues: [issue('missing_endpoint', 'target', `Target node "${command.target}" does not exist`, command.target)] }
+      if (!isConnectableEntity(sourceEntity)) {
+        return { ok: false, issues: [issue('invalid_precondition', 'source', `Entity "${command.source}" cannot be connected`, command.source)] }
+      }
+      if (!targetEntity) {
+        return { ok: false, issues: [issue('missing_endpoint', 'target', `Target entity "${command.target}" does not exist`, command.target)] }
+      }
+      if (!isConnectableEntity(targetEntity)) {
+        return { ok: false, issues: [issue('invalid_precondition', 'target', `Entity "${command.target}" cannot be connected`, command.target)] }
+      }
+      if (command.preset && !getConnectionPreset(command.preset)) {
+        return { ok: false, issues: [issue('invalid_command', 'preset', `Unknown connection preset "${command.preset}"`, command.preset)] }
       }
       if (command.kind === 'hierarchy') {
+        if (!isHierarchyParticipant(sourceEntity) || !isHierarchyParticipant(targetEntity)) {
+          return { ok: false, issues: [issue('invalid_precondition', 'kind', 'Hierarchy connections only support mindmap nodes', command.target)] }
+        }
         if (command.source === command.target) {
           return { ok: false, issues: [issue('hierarchy_cycle', 'target', `Hierarchy connection cannot self-loop on "${command.source}"`, command.source)] }
         }
@@ -428,16 +761,37 @@ export function executeCommand(
           return { ok: false, issues: [issue('hierarchy_cycle', 'target', `Hierarchy link "${command.source}" -> "${command.target}" would create a cycle`, command.target)] }
         }
       }
+      if (command.labels?.length) {
+        const seen = new Set<string>()
+        for (const label of command.labels) {
+          if (seen.has(label.id)) {
+            return { ok: false, issues: [issue('duplicate_id', 'labels', `Duplicate label ID "${label.id}"`, label.id)] }
+          }
+          seen.add(label.id)
+        }
+      }
+      const preset = command.preset ? getConnectionPreset(command.preset) : undefined
       const id = command.id ?? allocateUniqueId(used, context.nextId)
+      const baseStyle = command.kind === 'hierarchy' ? defaultHierarchyStyle : (preset?.style ?? defaultStyle)
+      const baseSemantics: ConnectionSemantics = command.kind === 'hierarchy'
+        ? { ...defaultHierarchySemantics }
+        : { ...(preset?.semantics ?? defaultRelationSemantics) }
+      const semantics: ConnectionSemantics = {
+        ...baseSemantics,
+        ...command.semantics,
+        direction: command.semantics?.direction ?? baseSemantics.direction,
+      }
       const link: Link = {
         id,
         source: command.source,
         target: command.target,
         kind: command.kind,
-        title: command.title ?? (command.kind === 'relation' ? 'Relationship' : ''),
+        title: command.title ?? (command.kind === 'relation' ? (preset?.name ?? 'Relationship') : ''),
         notes: command.notes ?? '',
         category: command.category ?? '',
-        style: { ...defaultStyle, ...command.style },
+        semantics,
+        style: { ...baseStyle, ...command.style },
+        ...(command.labels?.length ? { labels: command.labels } : {}),
         ...(command.geometry !== undefined ? { geometry: command.geometry } : {}),
       }
       return commitState(state, { ...board, connections: [...board.connections, link] }, undefined, context, [id, command.source, command.target], [id])
@@ -449,18 +803,44 @@ export function executeCommand(
         return { ok: false, issues: [issue('missing_entity', 'id', `Connection "${command.id}" does not exist`, command.id)] }
       }
       const existing = board.connections[index]
-      const { title, notes, category, style } = command.changes
+      const { title, notes, category, semantics, style, labels } = command.changes
       const nextTitle = title ?? existing.title
       const nextNotes = notes === null ? '' : notes !== undefined ? notes : existing.notes
       const nextCategory = category ?? existing.category
       const nextStyle = style ? { ...existing.style, ...style } : existing.style
-      const styleSame =
-        nextStyle.pattern === existing.style.pattern &&
-        nextStyle.routing === existing.style.routing &&
-        nextStyle.color === existing.style.color &&
-        nextStyle.width === existing.style.width &&
-        nextStyle.arrows === existing.style.arrows
-      if (nextTitle === existing.title && nextNotes === existing.notes && nextCategory === existing.category && styleSame) {
+
+      let nextSemantics = existing.semantics
+      if (semantics) {
+        const nextType = semantics.type === null ? undefined : semantics.type !== undefined ? semantics.type : existing.semantics.type
+        const nextDesc = semantics.description === null ? undefined : semantics.description !== undefined ? semantics.description : existing.semantics.description
+        nextSemantics = {
+          ...(nextType !== undefined ? { type: nextType } : {}),
+          direction: semantics.direction ?? existing.semantics.direction,
+          ...(nextDesc !== undefined ? { description: nextDesc } : {}),
+        }
+      }
+
+      let nextLabels: ConnectionLabel[] | undefined = existing.labels
+      if (labels === null) nextLabels = undefined
+      else if (labels !== undefined) {
+        const seen = new Set<string>()
+        for (const label of labels) {
+          if (seen.has(label.id)) {
+            return { ok: false, issues: [issue('duplicate_id', 'changes.labels', `Duplicate label ID "${label.id}"`, label.id)] }
+          }
+          seen.add(label.id)
+        }
+        nextLabels = labels.length ? labels : undefined
+      }
+
+      if (
+        nextTitle === existing.title &&
+        nextNotes === existing.notes &&
+        nextCategory === existing.category &&
+        sameJson(nextSemantics, existing.semantics) &&
+        sameJson(nextStyle, existing.style) &&
+        sameJson(nextLabels, existing.labels)
+      ) {
         return commitState(state, board, undefined, context, [])
       }
       const connections = [...board.connections]
@@ -469,8 +849,11 @@ export function executeCommand(
         title: nextTitle,
         notes: nextNotes,
         category: nextCategory,
+        semantics: nextSemantics,
         style: nextStyle,
+        ...(nextLabels !== undefined ? { labels: nextLabels } : {}),
       }
+      if (nextLabels === undefined) delete connections[index].labels
       return commitState(
         state,
         { ...board, connections },
@@ -488,17 +871,28 @@ export function executeCommand(
       const existing = board.connections[index]
       const nextSource = command.source ?? existing.source
       const nextTarget = command.target ?? existing.target
-      const nodeSet = new Set(board.nodes.map(node => node.id))
-      if (!nodeSet.has(nextSource)) {
-        return { ok: false, issues: [issue('missing_endpoint', 'source', `Source node "${nextSource}" does not exist`, nextSource)] }
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const srcEntity = entityMap.get(nextSource)
+      const dstEntity = entityMap.get(nextTarget)
+      if (!srcEntity) {
+        return { ok: false, issues: [issue('missing_endpoint', 'source', `Source entity "${nextSource}" does not exist`, nextSource)] }
       }
-      if (!nodeSet.has(nextTarget)) {
-        return { ok: false, issues: [issue('missing_endpoint', 'target', `Target node "${nextTarget}" does not exist`, nextTarget)] }
+      if (!isConnectableEntity(srcEntity)) {
+        return { ok: false, issues: [issue('invalid_precondition', 'source', `Entity "${nextSource}" cannot be connected`, nextSource)] }
+      }
+      if (!dstEntity) {
+        return { ok: false, issues: [issue('missing_endpoint', 'target', `Target entity "${nextTarget}" does not exist`, nextTarget)] }
+      }
+      if (!isConnectableEntity(dstEntity)) {
+        return { ok: false, issues: [issue('invalid_precondition', 'target', `Entity "${nextTarget}" cannot be connected`, nextTarget)] }
       }
       if (nextSource === existing.source && nextTarget === existing.target) {
         return commitState(state, board, undefined, context, [])
       }
       if (existing.kind === 'hierarchy') {
+        if (!isHierarchyParticipant(srcEntity) || !isHierarchyParticipant(dstEntity)) {
+          return { ok: false, issues: [issue('invalid_precondition', 'kind', 'Hierarchy connections only support mindmap nodes', existing.id)] }
+        }
         if (nextSource === nextTarget) {
           return { ok: false, issues: [issue('hierarchy_cycle', 'target', `Hierarchy connection cannot self-loop on "${nextSource}"`, existing.id)] }
         }
@@ -528,20 +922,65 @@ export function executeCommand(
         return { ok: false, issues: [issue('missing_entity', 'id', `Connection "${command.id}" does not exist`, command.id)] }
       }
       const existing = board.connections[index]
-      if (existing.source === existing.target && !existing.geometry?.waypoints?.length) {
-        return commitState(state, board, undefined, context, [])
-      }
+      const representationOnly = command.representationOnly === true
       if (existing.kind === 'hierarchy') {
+        if (representationOnly) {
+          return {
+            ok: false,
+            issues: [issue('schema_error', 'representationOnly', 'Hierarchy connections always orient from parent to child', existing.id)],
+          }
+        }
         const remainingHierarchy = board.connections.filter(edge => edge.kind === 'hierarchy' && edge.id !== existing.id)
         if (remainingHierarchy.some(edge => edge.target === existing.source)) {
           return { ok: false, issues: [issue('multiple_parents', 'id', `Reversing "${existing.id}" would give "${existing.source}" multiple parents`, existing.source)] }
         }
       }
-      const connections = [...board.connections]
-      connections[index] = {
+
+      const isSelf = existing.source === existing.target
+      // On distinct endpoints, logical reversal swaps source/target while keeping markers/direction in source->target space.
+      // On self-loops (source === target), swapping IDs is an identity, so logical reversal flips markers/direction/t in place.
+      const flipMarkersAndDirection = representationOnly || isSelf
+
+      const nextDirection = (() => {
+        if (!flipMarkersAndDirection) return existing.semantics.direction
+        if (existing.semantics.direction === 'forward') return 'reverse' as const
+        if (existing.semantics.direction === 'reverse') return 'forward' as const
+        return existing.semantics.direction
+      })()
+
+      const nextStyle = flipMarkersAndDirection
+        ? {
+            ...existing.style,
+            startMarker: existing.style.endMarker,
+            endMarker: existing.style.startMarker,
+          }
+        : { ...existing.style }
+
+      const nextLabels = existing.labels?.map(label => {
+        const nextRole = flipMarkersAndDirection
+          ? label.role === 'source'
+            ? 'target' as const
+            : label.role === 'target'
+              ? 'source' as const
+              : label.role
+          : label.role
+        const nextT = flipMarkersAndDirection ? Number((1 - label.placement.t).toFixed(4)) : label.placement.t
+        // Negating normal offset keeps world-space lateral placement consistent when path direction flips.
+        const nextOffset = label.placement.offset === 0 ? 0 : -label.placement.offset
+        return {
+          ...label,
+          role: nextRole,
+          placement: { t: nextT, offset: nextOffset },
+        }
+      })
+
+      const reversedEdge: Link = {
         ...existing,
         source: existing.target,
         target: existing.source,
+        semantics: { ...existing.semantics, direction: nextDirection },
+        style: nextStyle,
+        ...(nextLabels ? { labels: nextLabels } : {}),
         ...(existing.geometry ? {
           geometry: {
             ...existing.geometry,
@@ -549,6 +988,20 @@ export function executeCommand(
           },
         } : {}),
       }
+
+      const noEffectOnSelf =
+        isSelf &&
+        reversedEdge.style.startMarker === existing.style.startMarker &&
+        reversedEdge.style.endMarker === existing.style.endMarker &&
+        reversedEdge.semantics.direction === existing.semantics.direction &&
+        !existing.geometry?.waypoints?.length &&
+        !(existing.labels?.some(l => l.placement.offset !== 0 || l.placement.t !== 0.5 || l.role === 'source' || l.role === 'target'))
+      if (noEffectOnSelf) {
+        return commitState(state, board, undefined, context, [])
+      }
+
+      const connections = [...board.connections]
+      connections[index] = reversedEdge
       return commitState(
         state,
         { ...board, connections },
@@ -619,46 +1072,41 @@ export function executeCommand(
     }
 
     case 'createStroke': {
-      const used = collectUsedIds(board)
-      if (used.has(command.stroke.id)) {
-        return { ok: false, issues: [issue('duplicate_id', 'stroke.id', `Duplicate ID "${command.stroke.id}"`, command.stroke.id)] }
+      const entity: VisualEntity = {
+        id: command.stroke.id,
+        kind: 'freehand',
+        position: command.stroke.position,
+        size: { width: command.stroke.width, height: command.stroke.height },
+        points: command.stroke.points,
       }
-      return commitState(state, { ...board, strokes: [...board.strokes, command.stroke] }, undefined, context, [command.stroke.id], [command.stroke.id])
+      return executeCommand(state, { type: 'createEntity', entity }, context)
     }
 
     case 'moveStrokes': {
-      const moveMap = new Map<string, Point>()
-      for (const move of command.moves) moveMap.set(move.id, move.position)
-      const strokeSet = new Set(board.strokes.map(stroke => stroke.id))
-      const missing = [...moveMap.keys()].find(id => !strokeSet.has(id))
+      const strokeSet = new Set(board.entities.filter(e => e.kind === 'freehand').map(e => e.id))
+      const missing = command.moves.find(m => !strokeSet.has(m.id))
       if (missing) {
-        return { ok: false, issues: [issue('missing_entity', 'moves', `Stroke "${missing}" does not exist`, missing)] }
+        return { ok: false, issues: [issue('missing_entity', 'moves', `Stroke "${missing.id}" does not exist`, missing.id)] }
       }
-      const movedIds: string[] = []
-      const strokes = board.strokes.map(stroke => {
-        const next = moveMap.get(stroke.id)
-        if (!next || (next.x === stroke.position.x && next.y === stroke.position.y)) return stroke
-        movedIds.push(stroke.id)
-        return { ...stroke, position: next }
-      })
-      if (!movedIds.length) return commitState(state, board, undefined, context, [])
-      return commitState(state, { ...board, strokes }, undefined, context, movedIds)
+      return executeCommand(state, { type: 'moveEntities', moves: command.moves }, context)
     }
 
     case 'deleteStrokes': {
-      const idSet = new Set(command.ids)
-      const strokeSet = new Set(board.strokes.map(stroke => stroke.id))
+      const strokeSet = new Set(board.entities.filter(e => e.kind === 'freehand').map(e => e.id))
       const missing = command.ids.find(id => !strokeSet.has(id))
       if (missing) {
         return { ok: false, issues: [issue('missing_entity', 'ids', `Stroke "${missing}" does not exist`, missing)] }
       }
-      const strokes = board.strokes.filter(stroke => !idSet.has(stroke.id))
-      return commitState(state, { ...board, strokes }, undefined, context, [...idSet])
+      return executeCommand(state, { type: 'deleteEntities', ids: command.ids, mode: 'keep-children' }, context)
     }
 
     case 'setCollapsed': {
-      if (!board.nodes.some(node => node.id === command.id)) {
+      const entity = board.entities.find(item => item.id === command.id)
+      if (!entity) {
         return { ok: false, issues: [issue('missing_entity', 'id', `Node "${command.id}" does not exist`, command.id)] }
+      }
+      if (!getEntityCapabilities(entity).collapsible) {
+        return { ok: false, issues: [issue('invalid_precondition', 'id', `Entity kind "${entity.kind}" cannot be collapsed`, command.id)] }
       }
       const already = board.collapsed.includes(command.id)
       if (already === command.collapsed) return commitState(state, board, undefined, context, [])
@@ -688,20 +1136,27 @@ export function executeCommand(
       if (!command.positions.length) return commitState(state, board, undefined, context, [])
       const posMap = new Map<string, Point>()
       for (const entry of command.positions) posMap.set(entry.id, entry.position)
-      const nodeSet = new Set(board.nodes.map(node => node.id))
-      const missing = [...posMap.keys()].find(id => !nodeSet.has(id))
+      const entitySet = new Set(board.entities.map(entity => entity.id))
+      const missing = [...posMap.keys()].find(id => !entitySet.has(id))
       if (missing) {
-        return { ok: false, issues: [issue('missing_entity', 'positions', `Node "${missing}" does not exist`, missing)] }
+        return { ok: false, issues: [issue('missing_entity', 'positions', `Entity "${missing}" does not exist`, missing)] }
       }
       const movedIds: string[] = []
-      const nodes = board.nodes.map(node => {
-        const next = posMap.get(node.id)
-        if (!next || (next.x === node.position.x && next.y === node.position.y)) return node
-        movedIds.push(node.id)
-        return { ...node, position: next }
+      const entities = board.entities.map(entity => {
+        const next = posMap.get(entity.id)
+        if (!next || samePoint(entity.position, next)) return entity
+        movedIds.push(entity.id)
+        if (entity.kind === 'line') {
+          return {
+            ...entity,
+            position: next,
+            end: { x: entity.end.x + (next.x - entity.position.x), y: entity.end.y + (next.y - entity.position.y) },
+          }
+        }
+        return { ...entity, position: next }
       })
       if (!movedIds.length) return commitState(state, board, undefined, context, [])
-      return commitState(state, { ...board, nodes }, undefined, context, movedIds)
+      return commitState(state, { ...board, entities }, undefined, context, movedIds)
     }
 
     case 'pasteFragment': {
@@ -732,37 +1187,33 @@ export function executeCommand(
         nextState: { board: valid.board, metadata: nextMetadata },
         affectedIds: uniqueIds(
           nextMetadata.id,
-          ...valid.board.nodes.map(n => n.id),
+          ...valid.board.entities.map(e => e.id),
           ...valid.board.connections.map(e => e.id),
-          ...valid.board.strokes.map(s => s.id),
         ),
         createdIds: [
-          ...valid.board.nodes.map(n => n.id),
+          ...valid.board.entities.map(e => e.id),
           ...valid.board.connections.map(e => e.id),
-          ...valid.board.strokes.map(s => s.id),
         ],
       }
     }
 
     case 'appendDocument': {
-      const { nodes, connections, strokes, collapsed, openNotes } = command.additions
-      if (!nodes.length && !connections.length && !strokes.length) {
+      const { entities, connections, collapsed, openNotes } = command.additions
+      if (!entities.length && !connections.length) {
         return commitState(state, board, undefined, context, [])
       }
       const candidate: Board = {
-        version: 2,
-        nodes: [...board.nodes, ...nodes],
+        version: 3,
+        entities: [...board.entities, ...entities],
         connections: [...board.connections, ...connections],
-        strokes: [...board.strokes, ...strokes],
         collapsed: [...board.collapsed, ...collapsed],
         openNotes: [...board.openNotes, ...openNotes],
       }
       const valid = validateBoard(candidate)
       if (!valid.ok) return { ok: false, issues: valid.issues }
       const addedIds = [
-        ...nodes.map(node => node.id),
+        ...entities.map(entity => entity.id),
         ...connections.map(edge => edge.id),
-        ...strokes.map(stroke => stroke.id),
       ]
       return commitState(state, valid.board, undefined, context, addedIds, addedIds)
     }

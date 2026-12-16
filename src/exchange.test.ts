@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { z } from 'zod'
 import {
-  MAX_DOCUMENT_BYTES, createMetadata, validateBoard, type Board,
+  MAX_DOCUMENT_BYTES, boardMindmapNodes, createMetadata, validateBoard, type Board, type MindmapEntity,
 } from './domain.ts'
 import { createEditor } from './editor-state.ts'
 import { createNodeElkLayoutProvider } from './elk-node.ts'
@@ -28,14 +28,17 @@ const sampleViewport = { x: 40, y: -20, zoom: 0.9 }
 test('canonical validator reports structured issues and allows semantic relation cycles', () => {
   const duplicate = validateBoard({
     ...seed,
-    strokes: [{ id: 'workspace', position: { x: 0, y: 0 }, points: [{ x: 1, y: 1 }], width: 10, height: 10 }],
+    entities: [
+      ...seed.entities,
+      { id: 'workspace', kind: 'freehand', position: { x: 0, y: 0 }, points: [{ x: 1, y: 1 }], size: { width: 10, height: 10 } },
+    ],
   })
   assert.equal(duplicate.ok, false)
   if (!duplicate.ok) assert.equal(duplicate.issues[0].code, 'duplicate_id')
 
   const badCoord = validateBoard({
     ...seed,
-    nodes: [{ ...seed.nodes[0], position: { x: Number.NaN, y: 0 } }, ...seed.nodes.slice(1)],
+    entities: [{ ...seed.entities[0], position: { x: Number.NaN, y: 0 } }, ...seed.entities.slice(1)],
   })
   assert.equal(badCoord.ok, false)
   if (!badCoord.ok) assert.equal(badCoord.issues[0].code, 'invalid_coordinate')
@@ -66,9 +69,17 @@ test('SHA-256 fingerprint is invariant to object key order and sensitive to sibl
   const reorderedKeys: Board = {
     openNotes: [...seed.openNotes],
     collapsed: [...seed.collapsed],
-    strokes: [...seed.strokes],
     connections: seed.connections.map(c => ({
-      style: { arrows: c.style.arrows, width: c.style.width, color: c.style.color, routing: c.style.routing, pattern: c.style.pattern },
+      style: {
+        endMarker: c.style.endMarker,
+        startMarker: c.style.startMarker,
+        opacity: c.style.opacity,
+        width: c.style.width,
+        color: c.style.color,
+        routing: c.style.routing,
+        pattern: c.style.pattern,
+      },
+      semantics: c.semantics,
       category: c.category,
       notes: c.notes,
       title: c.title,
@@ -77,13 +88,14 @@ test('SHA-256 fingerprint is invariant to object key order and sensitive to sibl
       source: c.source,
       id: c.id,
     })),
-    nodes: seed.nodes.map(n => ({
+    entities: boardMindmapNodes(seed).map(n => ({
       tone: n.tone,
       title: n.title,
       position: { y: n.position.y, x: n.position.x },
+      kind: 'mindmap' as const,
       id: n.id,
     })),
-    version: 2,
+    version: 3,
   }
   const hashA = await computeBoardFingerprint(seed)
   const hashB = await computeBoardFingerprint(reorderedKeys)
@@ -103,7 +115,10 @@ test('lossless export/import preserves openNotes, strokes, manual geometry, and 
     ...seed,
     collapsed: ['canvas'],
     openNotes: ['model-schema'],
-    strokes: [{ id: 'ink-1', position: { x: 10, y: 20 }, points: [{ x: 1, y: 2 }, { x: 8, y: 9 }], width: 14, height: 14 }],
+    entities: [
+      ...seed.entities,
+      { id: 'ink-1', kind: 'freehand', position: { x: 10, y: 20 }, points: [{ x: 1, y: 2 }, { x: 8, y: 9 }], size: { width: 14, height: 14 } },
+    ],
     connections: seed.connections.map(link =>
       link.id === 'model-schema'
         ? { ...link, geometry: { control: { x: 25, y: -15 }, note: { x: 10, y: 40 } } }
@@ -156,8 +171,8 @@ test('compact compiler supports multiple roots, ELK layout, explicit positions, 
   assert.equal(elkCompiled.ok, true)
   if (!elkCompiled.ok) return
   assert.equal(elkCompiled.usedFallbackLayout, false)
-  assert.deepEqual(elkCompiled.board.nodes.find(n => n.id === 'r1')?.position, { x: 40, y: 50 })
-  assert.ok(Number.isFinite(elkCompiled.board.nodes.find(n => n.id === 'c1')?.position.x))
+  assert.deepEqual(elkCompiled.board.entities.find(n => n.id === 'r1')?.position, { x: 40, y: 50 })
+  assert.ok(Number.isFinite(elkCompiled.board.entities.find(n => n.id === 'c1')?.position.x))
 
   const failingProvider: LayoutProvider = {
     async compute() {
@@ -172,7 +187,7 @@ test('compact compiler supports multiple roots, ELK layout, explicit positions, 
   if (!fallbackCompiled.ok) return
   assert.equal(fallbackCompiled.usedFallbackLayout, true)
   assert.ok(fallbackCompiled.warnings.some(w => w.code === 'layout_fallback'))
-  assert.deepEqual(fallbackCompiled.board.nodes.find(n => n.id === 'r1')?.position, { x: 40, y: 50 })
+  assert.deepEqual(fallbackCompiled.board.entities.find(n => n.id === 'r1')?.position, { x: 40, y: 50 })
 
   // Cancellation must not fall back
   const controller = new AbortController()
@@ -193,13 +208,13 @@ test('append mode preserves receiving identity, existing positions, and remaps c
   })
   assert.equal(compiled.ok, true)
   if (!compiled.ok) return
-  assert.equal(compiled.board.nodes.length, seed.nodes.length * 2)
-  assert.ok(Object.keys(compiled.idMapping).length >= seed.nodes.length)
-  for (const original of seed.nodes) {
-    assert.deepEqual(compiled.board.nodes.find(n => n.id === original.id)?.position, original.position)
+  assert.equal(compiled.board.entities.length, seed.entities.length * 2)
+  assert.ok(Object.keys(compiled.idMapping).length >= seed.entities.length)
+  for (const original of seed.entities) {
+    assert.deepEqual(compiled.board.entities.find(n => n.id === original.id)?.position, original.position)
   }
-  const appendedNodes = compiled.board.nodes.slice(seed.nodes.length)
-  const maxExistingX = Math.max(...seed.nodes.map(n => n.position.x + 178))
+  const appendedNodes = compiled.board.entities.slice(seed.entities.length)
+  const maxExistingX = Math.max(...seed.entities.map(n => n.position.x + 178))
   assert.ok(appendedNodes.every(n => n.position.x > maxExistingX))
 })
 
@@ -283,8 +298,8 @@ test('scoped context export emits valid boundary metadata without dangling refer
     includeNotes: false,
     includeGeometry: false,
   })
-  assert.deepEqual(ctx.nodes.map(n => n.id), ['model'])
-  assert.equal(ctx.nodes[0].parent, undefined)
+  assert.deepEqual(ctx.entities.map(n => n.id), ['model'])
+  assert.equal(ctx.entities[0].parent, undefined)
   assert.equal(ctx.relations.length, 0)
   assert.equal(ctx.omitted.notes, true)
   assert.equal(ctx.omitted.geometry, true)
@@ -296,7 +311,7 @@ test('scoped context export emits valid boundary metadata without dangling refer
     scope: 'neighborhood',
     focusIds: ['model'],
   })
-  assert.deepEqual(new Set(neighborhoodCtx.nodes.map(n => n.id)), new Set(['workspace', 'model', 'schema']))
+  assert.deepEqual(new Set(neighborhoodCtx.entities.map(n => n.id)), new Set(['workspace', 'model', 'schema']))
   assert.equal(neighborhoodCtx.relations.length, 1)
   assert.equal(neighborhoodCtx.relations[0].id, 'model-schema')
 })
@@ -322,9 +337,11 @@ test('JSON Schemas stay synchronized with Zod definitions and all examples valid
 
   for (const [file, schema] of schemaPairs) {
     const disk = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    const { $schema: _s, title: _t, description: _d, ...diskRest } = disk
     const generated = z.toJSONSchema(schema) as Record<string, unknown>
-    assert.deepEqual(disk.properties, generated.properties, `${file} drifted from Zod schema`)
-    assert.deepEqual(disk.required, generated.required, `${file} required fields drifted`)
+    const { $schema: _gs, ...genRest } = generated
+    void _s; void _t; void _d; void _gs
+    assert.deepEqual(diskRest, genRest, `${file} drifted from Zod schema`)
   }
 
   const exampleFiles = readdirSync('examples').filter(name => name.endsWith('.json'))
@@ -371,7 +388,7 @@ test('ID allocation handles reserved JS keys safely and prioritizes explicit inc
   const first = await compileExchange(reserved, { mode: 'replace', layoutProvider: createNodeElkLayoutProvider() })
   assert.equal(first.ok, true)
   if (!first.ok) return
-  assert.equal(first.board.nodes.length, 3)
+  assert.equal(first.board.entities.length, 3)
   // Explicit relation ID '__proto__-constructor' must not be displaced by generated hierarchy edge
   const explicitRel = first.board.connections.find(c => c.kind === 'relation' && c.title === 'Explicit edge ID')
   assert.equal(explicitRel?.id, '__proto__-constructor')
@@ -407,12 +424,12 @@ test('mixed explicit and automatic positions preserve intent, warn on explicit o
   }, { mode: 'replace', layoutProvider: createNodeElkLayoutProvider() })
   assert.equal(mixedReplace.ok, true)
   if (!mixedReplace.ok) return
-  assert.deepEqual(mixedReplace.board.nodes.find(n => n.id === 'explicit-a')?.position, { x: 0, y: 0 })
-  assert.deepEqual(mixedReplace.board.nodes.find(n => n.id === 'explicit-b')?.position, { x: 20, y: 10 })
+  assert.deepEqual(mixedReplace.board.entities.find(n => n.id === 'explicit-a')?.position, { x: 0, y: 0 })
+  assert.deepEqual(mixedReplace.board.entities.find(n => n.id === 'explicit-b')?.position, { x: 20, y: 10 })
   assert.ok(mixedReplace.warnings.some(w => w.code === 'position_overlap' && w.entityId === 'explicit-b'))
 
-  const auto1 = mixedReplace.board.nodes.find(n => n.id === 'auto-1')!
-  const auto2 = mixedReplace.board.nodes.find(n => n.id === 'auto-2')!
+  const auto1 = mixedReplace.board.entities.find(n => n.id === 'auto-1')!
+  const auto2 = mixedReplace.board.entities.find(n => n.id === 'auto-2')!
   const overlapsExplicit = (pos: { x: number; y: number }) =>
     [{ x: 0, y: 0 }, { x: 20, y: 10 }].some(exp =>
       pos.x < exp.x + 178 && pos.x + 178 > exp.x && pos.y < exp.y + 48 && pos.y + 48 > exp.y)
@@ -424,16 +441,16 @@ test('mixed explicit and automatic positions preserve intent, warn on explicit o
     format: 'visual-workspace',
     version: 1,
     nodes: [
-      { id: 'overlap-existing', title: 'Overlap Existing', position: seed.nodes[0].position },
+      { id: 'overlap-existing', title: 'Overlap Existing', position: seed.entities[0].position },
       { id: 'auto-appended', title: 'Auto Appended' },
     ],
   }, { existingDocument: seed, mode: 'append', layoutProvider: createNodeElkLayoutProvider() })
   assert.equal(mixedAppend.ok, true)
   if (!mixedAppend.ok) return
-  assert.deepEqual(mixedAppend.board.nodes.find(n => n.id === 'overlap-existing')?.position, seed.nodes[0].position)
+  assert.deepEqual(mixedAppend.board.entities.find(n => n.id === 'overlap-existing')?.position, seed.entities[0].position)
   assert.ok(mixedAppend.warnings.some(w => w.code === 'position_overlap' && w.entityId === 'overlap-existing'))
-  const autoAppended = mixedAppend.board.nodes.find(n => n.id === 'auto-appended')!
-  const collidesWithSeed = seed.nodes.some(n =>
+  const autoAppended = mixedAppend.board.entities.find(n => n.id === 'auto-appended')!
+  const collidesWithSeed = seed.entities.some(n =>
     autoAppended.position.x < n.position.x + 178 && autoAppended.position.x + 178 > n.position.x &&
     autoAppended.position.y < n.position.y + 48 && autoAppended.position.y + 48 > n.position.y)
   assert.equal(collidesWithSeed, false)
@@ -443,7 +460,7 @@ test('layout provider warnings propagate and incomplete or invalid provider plan
   const withWarning: LayoutProvider = {
     async compute(board) {
       return {
-        positions: new Map(board.nodes.map((n, i) => [n.id, { x: i * 250, y: 0 }])),
+        positions: new Map(board.entities.map((n, i) => [n.id, { x: i * 250, y: 0 }])),
         warnings: ['Provider adjusted spacing'],
         fallbackUsed: false,
       }
@@ -477,8 +494,8 @@ test('layout provider warnings propagate and incomplete or invalid provider plan
   if (!incompleteRes.ok) return
   assert.equal(incompleteRes.usedFallbackLayout, true)
   assert.ok(incompleteRes.warnings.some(w => w.code === 'layout_fallback' && w.message.includes('b, c')))
-  const posB = incompleteRes.board.nodes.find(n => n.id === 'b')!.position
-  const posC = incompleteRes.board.nodes.find(n => n.id === 'c')!.position
+  const posB = incompleteRes.board.entities.find(n => n.id === 'b')!.position
+  const posC = incompleteRes.board.entities.find(n => n.id === 'c')!.position
   assert.notDeepEqual(posB, posC)
 })
 
@@ -491,7 +508,7 @@ test('storage migration normalizes latest concurrent record inside transaction',
   }
   const newerBoard: Board = {
     ...seed,
-    nodes: seed.nodes.map(n => n.id === 'workspace' ? { ...n, title: 'Concurrent Newer Title' } : n),
+    entities: seed.entities.map(n => n.id === 'workspace' ? { ...(n as MindmapEntity), title: 'Concurrent Newer Title' } : n),
   }
   const newerViewport = { x: 120, y: 80, zoom: 1.25 }
   let mutatedBetweenReads = false
@@ -501,7 +518,6 @@ test('storage migration normalizes latest concurrent record inside transaction',
     async add(record) { row = record },
     async put(record) { row = record },
     async runMigration(fn) {
-      // Simulate another tab updating board/viewport/revision before this transaction runs
       if (!mutatedBetweenReads) {
         mutatedBetweenReads = true
         row = { id: storageKey, board: newerBoard, viewport: newerViewport, revision: 2 }
@@ -514,11 +530,10 @@ test('storage migration normalizes latest concurrent record inside transaction',
   const opened = await openBoardWithStore(store, () => null)
   assert.equal(opened.revision, 2)
   assert.deepEqual(opened.viewport, newerViewport)
-  assert.equal(opened.board.nodes.find(n => n.id === 'workspace')?.title, 'Concurrent Newer Title')
-  assert.equal(row?.board.nodes.find(n => n.id === 'workspace')?.title, 'Concurrent Newer Title')
+  assert.equal((opened.board.entities.find(n => n.id === 'workspace') as MindmapEntity | undefined)?.title, 'Concurrent Newer Title')
+  assert.equal((row?.board.entities.find(n => n.id === 'workspace') as MindmapEntity | undefined)?.title, 'Concurrent Newer Title')
   assert.ok(row?.metadata?.id)
 
-  // If another tab already completed metadata migration before the transaction, adopt its metadata
   const existingMeta = createMetadata('Shared Title', 'concurrent-doc-id')
   let reads = 0
   const raceStore: BoardStoreAdapter = {
@@ -536,7 +551,7 @@ test('storage migration normalizes latest concurrent record inside transaction',
   const raced = await openBoardWithStore(raceStore, () => null)
   assert.equal(raced.metadata.id, 'concurrent-doc-id')
   assert.equal(raced.revision, 3)
-  assert.equal(raced.board.nodes.find(n => n.id === 'workspace')?.title, 'Concurrent Newer Title')
+  assert.equal((raced.board.entities.find(n => n.id === 'workspace') as MindmapEntity | undefined)?.title, 'Concurrent Newer Title')
 })
 
 test('context export exposes internal hierarchy connection IDs, labels, notes, and styles', async () => {

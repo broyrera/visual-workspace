@@ -36,7 +36,7 @@ for (const count of sizes) {
 
   const batchMoves = Array.from({ length: Math.min(100, count) }, (_, i) => ({
     id: `node-${i}`,
-    position: { x: board.nodes[i].position.x + 25, y: board.nodes[i].position.y + 15 },
+    position: { x: board.entities[i].position.x + 25, y: board.entities[i].position.y + 15 },
   }))
   const tBatchMove0 = performance.now()
   editor.getState().dispatchCommand({ type: 'moveNodes', moves: batchMoves })

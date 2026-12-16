@@ -1,7 +1,9 @@
 import { chromium } from 'playwright'
-import { benchmarkBoard } from './fixture.mjs'
+import { benchmarkBoard, mixedBenchmarkBoard } from './fixture.mjs'
 
 const base = process.env.BENCH_URL ?? 'http://localhost:4192'
+const mixed = process.env.BENCH_MIXED === '1'
+const boardFor = mixed ? mixedBenchmarkBoard : benchmarkBoard
 const sizes = (process.env.BENCH_SIZES ?? '100,500,1000,5000').split(',').map(Number)
 const trials = Number(process.env.BENCH_TRIALS ?? 2)
 const round = value => Math.round(value * 10) / 10
@@ -34,7 +36,7 @@ for (const count of sizes) for (let trial = 1; trial <= (count === 5000 ? 1 : tr
         requestAnimationFrame(frame)
       }
       requestAnimationFrame(frame)
-    }, { board: benchmarkBoard(count, count * .3), viewport: { x: 110, y: -175, zoom: .7 } })
+    }, { board: boardFor(count, count * .3), viewport: { x: 110, y: -175, zoom: .7 } })
     await page.goto(base, { timeout: 30000 })
     const root = page.getByText('Topic 0', { exact: true })
     await root.waitFor({ timeout: 45000 })
@@ -67,8 +69,10 @@ for (const count of sizes) for (let trial = 1; trial <= (count === 5000 ? 1 : tr
     await click('select', root)
     await click('focus', root, { modifiers: ['Control'] })
     await page.keyboard.press('Escape')
-    await click('collapse', page.getByRole('button', { name: /^Collapse Topic 0,/ }))
-    await click('expand', page.getByRole('button', { name: /^Expand Topic 0,/ }))
+    if (!mixed) {
+      await click('collapse', page.getByRole('button', { name: /^Collapse Topic 0,/ }))
+      await click('expand', page.getByRole('button', { name: /^Expand Topic 0,/ }))
+    }
     result.stage = 'drag'
     const box = await root.boundingBox()
     const x = box.x + box.width / 2, y = box.y + box.height / 2
@@ -110,6 +114,7 @@ for (const count of sizes) for (let trial = 1; trial <= (count === 5000 ? 1 : tr
     }))
     if (available >= 0) {
       await click('relationship', visibleRelation.nth(available))
+      await page.getByRole('button', { name: 'Inspect properties' }).click()
       const title = page.getByLabel('Title', { exact: true })
       const start = performance.now()
       await title.fill('Benchmark relationship')

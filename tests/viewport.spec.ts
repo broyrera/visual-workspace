@@ -3,14 +3,14 @@ import { seed } from '../src/seed'
 import type { Board, Geometry, Viewport } from '../src/domain'
 import { savedBoard } from './storage'
 
-const vacuum = { ...seed, nodes: [], connections: [], strokes: [], collapsed: [], openNotes: [] }
+const vacuum: Board = { version: 3, entities: [], connections: [], collapsed: [], openNotes: [] }
 async function open(page: Page, board: Board, viewport: Viewport = { x: 0, y: 0, zoom: 1 }) {
   await page.addInitScript(snapshot => localStorage.setItem('visual-workspace:poc:v1', JSON.stringify(snapshot)), { board, viewport })
   await page.goto('/')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
 }
-const node = (id: string, x: number, y: number) => ({
-  ...seed.nodes[0], id, title: id, position: { x, y },
+const node = (id: string, x: number, y: number): Board['entities'][number] => ({
+  kind: 'mindmap', id, title: id, tone: 'blue', position: { x, y },
 })
 const relation = (source: string, target: string, geometry: Geometry, routing: 'curve' | 'elbow' = 'curve') => ({
   ...seed.connections.at(-1)!, id: 'offscreen-link', title: 'Crosses screen', source, target, geometry,
@@ -19,7 +19,7 @@ const relation = (source: string, target: string, geometry: Geometry, routing: '
 
 for (const routing of ['curve', 'elbow', 'self-loop', 'proxy'] as const) {
   test(`keeps ${routing} routing with both endpoints outside the viewport`, async ({ page }) => {
-    const nodes = [node('Outside A', -710, 140), node('Outside B', -680, 470), node('Collapsed child', -930, 200)]
+    const entities = [node('Outside A', -710, 140), node('Outside B', -680, 470), node('Collapsed child', -930, 200)]
     const self = routing === 'self-loop'
     const proxy = routing === 'proxy'
     const geometry: Geometry = routing === 'elbow'
@@ -27,9 +27,9 @@ for (const routing of ['curve', 'elbow', 'self-loop', 'proxy'] as const) {
     const edge = relation(proxy ? 'Collapsed child' : 'Outside A', self ? 'Outside A' : 'Outside B', geometry, routing === 'elbow' ? 'elbow' : 'curve')
     if (proxy) {
       // Proxy routes ignore manual geometry, so a far right endpoint makes the automatic route enter.
-      nodes[1].position.x = 2100
+      entities[1].position.x = 2100
     }
-    const board = { ...vacuum, nodes, collapsed: proxy ? ['Outside A'] : [], connections: [
+    const board: Board = { ...vacuum, entities, collapsed: proxy ? ['Outside A'] : [], connections: [
       ...(proxy ? [{ ...seed.connections[0], id: 'parent', source: 'Outside A', target: 'Collapsed child' }] : []),
       edge,
     ] }
@@ -45,15 +45,16 @@ for (const routing of ['curve', 'elbow', 'self-loop', 'proxy'] as const) {
     expect(crosses).toBe(true)
     const title = page.getByRole('button', { name: proxy ? 'Crosses screen · proxy' : 'Crosses screen', exact: true })
     await title.click()
+    await page.getByRole('button', { name: 'Inspect properties' }).click()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Crosses screen')
     expect((await savedBoard(page)).board.connections.at(-1)?.geometry).toEqual(geometry)
   })
 }
 
 test('minimap shows unmounted nodes, can navigate, and semantic detail preserves selection and collapse', async ({ page }) => {
-  const nodes = [node('Visible root', 350, 350), node('Visible child', 700, 350), node('Remote node', 8000, 350)]
-  const hierarchy = { ...seed.connections[0], id: 'h', source: 'Visible root', target: 'Visible child' }
-  await open(page, { ...vacuum, nodes, connections: [hierarchy] }, { x: 40, y: 30, zoom: .35 })
+  const entities = [node('Visible root', 350, 350), node('Visible child', 700, 350), node('Remote node', 8000, 350)]
+  const hierarchy = { ...seed.connections[0], id: 'h', source: 'Visible root', target: 'Visible child', title: 'Sub-branch' }
+  await open(page, { ...vacuum, entities, connections: [hierarchy] }, { x: 40, y: 30, zoom: .35 })
   const region = page.getByRole('region', { name: 'Visual board' })
   await expect(region).toHaveAttribute('data-detail', 'overview')
   await expect(page.locator('.react-flow__node')).toHaveCount(2)
@@ -85,11 +86,11 @@ test('minimap shows unmounted nodes, can navigate, and semantic detail preserves
   await expect(page.locator('.react-flow__node[data-id="Visible child"]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Show minimap' }).click()
   await expect(map).toHaveCount(0)
-  expect((await savedBoard(page)).board.nodes).toHaveLength(3)
+  expect((await savedBoard(page)).board.entities).toHaveLength(3)
 })
 
 test('an explicit node drag commits once while the viewport shifts under the captured pointer', async ({ page }) => {
-  await open(page, { ...vacuum, nodes: [node('Carry', 1010, 340), node('Destination', 1560, 340)] })
+  await open(page, { ...vacuum, entities: [node('Carry', 1010, 340), node('Destination', 1560, 340)] })
   const transform = await page.locator('.react-flow__viewport').getAttribute('style')
   const card = page.getByText('Carry', { exact: true })
   const position = (await card.boundingBox())!
@@ -100,15 +101,15 @@ test('an explicit node drag commits once while the viewport shifts under the cap
   await expect.poll(async () => page.locator('.react-flow__viewport').getAttribute('style')).not.toBe(transform)
   await expect(page.locator('.react-flow__node[data-id="Carry"]')).toHaveCount(1)
   await page.mouse.up()
-  expect((await savedBoard(page)).board.nodes[0].position.x).toBeGreaterThan(1010)
+  expect((await savedBoard(page)).board.entities[0].position.x).toBeGreaterThan(1010)
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  expect((await savedBoard(page)).board.nodes[0].position.x).toBe(1010)
+  expect((await savedBoard(page)).board.entities[0].position.x).toBe(1010)
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
 })
 
 test('a detached note remains visible after panning beyond the route and its endpoints', async ({ page }) => {
   const edge = relation('Start', 'End', { note: { x: 3600, y: 0 } })
-  await open(page, { ...vacuum, nodes: [node('Start', 125, 280), node('End', 650, 280), node('Far node', 4100, 280)], connections: [edge] })
+  await open(page, { ...vacuum, entities: [node('Start', 125, 280), node('End', 650, 280), node('Far node', 4100, 280)], connections: [edge] })
   await page.getByRole('button', { name: 'Crosses screen', exact: true }).click()
   await page.getByRole('button', { name: 'Notes', exact: true }).click()
   await page.getByRole('button', { name: 'Show note on canvas' }).click()
