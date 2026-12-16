@@ -21,7 +21,7 @@
       "text": "Schema & Invariant Gate",
       "body": "- Rejects unknown keys (`.strict()`)\n- Verifies acyclic hierarchy & valid endpoints\n- Rolls back completely on any failure",
       "sizing": { "mode": "auto", "minWidth": 250, "maxWidth": 320 },
-      "position": { "x": 580, "y": 95 }
+      "position": { "x": 680, "y": 95 }
     },
     {
       "id": "res-ok",
@@ -30,7 +30,7 @@
       "contentFormat": "markdown",
       "body": "Returns `{ nextRevision, fingerprint, affectedIds }` as a single undoable transaction.",
       "sizing": { "mode": "auto", "minWidth": 220, "maxWidth": 280 },
-      "position": { "x": 960, "y": 60 }
+      "position": { "x": 1140, "y": 50 }
     },
     {
       "id": "res-conflict",
@@ -39,7 +39,7 @@
       "contentFormat": "markdown",
       "body": "Document mutated concurrently; caller must re-read context before retrying.",
       "sizing": { "mode": "auto", "minWidth": 220, "maxWidth": 280 },
-      "position": { "x": 960, "y": 210 }
+      "position": { "x": 1140, "y": 220 }
     }
   ],
   "relations": [
