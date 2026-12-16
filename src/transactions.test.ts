@@ -7,9 +7,9 @@ import type { CommandExecutionContext, DocumentCommand } from './command-types.t
 import { createEditor } from './editor-state.ts'
 import { createNodeElkLayoutProvider } from './elk-node.ts'
 import { compileExchange } from './exchange.ts'
-import { compilePatch, preparePatchTransaction } from './patch.ts'
+import { compilePatch, MAX_PATCH_BYTES, MAX_PATCH_OPERATIONS, preparePatchTransaction } from './patch.ts'
 import { seed } from './seed.ts'
-import { commitTransaction, prepareTransaction } from './transactions.ts'
+import { commitTransaction, computeTransactionDiff, prepareTransaction } from './transactions.ts'
 
 const meta = createMetadata(
   'Product foundations',
@@ -386,4 +386,333 @@ test('patch compiler validates schemas, metadata conflicts, fingerprints, and bu
     const boardAfterCheck: Board = baseCompiled.board
     assert.ok(boardAfterCheck.nodes.length > 0)
   }
+})
+
+test('transaction previews are detached and deeply immutable', async () => {
+  const editor = createEditor(seed, meta, viewport)
+  const ctx = makeDeterministicContext('imm')
+  const prep = await prepareTransaction(
+    { ...editor.getState().history.present, viewport, editorRevision: editor.getState().editorRevision },
+    {
+      actor: 'patch',
+      commands: [
+        { type: 'createNode', id: 'det-node', title: 'Detached Node', position: { x: 42, y: 84 } },
+        { type: 'updateConnection', id: 'model-schema', changes: { title: 'Schema link', style: { color: '#7da5d4' } } },
+        { type: 'setConnectionGeometry', id: 'model-schema', geometry: { control: { x: 15, y: 25 } } },
+      ],
+    },
+    ctx,
+  )
+  assert.equal(prep.ok, true)
+  if (!prep.ok) return
+
+  const { diff } = prep.prepared
+  assert.equal(Object.isFrozen(diff), true)
+  assert.equal(Object.isFrozen(diff.addedNodes), true)
+  assert.equal(Object.isFrozen(diff.addedNodes[0]), true)
+  assert.equal(Object.isFrozen(diff.addedNodes[0].position), true)
+  assert.equal(Object.isFrozen(diff.modifiedConnections[0].after), true)
+  assert.equal(Object.isFrozen(diff.modifiedConnections[0].after.style), true)
+
+  assert.throws(() => {
+    ;(diff.addedNodes[0].position as { x: number }).x = 9999
+  }, TypeError)
+  assert.throws(() => {
+    ;((diff.modifiedConnections[0].after as { style: { color: string } }).style).color = '#ffffff'
+  }, TypeError)
+  assert.throws(() => {
+    ;(diff.affectedSubtrees as string[]).push('tampered')
+  }, TypeError)
+
+  const committed = await commitTransaction(prep.prepared, {
+    getCurrent: () => ({
+      documentId: editor.getState().history.present.metadata.id,
+      editorRevision: editor.getState().editorRevision,
+      activeInteraction: editor.getState().activeInteraction,
+      snapshot: { ...editor.getState().history.present, viewport },
+    }),
+    commit: editor.getState().commitPreparedTransaction,
+  })
+  assert.equal(committed.ok, true)
+  assert.equal(editor.getState().history.present.board.nodes.find(n => n.id === 'det-node')?.position.x, 42)
+  assert.equal(editor.getState().history.present.board.connections.find(c => c.id === 'model-schema')?.style.color, '#7da5d4')
+})
+
+test('authoritative no-op detection catches stroke points, connection kind, ordering, and reverted batches', async () => {
+  const baseWithStroke: Board = {
+    ...seed,
+    strokes: [{ id: 's-1', position: { x: 10, y: 20 }, points: [{ x: 0, y: 0 }, { x: 10, y: 10 }], width: 40, height: 30 }],
+  }
+  const editor = createEditor(baseWithStroke, meta, viewport)
+  const ctx = makeDeterministicContext('noop')
+
+  // Same stroke id, position, width, height — only stroke.points changed
+  const changedPointsBoard: Board = {
+    ...baseWithStroke,
+    strokes: [{ id: 's-1', position: { x: 10, y: 20 }, points: [{ x: 0, y: 0 }, { x: 25, y: 35 }], width: 40, height: 30 }],
+  }
+  const pointsDiff = computeTransactionDiff(
+    { board: baseWithStroke, metadata: meta },
+    { board: changedPointsBoard, metadata: meta },
+    [{ type: 'replaceDocument', state: { board: changedPointsBoard, metadata: meta } }],
+  )
+  assert.equal(pointsDiff.isNoOp, false)
+  assert.deepEqual(pointsDiff.modifiedStrokes, ['s-1'])
+
+  // Same nodes/connections/metadata except connection kind and array order
+  const isolated: Board = {
+    version: 2,
+    nodes: [
+      { id: 'n1', position: { x: 0, y: 0 }, title: 'One', tone: 'blue' },
+      { id: 'n2', position: { x: 200, y: 0 }, title: 'Two', tone: 'green' },
+    ],
+    connections: [{
+      id: 'c1',
+      source: 'n1',
+      target: 'n2',
+      kind: 'relation',
+      title: '',
+      notes: '',
+      category: '',
+      style: { pattern: 'solid', routing: 'curve', color: '#7b8494', width: 2, arrows: 'end' },
+    }],
+    strokes: [],
+    collapsed: [],
+    openNotes: [],
+  }
+  const kindChanged: Board = {
+    ...isolated,
+    connections: [{ ...isolated.connections[0], kind: 'hierarchy' }],
+  }
+  const kindDiff = computeTransactionDiff(
+    { board: isolated, metadata: meta },
+    { board: kindChanged, metadata: meta },
+    [{ type: 'replaceDocument', state: { board: kindChanged, metadata: meta } }],
+  )
+  assert.equal(kindDiff.isNoOp, false)
+  assert.ok(kindDiff.modifiedConnections[0].changedFields.includes('kind'))
+
+  const nodeOrderChanged: Board = {
+    ...isolated,
+    nodes: [isolated.nodes[1], isolated.nodes[0]],
+  }
+  const orderDiff = computeTransactionDiff(
+    { board: isolated, metadata: meta },
+    { board: nodeOrderChanged, metadata: meta },
+    [{ type: 'replaceDocument', state: { board: nodeOrderChanged, metadata: meta } }],
+  )
+  assert.equal(orderDiff.isNoOp, false)
+
+  // Moving and immediately moving back in one transaction is an authoritative no-op without history churn
+  const revBefore = editor.getState().editorRevision
+  const pastBefore = editor.getState().history.past.length
+  const revertedTx = editor.getState().dispatchTransaction([
+    { type: 'moveNodes', moves: [{ id: 'model', position: { x: 500, y: 500 } }] },
+    { type: 'moveNodes', moves: [{ id: 'model', position: baseWithStroke.nodes.find(n => n.id === 'model')!.position }] },
+  ], { context: ctx })
+  assert.equal(revertedTx.ok, true)
+  assert.equal(editor.getState().editorRevision, revBefore)
+  assert.equal(editor.getState().history.past.length, pastBefore)
+})
+
+test('replaceDocument mandates recovery backup across all public dispatch and transaction paths', async () => {
+  const editor = createEditor(seed, meta, viewport)
+  const replacementBoard: Board = {
+    ...seed,
+    nodes: seed.nodes.slice(0, 2),
+    connections: seed.connections.filter(c => c.target === 'canvas' || c.source === 'canvas').slice(0, 1),
+    collapsed: [],
+    openNotes: [],
+  }
+  const replacementMeta = createMetadata('Replaced Title', '00000000-0000-4000-8000-000000000999', '2026-12-16T03:00:00.000Z')
+
+  // Direct store dispatchCommand and dispatchTransaction cannot bypass recovery backup
+  const directCmd = editor.getState().dispatchCommand({
+    type: 'replaceDocument',
+    state: { board: replacementBoard, metadata: replacementMeta },
+  })
+  assert.equal(directCmd.ok, false)
+  if (!directCmd.ok) assert.equal(directCmd.issues[0].code, 'invalid_precondition')
+
+  const directTx = editor.getState().dispatchTransaction([
+    { type: 'replaceDocument', state: { board: replacementBoard, metadata: replacementMeta } },
+  ])
+  assert.equal(directTx.ok, false)
+  if (!directTx.ok) assert.equal(directTx.issues[0].code, 'invalid_precondition')
+  assert.equal(editor.getState().history.present.board, seed)
+
+  // prepareTransaction derives requiresBackup = true even if caller omits it or sets requiresBackup: false
+  const prep = await prepareTransaction(
+    { ...editor.getState().history.present, viewport, editorRevision: editor.getState().editorRevision },
+    {
+      actor: 'import',
+      requiresBackup: false,
+      commands: [{ type: 'replaceDocument', state: { board: replacementBoard, metadata: replacementMeta } }],
+    },
+  )
+  assert.equal(prep.ok, true)
+  if (!prep.ok) return
+  assert.equal(prep.prepared.requiresBackup, true)
+
+  const withoutBackup = await commitTransaction(prep.prepared, {
+    getCurrent: () => ({
+      documentId: editor.getState().history.present.metadata.id,
+      editorRevision: editor.getState().editorRevision,
+      activeInteraction: editor.getState().activeInteraction,
+      snapshot: { ...editor.getState().history.present, viewport },
+    }),
+    commit: editor.getState().commitPreparedTransaction,
+  })
+  assert.equal(withoutBackup.ok, false)
+  if (!withoutBackup.ok) assert.equal(withoutBackup.issues[0].code, 'backup_failed')
+  assert.equal(editor.getState().history.present.board, seed)
+
+  let backedUpId = ''
+  const withBackup = await commitTransaction(prep.prepared, {
+    getCurrent: () => ({
+      documentId: editor.getState().history.present.metadata.id,
+      editorRevision: editor.getState().editorRevision,
+      activeInteraction: editor.getState().activeInteraction,
+      snapshot: { ...editor.getState().history.present, viewport },
+    }),
+    backupBeforeReplace: async snap => { backedUpId = snap.metadata.id },
+    commit: editor.getState().commitPreparedTransaction,
+  })
+  assert.equal(withBackup.ok, true)
+  assert.equal(backedUpId, meta.id)
+  assert.equal(editor.getState().history.present.metadata.id, replacementMeta.id)
+})
+
+test('relationship-only mutations report connected endpoints and subtree roots', async () => {
+  const ctx = makeDeterministicContext('rel')
+  const snap = { board: seed, metadata: meta, viewport, editorRevision: 'rev-0' }
+
+  const updatePrep = await prepareTransaction(snap, {
+    actor: 'patch',
+    commands: [{ type: 'updateConnection', id: 'model-schema', changes: { title: 'Validates schema' } }],
+  }, ctx)
+  assert.equal(updatePrep.ok, true)
+  if (updatePrep.ok) {
+    assert.ok(updatePrep.prepared.affectedIds.includes('model-schema'))
+    assert.ok(updatePrep.prepared.affectedIds.includes('model'))
+    assert.ok(updatePrep.prepared.affectedIds.includes('schema'))
+    assert.ok(updatePrep.prepared.diff.affectedSubtrees.includes('workspace'))
+  }
+
+  const reconnectPrep = await prepareTransaction(snap, {
+    actor: 'patch',
+    commands: [{ type: 'reconnectConnection', id: 'model-schema', target: 'autosave' }],
+  }, ctx)
+  assert.equal(reconnectPrep.ok, true)
+  if (reconnectPrep.ok) {
+    assert.ok(reconnectPrep.prepared.affectedIds.includes('model-schema'))
+    assert.ok(reconnectPrep.prepared.affectedIds.includes('model'))
+    assert.ok(reconnectPrep.prepared.affectedIds.includes('schema'))
+    assert.ok(reconnectPrep.prepared.affectedIds.includes('autosave'))
+    assert.ok(reconnectPrep.prepared.diff.affectedSubtrees.includes('workspace'))
+    assert.ok(reconnectPrep.prepared.diff.affectedSubtrees.includes('storage'))
+  }
+
+  const reversePrep = await prepareTransaction(snap, {
+    actor: 'patch',
+    commands: [{ type: 'reverseConnection', id: 'model-schema' }],
+  }, ctx)
+  assert.equal(reversePrep.ok, true)
+  if (reversePrep.ok) {
+    assert.ok(reversePrep.prepared.affectedIds.includes('model'))
+    assert.ok(reversePrep.prepared.affectedIds.includes('schema'))
+    assert.ok(reversePrep.prepared.diff.affectedSubtrees.includes('workspace'))
+  }
+
+  const deletePrep = await prepareTransaction(snap, {
+    actor: 'patch',
+    commands: [{ type: 'deleteConnections', ids: ['model-schema'] }],
+  }, ctx)
+  assert.equal(deletePrep.ok, true)
+  if (deletePrep.ok) {
+    assert.ok(deletePrep.prepared.affectedIds.includes('model-schema'))
+    assert.ok(deletePrep.prepared.affectedIds.includes('model'))
+    assert.ok(deletePrep.prepared.affectedIds.includes('schema'))
+    assert.ok(deletePrep.prepared.diff.affectedSubtrees.includes('workspace'))
+  }
+})
+
+test('patch compiler enforces byte, depth/cycle, and operation-count limits for string and object inputs', async () => {
+  const fp = await computeBoardFingerprint(seed)
+
+  // Oversized parsed object input is rejected before schema parsing
+  const oversizedObject = {
+    format: 'visual-workspace-patch',
+    version: 1,
+    documentId: meta.id,
+    baseFingerprint: fp,
+    operations: [{
+      op: 'node.update',
+      id: 'model',
+      changes: { notes: 'x'.repeat(MAX_PATCH_BYTES + 1024) },
+    }],
+  }
+  const objTooLarge = compilePatch(oversizedObject, meta.id)
+  assert.equal(objTooLarge.ok, false)
+  if (!objTooLarge.ok) assert.equal(objTooLarge.issues[0].code, 'too_large')
+
+  // Cyclic object reference is rejected safely without stack overflow
+  const cyclicOp: Record<string, unknown> = { op: 'node.move', id: 'model' }
+  cyclicOp.position = cyclicOp
+  const cyclicRes = compilePatch({
+    format: 'visual-workspace-patch',
+    version: 1,
+    documentId: meta.id,
+    baseFingerprint: fp,
+    operations: [cyclicOp],
+  }, meta.id)
+  assert.equal(cyclicRes.ok, false)
+  if (!cyclicRes.ok) assert.equal(cyclicRes.issues[0].code, 'too_large')
+
+  // Shared non-cyclic DAG sub-objects remain valid
+  const sharedPos = { x: 100, y: 200 }
+  const sharedDag = compilePatch({
+    format: 'visual-workspace-patch',
+    version: 1,
+    documentId: meta.id,
+    baseFingerprint: fp,
+    operations: [
+      { op: 'node.move', id: 'model', position: sharedPos },
+      { op: 'node.move', id: 'schema', position: sharedPos },
+    ],
+  }, meta.id)
+  assert.equal(sharedDag.ok, true)
+
+  // Too many operations rejected cleanly
+  const tooManyOps = Array.from({ length: MAX_PATCH_OPERATIONS + 1 }, () => ({
+    op: 'node.move',
+    id: 'model',
+    position: { x: 1, y: 2 },
+  }))
+  const opCountRes = compilePatch({
+    format: 'visual-workspace-patch',
+    version: 1,
+    documentId: meta.id,
+    baseFingerprint: fp,
+    operations: tooManyOps,
+  }, meta.id)
+  assert.equal(opCountRes.ok, false)
+  if (!opCountRes.ok) {
+    assert.equal(opCountRes.issues[0].code, 'too_large')
+    assert.equal(opCountRes.issues[0].path, 'operations')
+  }
+
+  // Direct prepareTransaction enforces command-count cap too
+  const txTooMany = await prepareTransaction(
+    { board: seed, metadata: meta, viewport, editorRevision: 'rev-0' },
+    {
+      actor: 'patch',
+      commands: Array.from({ length: MAX_PATCH_OPERATIONS + 1 }, () => ({
+        type: 'moveNodes' as const,
+        moves: [{ id: 'model', position: { x: 1, y: 2 } }],
+      })),
+    },
+  )
+  assert.equal(txTooMany.ok, false)
+  if (!txTooMany.ok) assert.equal(txTooMany.issues[0].code, 'too_large')
 })

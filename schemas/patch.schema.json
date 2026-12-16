@@ -32,6 +32,7 @@
     },
     "operations": {
       "minItems": 1,
+      "maxItems": 10000,
       "type": "array",
       "items": {
         "anyOf": [
@@ -196,6 +197,7 @@
               },
               "moves": {
                 "minItems": 1,
+                "maxItems": 10000,
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -270,6 +272,7 @@
               },
               "ids": {
                 "minItems": 1,
+                "maxItems": 10000,
                 "type": "array",
                 "items": {
                   "type": "string",

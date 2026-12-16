@@ -5,10 +5,12 @@ import {
 } from './domain.ts'
 import { executeCommand } from './commands.ts'
 import {
+  MAX_PATCH_OPERATIONS,
   defaultCommandContext,
   type CommandExecutionContext, type CommandIssue, type CommandResult,
   type DocumentCommand, type InteractionKind,
 } from './command-types.ts'
+import { canonicalDeepEqual } from './transactions.ts'
 
 export type Tool = 'select' | 'pan' | 'connect' | 'draw'
 export type Focus = { kind: 'node' | 'edge'; id: string }
@@ -111,6 +113,16 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
       state.activeInteraction === null ? state : { activeInteraction: null }
     )),
     dispatchCommand: (command, options) => {
+      if (command.type === 'replaceDocument') {
+        return {
+          ok: false,
+          issues: [{
+            code: 'invalid_precondition',
+            path: 'type',
+            message: 'replaceDocument requires prepareTransaction() and commitTransaction() with a recovery backup handler.',
+          }],
+        }
+      }
       let outcome!: CommandResult
       set(state => {
         const current = state.history.present
@@ -128,6 +140,26 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
       return outcome
     },
     dispatchTransaction: (commands, options) => {
+      if (commands.length > MAX_PATCH_OPERATIONS) {
+        return {
+          ok: false,
+          issues: [{
+            code: 'too_large',
+            path: 'commands',
+            message: `Transaction command count (${commands.length}) exceeds maximum allowed (${MAX_PATCH_OPERATIONS})`,
+          }],
+        }
+      }
+      if (commands.some(cmd => cmd.type === 'replaceDocument')) {
+        return {
+          ok: false,
+          issues: [{
+            code: 'invalid_precondition',
+            path: 'commands',
+            message: 'replaceDocument requires prepareTransaction() and commitTransaction() with a recovery backup handler.',
+          }],
+        }
+      }
       let outcome!:
         | { ok: true; nextState: DocumentState; affectedIds: string[]; createdIds: string[] }
         | { ok: false; issues: CommandIssue[] }
@@ -155,16 +187,22 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
           outcome = { ok: false, issues: validated.issues }
           return state
         }
-        const finalState: DocumentState = { board: validated.board, metadata: candidate.metadata }
+        const isNoOp = candidate === current || (
+          canonicalDeepEqual(current.board, validated.board) &&
+          current.metadata.id === candidate.metadata.id &&
+          current.metadata.title === candidate.metadata.title &&
+          current.metadata.createdAt === candidate.metadata.createdAt
+        )
+        const finalState: DocumentState = isNoOp ? current : { board: validated.board, metadata: candidate.metadata }
         outcome = {
           ok: true,
           nextState: finalState,
-          affectedIds: [...affected],
-          createdIds: [...created],
+          affectedIds: isNoOp ? [] : [...affected],
+          createdIds: isNoOp ? [] : [...created],
         }
-        if (finalState === current && !options?.nextViewport) return state
+        if (isNoOp && !options?.nextViewport) return state
         return {
-          history: finalState === current ? state.history : record(state.history, finalState),
+          history: isNoOp ? state.history : record(state.history, finalState),
           editorRevision: nextRevision(),
           ...(options?.nextViewport ? { viewport: options.nextViewport } : {}),
           ...reconcileTransientState(state, current, finalState),
