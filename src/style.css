@@ -501,7 +501,7 @@ summary { cursor: pointer; }
 .entity-box { position: relative; width: 100%; height: 100%; }
 .shape-svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .line-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.entity-box.active { outline: 1.5px solid #7da5d4; outline-offset: 2px; border-radius: 4px; }
+.entity-box.active { outline: 1px solid #7da5d499; outline-offset: 2px; border-radius: 4px; }
 .shape-node .entity-text {
   position: absolute; inset: 0; display: flex; align-items: center; padding: 8px 12px;
   overflow: hidden; overflow-wrap: anywhere; line-height: 1.35;

@@ -58,8 +58,8 @@ const routings: ReadonlyArray<{ value: RoutingKind; label: string }> = [
 ]
 
 const directions: ReadonlyArray<{ value: Directionality; label: string }> = [
-  { value: 'forward', label: 'Forward (source → target)' },
-  { value: 'reverse', label: 'Reverse (source ← target)' },
+  { value: 'forward', label: 'Forward (A → B)' },
+  { value: 'reverse', label: 'Reverse (B → A)' },
   { value: 'bidirectional', label: 'Bidirectional (↔)' },
   { value: 'undirected', label: 'Undirected (—)' },
 ]

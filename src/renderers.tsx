@@ -400,7 +400,10 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
   const { style } = entity
   const { width, height } = size
   const strokeW = style.borderWidth
-  const pad = Math.max(1, strokeW / 2)
+  const focusedOnly = focused && !selected
+  const activeStroke = focusedOnly ? '#7da5d4' : style.borderColor
+  const activeStrokeW = focusedOnly ? strokeW + 0.75 : strokeW
+  const pad = Math.max(1, activeStrokeW / 2)
   const innerW = Math.max(2, width - pad * 2)
   const innerH = Math.max(2, height - pad * 2)
   const dash = strokeDashArray(style.borderPattern)
@@ -408,7 +411,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
   const capRy = Math.min(height * 0.22, 16)
 
   return <div
-    className={`entity-box shape-node ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    className={`entity-box shape-node ${selected ? 'active' : ''} ${focusedOnly ? 'is-focused' : ''} ${dim ? 'dim' : ''}`}
     style={{ width, height }}
   >
     <svg className="shape-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
@@ -420,8 +423,8 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           height={innerH}
           rx={entity.shape === 'rounded-rectangle' ? radius : Math.min(4, radius)}
           fill={style.fill}
-          stroke={style.borderColor}
-          strokeWidth={strokeW}
+          stroke={activeStroke}
+          strokeWidth={activeStrokeW}
           strokeDasharray={dash}
         />
       )}
@@ -432,8 +435,8 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           rx={innerW / 2}
           ry={innerH / 2}
           fill={style.fill}
-          stroke={style.borderColor}
-          strokeWidth={strokeW}
+          stroke={activeStroke}
+          strokeWidth={activeStrokeW}
           strokeDasharray={dash}
         />
       )}
@@ -441,8 +444,8 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
         <polygon
           points={`${width / 2},${pad} ${width - pad},${height / 2} ${width / 2},${height - pad} ${pad},${height / 2}`}
           fill={style.fill}
-          stroke={style.borderColor}
-          strokeWidth={strokeW}
+          stroke={activeStroke}
+          strokeWidth={activeStrokeW}
           strokeDasharray={dash}
           strokeLinejoin="round"
         />
@@ -451,8 +454,8 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
         <path
           d={`M ${pad} ${pad + capRy} L ${pad} ${height - pad - capRy} A ${innerW / 2} ${capRy} 0 0 0 ${width - pad} ${height - pad - capRy} L ${width - pad} ${pad + capRy} Z`}
           fill={style.fill}
-          stroke={style.borderColor}
-          strokeWidth={strokeW}
+          stroke={activeStroke}
+          strokeWidth={activeStrokeW}
           strokeDasharray={dash}
         />
         <ellipse
@@ -461,8 +464,8 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           rx={innerW / 2}
           ry={capRy}
           fill={style.fill}
-          stroke={style.borderColor}
-          strokeWidth={strokeW}
+          stroke={activeStroke}
+          strokeWidth={activeStrokeW}
           strokeDasharray={dash}
         />
       </>}
@@ -556,8 +559,9 @@ export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) 
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
   const dash = strokeDashArray(style.borderPattern)
+  const focusedOnly = focused && !selected
   return <div
-    className={`entity-box container-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
+    className={`entity-box container-entity ${selected ? 'active' : ''} ${focusedOnly ? 'is-focused' : ''} ${dim ? 'dim' : ''}`}
     style={{ width: size.width, height: size.height }}
   >
     <svg className="shape-svg" width={size.width} height={size.height} aria-hidden="true">
@@ -569,8 +573,8 @@ export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) 
         rx={style.cornerRadius}
         fill={style.fill}
         fillOpacity={0.62}
-        stroke={style.borderColor}
-        strokeWidth={style.borderWidth}
+        stroke={focusedOnly ? '#7da5d4' : style.borderColor}
+        strokeWidth={focusedOnly ? style.borderWidth + 0.75 : style.borderWidth}
         strokeDasharray={dash}
       />
     </svg>
