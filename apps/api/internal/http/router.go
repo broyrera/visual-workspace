@@ -20,6 +20,9 @@ func Router(ready func() bool, options Options) http.Handler {
 	})
 	router.Get("/healthz", health.Live)
 	router.Get("/readyz", health.Ready(ready))
+	if options.RemoteMCP != nil {
+		router.Handle("/mcp", options.RemoteMCP)
+	}
 	router.Route("/api/v1", func(r chi.Router) {
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 			sendError(w, 404, "not_found", "The requested endpoint is unavailable.", nil)

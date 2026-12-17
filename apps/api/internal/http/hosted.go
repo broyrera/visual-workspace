@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/broyrera/visual-workspace/apps/api/internal/agent"
 	"github.com/broyrera/visual-workspace/apps/api/internal/auth"
 	"github.com/broyrera/visual-workspace/apps/api/internal/collaboration"
 	"github.com/broyrera/visual-workspace/apps/api/internal/database"
@@ -34,6 +35,8 @@ type Options struct {
 	SecureCookies bool
 	Web           http.Handler
 	Collaboration *collaboration.Hub
+	Agents        *agent.Service
+	RemoteMCP     http.Handler
 }
 
 type api struct{ Options }
@@ -46,6 +49,14 @@ func (a api) mount(r chi.Router) {
 		r.Get("/collaboration", a.connectCollaboration)
 	}
 	r.Post("/invitations/accept", a.require(200, a.acceptInvite))
+	if a.Agents != nil {
+		r.Get("/agent-credentials", a.require(200, func(_ http.ResponseWriter, r *http.Request, actor user.User) (any, error) {
+			return a.Agents.List(r.Context(), actor.ID, pgtype.UUID{})
+		}))
+		r.Delete("/agent-credentials/{credentialId}", a.resource("credentialId", 200, func(_ http.ResponseWriter, r *http.Request, actor, id pgtype.UUID) (any, error) {
+			return map[string]bool{"revoked": true}, a.Agents.Revoke(r.Context(), actor, id)
+		}))
+	}
 	rate := &authLimits{windows: make(map[string]authWindow), hashing: make(chan struct{}, 4)}
 	r.With(rate.limit).Post("/auth/register", a.credentials(true))
 	r.With(rate.limit).Post("/auth/login", a.credentials(false))
@@ -70,6 +81,9 @@ func (a api) mount(r chi.Router) {
 	}))
 	r.Route("/workspaces/{workspaceId}", func(r chi.Router) {
 		a.sharingRoutes(r)
+		if a.Agents != nil {
+			a.agentRoutes(r)
+		}
 		r.Get("/", a.resource("workspaceId", 200, func(_ http.ResponseWriter, r *http.Request, actor, id pgtype.UUID) (any, error) {
 			return a.Workspaces.Read(r.Context(), id, actor)
 		}))
@@ -300,7 +314,7 @@ func decode(w http.ResponseWriter, r *http.Request, value any, limit int64) erro
 		return database.ErrInvalid
 	}
 	// Leave room for the worker envelope around document and patch payloads.
-	if tooDeep(body, 90) {
+	if engine.JSONTooDeep(body, 90) {
 		return database.ErrInvalid
 	}
 	strict := json.NewDecoder(bytes.NewReader(body))
@@ -309,36 +323,6 @@ func decode(w http.ResponseWriter, r *http.Request, value any, limit int64) erro
 		return database.ErrInvalid
 	}
 	return nil
-}
-
-// Decode has already verified the JSON syntax. Ignore brackets inside strings.
-func tooDeep(body []byte, limit int) bool {
-	depth := 0
-	inString := false
-	for i := 0; i < len(body); i++ {
-		ch := body[i]
-		if inString {
-			switch ch {
-			case '\\':
-				i++
-			case '"':
-				inString = false
-			}
-			continue
-		}
-		switch ch {
-		case '"':
-			inString = true
-		case '{', '[':
-			depth++
-			if depth > limit {
-				return true
-			}
-		case '}', ']':
-			depth--
-		}
-	}
-	return false
 }
 
 func respond(w http.ResponseWriter, status int, data any) {

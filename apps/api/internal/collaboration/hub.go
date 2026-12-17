@@ -196,7 +196,7 @@ func (h *Hub) Publish(commit document.Commit) {
 			continue
 		}
 		if h.send(c, event{Type: "document.committed", DocumentID: commit.DocumentID.String(),
-			Revision: strconv.FormatInt(commit.Revision, 10), MutationID: commit.MutationID, ActorID: commit.ActorID.String()}) &&
+			Revision: strconv.FormatInt(commit.Revision, 10), MutationID: commit.MutationID, ActorID: commit.ActorID.String(), AgentID: commit.AgentID.String(), AgentName: commit.AgentName}) &&
 			commit.Revision > c.lastRevision {
 			c.lastRevision = commit.Revision
 		}

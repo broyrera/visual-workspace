@@ -52,6 +52,6 @@ func Ready(ctx context.Context, pool *pgxpool.Pool) bool {
         to_regclass('users') IS NOT NULL AND to_regclass('sessions') IS NOT NULL AND
         to_regclass('workspaces') IS NOT NULL AND to_regclass('workspace_members') IS NOT NULL AND
         to_regclass('documents') IS NOT NULL AND to_regclass('document_mutations') IS NOT NULL AND
-        to_regclass('document_recovery') IS NOT NULL AND to_regclass('workspace_invitations') IS NOT NULL`).Scan(&ready)
+        to_regclass('document_recovery') IS NOT NULL AND to_regclass('workspace_invitations') IS NOT NULL AND to_regclass('agent_credentials') IS NOT NULL`).Scan(&ready)
 	return err == nil && ready
 }

@@ -36,6 +36,8 @@ type event struct {
 	Revision     string `json:"revision,omitempty"`
 	MutationID   string `json:"mutationId,omitempty"`
 	ActorID      string `json:"actorId,omitempty"`
+	AgentID      string `json:"agentId,omitempty"`
+	AgentName    string `json:"agentName,omitempty"`
 	Role         string `json:"role,omitempty"`
 	Archived     bool   `json:"archived,omitempty"`
 	Shared       bool   `json:"shared,omitempty"`

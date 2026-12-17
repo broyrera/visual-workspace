@@ -63,12 +63,14 @@ func (q *Queries) CommitDocument(ctx context.Context, arg CommitDocumentParams) 
 const findMutation = `-- name: FindMutation :one
 SELECT request_digest, result FROM document_mutations
 WHERE document_id = $1 AND actor_id = $2 AND client_mutation_id = $3
+AND agent_credential_id IS NOT DISTINCT FROM $4::uuid
 `
 
 type FindMutationParams struct {
-	DocumentID       pgtype.UUID
-	ActorID          pgtype.UUID
-	ClientMutationID string
+	DocumentID        pgtype.UUID
+	ActorID           pgtype.UUID
+	ClientMutationID  string
+	AgentCredentialID pgtype.UUID
 }
 
 type FindMutationRow struct {
@@ -77,7 +79,12 @@ type FindMutationRow struct {
 }
 
 func (q *Queries) FindMutation(ctx context.Context, arg FindMutationParams) (FindMutationRow, error) {
-	row := q.db.QueryRow(ctx, findMutation, arg.DocumentID, arg.ActorID, arg.ClientMutationID)
+	row := q.db.QueryRow(ctx, findMutation,
+		arg.DocumentID,
+		arg.ActorID,
+		arg.ClientMutationID,
+		arg.AgentCredentialID,
+	)
 	var i FindMutationRow
 	err := row.Scan(&i.RequestDigest, &i.Result)
 	return i, err
@@ -132,8 +139,8 @@ func (q *Queries) InsertDocument(ctx context.Context, arg InsertDocumentParams) 
 
 const insertMutation = `-- name: InsertMutation :exec
 INSERT INTO document_mutations
-    (document_id, actor_id, client_mutation_id, request_digest, base_revision, committed_revision, result)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+    (document_id, actor_id, client_mutation_id, request_digest, base_revision, committed_revision, result, agent_credential_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type InsertMutationParams struct {
@@ -144,6 +151,7 @@ type InsertMutationParams struct {
 	BaseRevision      int64
 	CommittedRevision int64
 	Result            []byte
+	AgentCredentialID pgtype.UUID
 }
 
 func (q *Queries) InsertMutation(ctx context.Context, arg InsertMutationParams) error {
@@ -155,22 +163,24 @@ func (q *Queries) InsertMutation(ctx context.Context, arg InsertMutationParams) 
 		arg.BaseRevision,
 		arg.CommittedRevision,
 		arg.Result,
+		arg.AgentCredentialID,
 	)
 	return err
 }
 
 const insertRecovery = `-- name: InsertRecovery :exec
-INSERT INTO document_recovery (document_id, revision, board_snapshot, metadata, reason, created_by)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO document_recovery (document_id, revision, board_snapshot, metadata, reason, created_by, agent_credential_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertRecoveryParams struct {
-	DocumentID    pgtype.UUID
-	Revision      int64
-	BoardSnapshot []byte
-	Metadata      []byte
-	Reason        string
-	CreatedBy     pgtype.UUID
+	DocumentID        pgtype.UUID
+	Revision          int64
+	BoardSnapshot     []byte
+	Metadata          []byte
+	Reason            string
+	CreatedBy         pgtype.UUID
+	AgentCredentialID pgtype.UUID
 }
 
 func (q *Queries) InsertRecovery(ctx context.Context, arg InsertRecoveryParams) error {
@@ -181,6 +191,7 @@ func (q *Queries) InsertRecovery(ctx context.Context, arg InsertRecoveryParams) 
 		arg.Metadata,
 		arg.Reason,
 		arg.CreatedBy,
+		arg.AgentCredentialID,
 	)
 	return err
 }
@@ -234,6 +245,15 @@ func (q *Queries) ListDocuments(ctx context.Context, arg ListDocumentsParams) ([
 	return items, nil
 }
 
+const lockAgentCreate = `-- name: LockAgentCreate :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 760))
+`
+
+func (q *Queries) LockAgentCreate(ctx context.Context, documentID string) error {
+	_, err := q.db.Exec(ctx, lockAgentCreate, documentID)
+	return err
+}
+
 const lockDocument = `-- name: LockDocument :one
 SELECT id, workspace_id, title, board_snapshot, board_schema_version, fingerprint, revision, created_by, updated_by, created_at, updated_at, archived_at FROM documents WHERE id = $1 FOR UPDATE
 `
@@ -263,11 +283,13 @@ SELECT d.id, d.workspace_id, d.title, d.board_snapshot, d.board_schema_version, 
 JOIN workspaces w ON w.id = d.workspace_id
 JOIN workspace_members m ON m.workspace_id = w.id
 WHERE d.id = $1 AND m.user_id = $2 AND w.deleted_at IS NULL
+AND ($3::uuid IS NULL OR d.workspace_id = $3::uuid)
 `
 
 type ReadDocumentParams struct {
-	ID     pgtype.UUID
-	UserID pgtype.UUID
+	ID              pgtype.UUID
+	UserID          pgtype.UUID
+	WorkspaceFilter pgtype.UUID
 }
 
 type ReadDocumentRow struct {
@@ -276,7 +298,7 @@ type ReadDocumentRow struct {
 }
 
 func (q *Queries) ReadDocument(ctx context.Context, arg ReadDocumentParams) (ReadDocumentRow, error) {
-	row := q.db.QueryRow(ctx, readDocument, arg.ID, arg.UserID)
+	row := q.db.QueryRow(ctx, readDocument, arg.ID, arg.UserID, arg.WorkspaceFilter)
 	var i ReadDocumentRow
 	err := row.Scan(
 		&i.Document.ID,

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import {
   MAX_DOCUMENT_BYTES, MAX_PATCH_OPERATIONS, analyzeBoardVisualQuality, compileExchange, computeBoardFingerprint,
   computeCompositionLayout, computeHierarchyLayout, evaluatePatchTransaction, evaluateTransaction,
-  exportContext, prepareImport, validateBoard, type CommandExecutionContext, type DocumentCommand,
+  exportContext, prepareImport, semanticCapabilities, validateBoard, type CommandExecutionContext, type DocumentCommand,
   type DocumentState, type TransactionCandidate,
 } from '@visual-workspace/document-engine'
 import { createNodeElkLayoutProvider, createNodeElkRunner } from '@visual-workspace/document-engine/layout/elk-node'
@@ -70,6 +70,19 @@ function checkedCandidate(
 
 export async function handle(request: Request): Promise<unknown> {
   if (request.operation === 'handshake') return { build: WORKER_BUILD, boardSchemaVersions: [4], operations }
+  if (request.operation === 'capabilities') return {
+    documentSchemaVersion: 4,
+    semanticTypes: semanticCapabilities(),
+    exchangeFormats: {
+      fullDocument: { format: 'visual-workspace-document', versions: [1] },
+      compactExchange: { format: 'visual-workspace', versions: [1, 2, 3] },
+      patch: { format: 'visual-workspace-patch', versions: [1, 2] },
+      context: { format: 'visual-workspace-context', versions: [1, 2] },
+    },
+    layoutAlgorithms: ['mindmap', 'composition'],
+    compositionModes: ['free', 'hierarchy', 'layered', 'grid', 'linear-horizontal', 'linear-vertical'],
+    visualInspection: { structuredDiagnostics: true, rendering: 'unsupported_rendering' },
+  }
   if (request.operation === 'validate_document') return { board: checkedBoard(request.board, true) }
 
   const metadata = request.snapshot.metadata

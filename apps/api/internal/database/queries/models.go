@@ -8,6 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AgentCredential struct {
+	ID          pgtype.UUID
+	OwnerUserID pgtype.UUID
+	DisplayName string
+	TokenHash   []byte
+	WorkspaceID pgtype.UUID
+	DocumentID  pgtype.UUID
+	Permission  string
+	ExpiresAt   pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	LastUsedAt  pgtype.Timestamptz
+}
+
 type Document struct {
 	ID                 pgtype.UUID
 	WorkspaceID        pgtype.UUID
@@ -33,17 +47,19 @@ type DocumentMutation struct {
 	CommittedRevision int64
 	Result            []byte
 	CreatedAt         pgtype.Timestamptz
+	AgentCredentialID pgtype.UUID
 }
 
 type DocumentRecovery struct {
-	ID            pgtype.UUID
-	DocumentID    pgtype.UUID
-	Revision      int64
-	BoardSnapshot []byte
-	Metadata      []byte
-	Reason        string
-	CreatedBy     pgtype.UUID
-	CreatedAt     pgtype.Timestamptz
+	ID                pgtype.UUID
+	DocumentID        pgtype.UUID
+	Revision          int64
+	BoardSnapshot     []byte
+	Metadata          []byte
+	Reason            string
+	CreatedBy         pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+	AgentCredentialID pgtype.UUID
 }
 
 type Session struct {

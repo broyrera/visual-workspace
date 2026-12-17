@@ -12,6 +12,7 @@ import (
 	"time"
 
 	schema "github.com/broyrera/visual-workspace/apps/api/database"
+	"github.com/broyrera/visual-workspace/apps/api/internal/agent"
 	"github.com/broyrera/visual-workspace/apps/api/internal/auth"
 	"github.com/broyrera/visual-workspace/apps/api/internal/collaboration"
 	"github.com/broyrera/visual-workspace/apps/api/internal/config"
@@ -19,6 +20,7 @@ import (
 	"github.com/broyrera/visual-workspace/apps/api/internal/document"
 	"github.com/broyrera/visual-workspace/apps/api/internal/engine"
 	httpapi "github.com/broyrera/visual-workspace/apps/api/internal/http"
+	"github.com/broyrera/visual-workspace/apps/api/internal/remotemcp"
 	"github.com/broyrera/visual-workspace/apps/api/internal/workspace"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -64,6 +66,8 @@ func run() error {
 		options.Auth.SessionRevoked = options.Collaboration.SessionRevoked
 		options.Workspaces = workspace.Service{Pool: pool, AccessChanged: options.Collaboration.WorkspaceChanged}
 		options.Documents = document.Service{Pool: pool, Engine: client, Committed: options.Collaboration.Publish}
+		options.Agents = &agent.Service{Pool: pool}
+		options.RemoteMCP = remotemcp.Handler(*options.Agents, options.Workspaces, options.Documents, cfg.Origin)
 		ready = func() bool {
 			check, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()

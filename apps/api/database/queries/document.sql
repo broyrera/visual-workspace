@@ -10,7 +10,8 @@ ORDER BY d.updated_at DESC, d.id;
 SELECT sqlc.embed(d), m.role FROM documents d
 JOIN workspaces w ON w.id = d.workspace_id
 JOIN workspace_members m ON m.workspace_id = w.id
-WHERE d.id = $1 AND m.user_id = $2 AND w.deleted_at IS NULL;
+WHERE d.id = $1 AND m.user_id = $2 AND w.deleted_at IS NULL
+AND (sqlc.narg(workspace_filter)::uuid IS NULL OR d.workspace_id = sqlc.narg(workspace_filter)::uuid);
 
 -- name: LockDocument :one
 SELECT * FROM documents WHERE id = $1 FOR UPDATE;
@@ -29,13 +30,18 @@ RETURNING *;
 
 -- name: FindMutation :one
 SELECT request_digest, result FROM document_mutations
-WHERE document_id = $1 AND actor_id = $2 AND client_mutation_id = $3;
+WHERE document_id = $1 AND actor_id = $2 AND client_mutation_id = $3
+AND agent_credential_id IS NOT DISTINCT FROM sqlc.narg(agent_credential_id)::uuid;
 
 -- name: InsertMutation :exec
 INSERT INTO document_mutations
-    (document_id, actor_id, client_mutation_id, request_digest, base_revision, committed_revision, result)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+    (document_id, actor_id, client_mutation_id, request_digest, base_revision, committed_revision, result, agent_credential_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: InsertRecovery :exec
-INSERT INTO document_recovery (document_id, revision, board_snapshot, metadata, reason, created_by)
-VALUES ($1, $2, $3, $4, $5, $6);
+INSERT INTO document_recovery (document_id, revision, board_snapshot, metadata, reason, created_by, agent_credential_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+
+-- name: LockAgentCreate :exec
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(document_id)::text, 760));

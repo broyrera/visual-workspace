@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/broyrera/visual-workspace/apps/api/internal/agent"
 	"github.com/broyrera/visual-workspace/apps/api/internal/database"
 	"github.com/broyrera/visual-workspace/apps/api/internal/database/queries"
 	"github.com/broyrera/visual-workspace/apps/api/internal/engine"
@@ -36,6 +37,8 @@ type Commit struct {
 	ActorID    pgtype.UUID
 	Revision   int64
 	MutationID string
+	AgentID    pgtype.UUID
+	AgentName  string
 }
 
 var (
@@ -82,22 +85,26 @@ type Mutation struct {
 	Commands           json.RawMessage `json:"commands,omitempty"`
 	Patch              json.RawMessage `json:"patch,omitempty"`
 	Exchange           json.RawMessage `json:"exchange,omitempty"`
+	Layout             json.RawMessage `json:"layout,omitempty"`
+	ImportMode         string          `json:"importMode,omitempty"`
 	Title              string          `json:"title,omitempty"`
 }
 type candidate struct {
 	Snapshot
-	Fingerprint    string   `json:"fingerprint"`
-	RequiresBackup bool     `json:"requiresBackup"`
-	IsNoOp         bool     `json:"isNoOp"`
-	Warnings       []string `json:"warnings"`
-	Diff           struct {
-		Destructive []json.RawMessage `json:"destructiveOperations"`
-	} `json:"diff"`
+	Fingerprint    string          `json:"fingerprint"`
+	RequiresBackup bool            `json:"requiresBackup"`
+	IsNoOp         bool            `json:"isNoOp"`
+	Warnings       []string        `json:"warnings"`
+	Diff           json.RawMessage `json:"diff"`
+	AffectedIDs    []string        `json:"affectedIds"`
+	CreatedIDs     []string        `json:"createdIds"`
 }
 type MutationResult struct {
-	Document Document `json:"document"`
-	IsNoOp   bool     `json:"isNoOp"`
-	Warnings []string `json:"warnings"`
+	Document    Document `json:"document"`
+	IsNoOp      bool     `json:"isNoOp"`
+	Warnings    []string `json:"warnings"`
+	AffectedIDs []string `json:"affectedIds,omitempty"`
+	CreatedIDs  []string `json:"createdIds,omitempty"`
 }
 
 var emptyBoard = json.RawMessage(`{"version":4,"entities":[],"connections":[],"collapsed":[],"openNotes":[]}`)
@@ -130,7 +137,11 @@ func (s Service) List(ctx context.Context, id, actor pgtype.UUID, search string)
 }
 
 func (s Service) Read(ctx context.Context, id, actor pgtype.UUID) (Document, error) {
-	row, err := queries.New(s.Pool).ReadDocument(ctx, queries.ReadDocumentParams{ID: id, UserID: actor})
+	return s.read(ctx, id, actor, pgtype.UUID{})
+}
+
+func (s Service) read(ctx context.Context, id, actor, workspaceID pgtype.UUID) (Document, error) {
+	row, err := queries.New(s.Pool).ReadDocument(ctx, queries.ReadDocumentParams{ID: id, UserID: actor, WorkspaceFilter: workspaceID})
 	if err != nil {
 		return Document{}, database.NotFound(err)
 	}
@@ -170,7 +181,7 @@ func (s Service) validate(ctx context.Context, doc Document) (candidate, error) 
 }
 
 func (s Service) Create(ctx context.Context, workspaceID, actor pgtype.UUID, title string, exchange json.RawMessage) (Document, error) {
-	return s.create(ctx, workspaceID, actor, title, emptyBoard, exchange)
+	return s.create(ctx, workspaceID, actor, title, emptyBoard, exchange, nil, "")
 }
 
 func (s Service) Duplicate(ctx context.Context, id, actor pgtype.UUID, title string) (Document, error) {
@@ -182,10 +193,10 @@ func (s Service) Duplicate(ctx context.Context, id, actor pgtype.UUID, title str
 		runes := []rune(doc.Metadata.Title)
 		title = string(runes[:min(len(runes), 193)]) + " (copy)"
 	}
-	return s.create(ctx, doc.WorkspaceID, actor, title, doc.Board, nil)
+	return s.create(ctx, doc.WorkspaceID, actor, title, doc.Board, nil, nil, "")
 }
 
-func (s Service) create(ctx context.Context, workspaceID, actor pgtype.UUID, title string, board, exchange json.RawMessage) (result Document, err error) {
+func (s Service) create(ctx context.Context, workspaceID, actor pgtype.UUID, title string, board, exchange json.RawMessage, credential *agent.Credential, mutationID string) (result Document, err error) {
 	q := queries.New(s.Pool)
 	access, err := workspace.Check(ctx, q, workspaceID, actor)
 	if err != nil {
@@ -203,12 +214,32 @@ func (s Service) create(ctx context.Context, workspaceID, actor pgtype.UUID, tit
 	if !validTitle(title) {
 		return result, database.ErrInvalid
 	}
+	var key queries.FindMutationParams
+	var digest [32]byte
+	seedActor := actor
+	if credential != nil {
+		if err := credential.Authorize(ctx, q, workspaceID, pgtype.UUID{}, true, false); err != nil {
+			return result, err
+		}
+		seedActor = credential.ID
+		id = agentDocumentID(workspaceID, seedActor, mutationID)
+		key = queries.FindMutationParams{DocumentID: id, ActorID: actor, ClientMutationID: mutationID, AgentCredentialID: seedActor}
+		data, err := json.Marshal(Mutation{Title: title, Exchange: exchange})
+		if err != nil {
+			return result, database.ErrInvalid
+		}
+		digest = sha256.Sum256(append([]byte("create:"), data...))
+		prior, found, err := creationReceipt(ctx, q, key, digest[:], access.Role)
+		if found || err != nil {
+			return prior, err
+		}
+	}
 	base := Document{ID: id, WorkspaceID: workspaceID, Revision: "0", Snapshot: Snapshot{
 		Board: board, Metadata: Metadata{id.String(), title, now, now},
 	}}
 	var next candidate
 	if exchange != nil {
-		if err := s.evaluate(ctx, base, actor, "compile_exchange", map[string]any{"mode": "replace", "exchange": exchange}, "create", now, &next); err != nil {
+		if err := s.evaluate(ctx, base, seedActor, "compile_exchange", map[string]any{"mode": "replace", "exchange": exchange}, "create", now, &next); err != nil {
 			return result, err
 		}
 	} else {
@@ -225,6 +256,19 @@ func (s Service) create(ctx context.Context, workspaceID, actor pgtype.UUID, tit
 		if err != nil {
 			return err
 		}
+		if credential != nil {
+			if err := credential.Authorize(ctx, q, workspaceID, pgtype.UUID{}, true, true); err != nil {
+				return err
+			}
+			if err := q.LockAgentCreate(ctx, id.String()); err != nil {
+				return err
+			}
+			prior, found, err := creationReceipt(ctx, q, key, digest[:], current.Role)
+			if found || err != nil {
+				result = prior
+				return err
+			}
+		}
 		row, err := q.InsertDocument(ctx, queries.InsertDocumentParams{
 			ID: id, WorkspaceID: workspaceID, Title: next.Metadata.Title, BoardSnapshot: next.Board,
 			BoardSchemaVersion: 4, Fingerprint: next.Fingerprint, CreatedBy: actor, CreatedAt: pgTime(now),
@@ -233,7 +277,17 @@ func (s Service) create(ctx context.Context, workspaceID, actor pgtype.UUID, tit
 			return err
 		}
 		result = present(row, current.Role)
-		return nil
+		if credential == nil {
+			return nil
+		}
+		raw, err := json.Marshal(MutationResult{Document: result, Warnings: next.Warnings, AffectedIDs: next.AffectedIDs, CreatedIDs: next.CreatedIDs})
+		if err != nil {
+			return err
+		}
+		return q.InsertMutation(ctx, queries.InsertMutationParams{
+			DocumentID: id, ActorID: actor, AgentCredentialID: credential.ID, ClientMutationID: mutationID,
+			RequestDigest: digest[:], BaseRevision: 0, CommittedRevision: 0, Result: raw,
+		})
 	})
 	return result, err
 }
@@ -247,7 +301,15 @@ func (s Service) evaluate(ctx context.Context, doc Document, actor pgtype.UUID, 
 
 func mutationOperation(kind string, m Mutation) (string, map[string]any, error) {
 	invalid := func() (string, map[string]any, error) { return "", nil, database.ErrInvalid }
+	if (m.Layout != nil && kind != "layout") || (m.ImportMode != "" && kind != "import") {
+		return invalid()
+	}
 	switch kind {
+	case "layout":
+		if m.Layout == nil || m.Commands != nil || m.Patch != nil || m.Exchange != nil || m.Title != "" {
+			return invalid()
+		}
+		return "layout", map[string]any{"layout": m.Layout}, nil
 	case "mutations":
 		if m.Exchange != nil || m.Title != "" || (m.Commands == nil) == (m.Patch == nil) {
 			return invalid()
@@ -276,7 +338,14 @@ func mutationOperation(kind string, m Mutation) (string, map[string]any, error) 
 		if m.Exchange == nil || m.Commands != nil || m.Patch != nil || m.Title != "" {
 			return invalid()
 		}
-		return "compile_exchange", map[string]any{"mode": "replace", "exchange": m.Exchange}, nil
+		mode := m.ImportMode
+		if mode == "" {
+			mode = "replace"
+		}
+		if mode != "append" && mode != "replace" {
+			return invalid()
+		}
+		return "compile_exchange", map[string]any{"mode": mode, "exchange": m.Exchange}, nil
 	case "archive", "restore":
 		if m.Commands != nil || m.Patch != nil || m.Exchange != nil || m.Title != "" {
 			return invalid()
@@ -306,17 +375,28 @@ func loadReceipt(ctx context.Context, q *queries.Queries, key queries.FindMutati
 	return json.Marshal(result)
 }
 
-func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string, m Mutation) (result json.RawMessage, err error) {
-	baseRevision, err := strconv.ParseInt(m.ExpectedRevision, 10, 64)
-	if err != nil || baseRevision < 0 || strconv.FormatInt(baseRevision, 10) != m.ExpectedRevision ||
-		len(m.ClientMutationID) == 0 || len(m.ClientMutationID) > 128 || strings.ContainsRune(m.ClientMutationID, 0) {
+func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string, m Mutation) (json.RawMessage, error) {
+	return s.mutate(ctx, id, actor, kind, m, nil)
+}
+
+func (s Service) mutate(ctx context.Context, id, actor pgtype.UUID, kind string, m Mutation, credential *agent.Credential) (result json.RawMessage, err error) {
+	baseRevision, err := parseRevision(m.ExpectedRevision)
+	if err != nil || !validMutationID(m.ClientMutationID) {
 		return nil, database.ErrInvalid
 	}
 	operation, fields, err := mutationOperation(kind, m)
 	if err != nil {
 		return nil, err
 	}
-	base, err := s.Read(ctx, id, actor)
+	q := queries.New(s.Pool)
+	var scope pgtype.UUID
+	if credential != nil {
+		scope = credential.WorkspaceID
+		if err := credential.Authorize(ctx, q, scope, id, true, false); err != nil {
+			return nil, err
+		}
+	}
+	base, err := s.read(ctx, id, actor, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +409,11 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 	}
 	digest := sha256.Sum256(append([]byte(kind+":"), request...))
 	key := queries.FindMutationParams{DocumentID: id, ActorID: actor, ClientMutationID: m.ClientMutationID}
-	q := queries.New(s.Pool)
+	seedActor := actor
+	if credential != nil {
+		seedActor = credential.ID
+		key.AgentCredentialID = credential.ID
+	}
 	if saved, err := loadReceipt(ctx, q, key, digest[:], base.Role); saved != nil || err != nil {
 		return saved, err
 	}
@@ -361,7 +445,14 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 			archived = pgtype.Timestamptz{}
 		}
 	default:
-		if err := s.evaluate(ctx, base, actor, operation, fields, m.ClientMutationID, now, &next); err != nil {
+		if operation == "layout" {
+			commands, err := s.layoutCommands(ctx, base, fields["layout"])
+			if err != nil {
+				return nil, err
+			}
+			operation, fields = "evaluate_commands", map[string]any{"commands": commands}
+		}
+		if err := s.evaluate(ctx, base, seedActor, operation, fields, m.ClientMutationID, now, &next); err != nil {
 			return nil, err
 		}
 		// Replacement evaluation includes its new timestamp. Equal content and title still constitute a server no-op.
@@ -372,8 +463,11 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 	if !validTitle(next.Metadata.Title) {
 		return nil, database.ErrInvalid
 	}
-	destructive := len(next.Diff.Destructive) > 0
-	if !next.IsNoOp && destructive && !m.ConfirmDestructive {
+	destructive, err := needsConfirmation(next)
+	if err != nil {
+		return nil, err
+	}
+	if destructive && !m.ConfirmDestructive {
 		return nil, ErrConfirmation
 	}
 
@@ -382,6 +476,11 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 		access, err := workspace.LockWrite(ctx, q, base.WorkspaceID, actor)
 		if err != nil {
 			return err
+		}
+		if credential != nil {
+			if err := credential.Authorize(ctx, q, base.WorkspaceID, id, true, true); err != nil {
+				return err
+			}
 		}
 		row, err := q.LockDocument(ctx, id)
 		if err != nil {
@@ -400,7 +499,7 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 					return err
 				}
 				if err := q.InsertRecovery(ctx, queries.InsertRecoveryParams{
-					DocumentID: id, Revision: row.Revision, BoardSnapshot: row.BoardSnapshot, Metadata: metadata, Reason: kind, CreatedBy: actor,
+					DocumentID: id, Revision: row.Revision, BoardSnapshot: row.BoardSnapshot, Metadata: metadata, Reason: kind, CreatedBy: actor, AgentCredentialID: key.AgentCredentialID,
 				}); err != nil {
 					return err
 				}
@@ -416,17 +515,22 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 		if !next.IsNoOp {
 			committedRevision = row.Revision
 		}
-		result, err = json.Marshal(MutationResult{Document: present(row, access.Role), IsNoOp: next.IsNoOp, Warnings: next.Warnings})
+		result, err = json.Marshal(MutationResult{Document: present(row, access.Role), IsNoOp: next.IsNoOp, Warnings: next.Warnings,
+			AffectedIDs: next.AffectedIDs, CreatedIDs: next.CreatedIDs})
 		if err != nil {
 			return err
 		}
 		return q.InsertMutation(ctx, queries.InsertMutationParams{
-			DocumentID: id, ActorID: actor, ClientMutationID: m.ClientMutationID, RequestDigest: digest[:],
+			DocumentID: id, ActorID: actor, ClientMutationID: m.ClientMutationID, RequestDigest: digest[:], AgentCredentialID: key.AgentCredentialID,
 			BaseRevision: baseRevision, CommittedRevision: row.Revision, Result: result,
 		})
 	})
 	if err == nil && committedRevision > 0 && s.Committed != nil {
-		s.Committed(Commit{DocumentID: id, ActorID: actor, Revision: committedRevision, MutationID: m.ClientMutationID})
+		event := Commit{DocumentID: id, ActorID: actor, Revision: committedRevision, MutationID: m.ClientMutationID}
+		if credential != nil {
+			event.AgentID, event.AgentName = credential.ID, credential.DisplayName
+		}
+		s.Committed(event)
 	}
 	return result, err
 }
