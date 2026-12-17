@@ -9,6 +9,7 @@ import {
   type Account, type DocumentSummary, type HostedDocument, type HostedWorkspace, type MutationResult,
 } from './api'
 import { cacheDocument, documentScope, getCachedDocument, getDrafts, type Draft } from './cache'
+import { AcceptInvite, ShareDialog } from './sharing'
 import './style.css'
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed.'
@@ -33,13 +34,14 @@ export function HostedShell() {
     <p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry</button> <a href="/">Open local board</a>
   </section></main>
   if (account === undefined) return <main className="loading">Checking your session…</main>
-  if (!account) return <Authentication onSignedIn={setAccount} />
+  if (!account) return <Authentication onSignedIn={setAccount} invitation={location.pathname === '/invite'} />
+  if (location.pathname === '/invite') return <AcceptInvite account={account} signedOut={() => setAccount(null)} />
   if (location.pathname === '/account') return <AccountSettings account={account} />
   const documentId = location.pathname.match(/^\/documents\/([a-f0-9-]+)\/?$/i)?.[1]
   return documentId ? <HostedBoard account={account} id={documentId} /> : <Dashboard account={account} />
 }
 
-function Authentication({ onSignedIn }: { onSignedIn: (account: Account) => void }) {
+function Authentication({ onSignedIn, invitation }: { onSignedIn: (account: Account) => void; invitation: boolean }) {
   const [register, setRegister] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -57,6 +59,7 @@ function Authentication({ onSignedIn }: { onSignedIn: (account: Account) => void
   return <main className="hosted-auth"><section>
     <span className="hosted-brand"><LayoutGrid size={19} /> Visual Workspace</span>
     <h1>{register ? 'Create your account' : 'Sign in to your workspace'}</h1>
+    {invitation && <p>Sign in or create an account to accept your workspace invitation.</p>}
     <form onSubmit={event => void submit(event)}>
       {register && <label>Display name<input name="displayName" autoComplete="name" required maxLength={120} /></label>}
       <label>Email<input type="email" name="email" autoComplete="email" required maxLength={254} /></label>
@@ -125,6 +128,7 @@ type LibraryDialog = { kind: 'workspace'; workspace?: HostedWorkspace } |
   { kind: 'delete'; workspace: HostedWorkspace }
 
 function Dashboard({ account }: { account: Account }) {
+  const [sharing, setSharing] = useState(false)
   const [workspaces, setWorkspaces] = useState<HostedWorkspace[]>([])
   const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('workspace') ?? '')
   const [docs, setDocs] = useState<{ workspaceId: string; items: DocumentSummary[] }>()
@@ -244,11 +248,14 @@ function Dashboard({ account }: { account: Account }) {
     </aside>
     <section className="hosted-library" aria-label="Document library">
       <header>
-        <div><h1>{current?.name ?? 'Workspaces'}</h1>{current?.description && <p>{current.description}</p>}</div>
-        {current?.role === 'owner' && <div className="hosted-actions">
+        <div><h1>{current?.name ?? 'Workspaces'}</h1>{current?.shared && <span className="workspace-shared">Shared workspace</span>}{current?.description && <p>{current.description}</p>}</div>
+        {current && <div className="hosted-actions">
+          <button type="button" disabled={busy} onClick={() => setSharing(true)}>Share</button>
+          {current.role === 'owner' && <>
           <button type="button" disabled={busy} onClick={() => openDialog({ kind: 'workspace', workspace: current })}>Edit workspace</button>
           {!current.personal && <button type="button" disabled={busy}
             onClick={() => openDialog({ kind: 'delete', workspace: current })}>Delete workspace</button>}
+          </>}
         </div>}
       </header>
       {error && <p className="hosted-error" role="alert">{error}</p>}
@@ -307,6 +314,8 @@ function Dashboard({ account }: { account: Account }) {
           </li>)}</ul>}
       </>}
     </section>
+    {sharing && current && <ShareDialog workspaceId={current.id} accountId={account.id}
+      close={() => setSharing(false)} changed={() => refresh(value => value + 1)} />}
     {dialog && <Dialog close={() => { if (!busy) setDialog(undefined) }} title={
       dialog.kind === 'workspace' ? dialog.workspace ? 'Edit workspace' : 'Create workspace' :
         dialog.kind === 'delete' ? 'Delete workspace' : dialog.kind === 'rename' ? 'Rename document' : 'New document'

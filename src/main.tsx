@@ -13,5 +13,5 @@ import '@xyflow/react/dist/style.css'
 import './style.css'
 
 const path = location.pathname
-const hosted = path === '/hosted' || path === '/account' || path.startsWith('/documents/')
+const hosted = path === '/hosted' || path === '/account' || path === '/invite' || path.startsWith('/documents/')
 createRoot(document.getElementById('root')!).render(hosted ? <HostedShell /> : <Workspace />)

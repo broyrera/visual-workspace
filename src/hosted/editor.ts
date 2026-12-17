@@ -3,10 +3,11 @@ import { sha256SyncHex } from '../crypto-compat'
 import type { Viewport } from '../domain'
 import { createEditor } from '../editor-state'
 import { ApiError, api, documentPath, type HostedDocument, type MutationResult } from './api'
-import { cacheDocument, clearDraft, documentScope, saveDraft, type Draft } from './cache'
+import { cacheDocument, clearDraft, documentScope, forgetCachedDocument, saveDraft, type Draft } from './cache'
+import { createCollaboration } from './collaboration'
 
 export type HostedStatus = 'Saving…' | 'Saved to workspace' | 'Offline · draft pending' |
-  'Conflict · draft pending' | 'Save paused · draft pending' | 'Draft storage unavailable' | 'Read only'
+  'Conflict · draft pending' | 'Save paused · draft pending' | 'Draft storage unavailable' | 'Read only' | 'Access revoked'
 
 const encoder = new TextEncoder()
 const sha = (input: string) => sha256SyncHex(encoder.encode(input))
@@ -27,7 +28,8 @@ export function createHostedEditor(
 ) {
   const editor = createEditor(initial.board, initial.metadata, viewport)
   const original = editor.getState()
-  const readOnly = initial.role === 'viewer' || !!initial.archivedAt
+  let readOnly = initial.role === 'viewer' || !!initial.archivedAt
+  let revoked = false
   const draftId = crypto.randomUUID()
   const scope = documentScope(accountId, initial)
   const pending: Draft['pending'] = []
@@ -38,8 +40,97 @@ export function createHostedEditor(
   let detached = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let draftWrites = Promise.resolve()
+  let latestRevision = BigInt(initial.revision)
+  let resyncRequested = false
+  let fetching = false
+  let canvasHeld = false
+  let needsApply = false
+  let syncTimer: ReturnType<typeof setTimeout> | undefined
 
   const status = (label: HostedStatus, message?: string) => { if (!detached) report(label, message) }
+
+  function applyCanonical() {
+    if (!needsApply || revoked || pending.length || canvasHeld || editor.getState().activeInteraction) return
+    needsApply = false
+    const current = editor.getState()
+    original.commitPreparedTransaction(initial.id, current.editorRevision, { board: canonical.board, metadata: canonical.metadata })
+    editor.setState(state => ({ history: { present: state.history.present, past: [], future: [] } }))
+  }
+
+  function setAccess(value: boolean) {
+    if (readOnly === value || revoked) return
+    readOnly = value
+    if (pending.length) status('Save paused · draft pending', value ? 'Your access changed. Download your draft or retry when editing is restored.' : 'Editing is available. Retry your pending changes.')
+    else status(value ? 'Read only' : 'Saved to workspace')
+  }
+
+  function observeRevision(value: string) {
+    const revision = BigInt(value)
+    if (revision > latestRevision) latestRevision = revision
+  }
+
+  function synchronize() {
+    applyCanonical()
+    if (detached || revoked || fetching || running || pending.length || canvasHeld || editor.getState().activeInteraction ||
+        !resyncRequested && latestRevision <= BigInt(canonical.revision)) return
+    clearTimeout(syncTimer)
+    syncTimer = undefined
+    fetching = true
+    resyncRequested = false
+    void api<HostedDocument>(documentPath(initial.id)).then(doc => {
+      if (detached || revoked) return
+      setAccess(doc.role === 'viewer' || !!doc.archivedAt)
+      if (running || pending.length || canvasHeld || editor.getState().activeInteraction) {
+        resyncRequested = true
+        return
+      }
+      if (BigInt(doc.revision) > BigInt(canonical.revision)) {
+        canonical = doc
+        needsApply = true
+        void cacheDocument(accountId, doc).catch(() => undefined)
+        applyCanonical()
+      }
+    }).catch(error => {
+      if (detached || revoked) return
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        collaboration.revoke(error.status === 401 ? 'session_expired' : 'document_unavailable')
+        return
+      }
+      resyncRequested = true
+      syncTimer = setTimeout(() => { syncTimer = undefined; synchronize() }, 2_000)
+    }).finally(() => {
+      fetching = false
+      if (syncTimer === undefined) synchronize()
+    })
+  }
+
+  const collaboration = createCollaboration(initial.id, {
+    access(access) {
+      setAccess(access.role === 'viewer' || !!access.archived)
+      observeRevision(access.revision)
+      // Every subscription follows a connection or permission change.
+      resyncRequested = true
+      synchronize()
+      if (!blocked && !readOnly && pending.length) void flush()
+    },
+    commit(revision, actorId, mutationId) {
+      if (actorId === accountId && pending.some(item => item.clientMutationId === mutationId)) return
+      observeRevision(revision)
+      synchronize()
+    },
+    resync(revision) {
+      if (revision) observeRevision(revision)
+      resyncRequested = true
+      synchronize()
+    },
+    revoked(code) {
+      revoked = true
+      readOnly = true
+      status('Access revoked', code === 'session_expired' ?
+        'Your session ended. Sign in again to continue.' : 'Your workspace access ended.')
+      void forgetCachedDocument(accountId, canonical).catch(() => undefined)
+    },
+  })
 
   function draft(): Draft {
     const current = editor.getState()
@@ -61,30 +152,35 @@ export function createHostedEditor(
 
   async function flush() {
     clearTimeout(timer)
-    if (running || blocked || !pending.length) return
+    if (running || blocked || readOnly || revoked || !pending.length) return
     running = true
     try {
-      while (pending.length && !blocked) {
+      while (pending.length && !blocked && !readOnly && !revoked) {
         status('Saving…')
         const item = pending[0]
         item.expectedRevision ??= canonical.revision
         await persistDraft()
         const saved = await api<MutationResult>(documentPath(initial.id) + '/mutations', 'POST', item)
+        if (revoked) return
         canonical = saved.document
         pending.shift()
+        needsApply = true
         void cacheDocument(accountId, canonical).catch(() => undefined)
-        if (!pending.length) {
-          const current = editor.getState()
-          original.commitPreparedTransaction(initial.id, current.editorRevision, {
-            board: canonical.board, metadata: canonical.metadata,
-          }, undefined, { allowDuringInteraction: true })
-          editor.setState(state => ({ history: { present: state.history.present, past: [], future: [] } }))
-        }
+        applyCanonical()
         await persistDraft()
       }
-      status('Saved to workspace')
+      if (!revoked && !pending.length) status(readOnly ? 'Read only' : 'Saved to workspace')
     } catch (error) {
+      if (revoked) return
       if (error instanceof ApiError) {
+        if (error.status === 401 || error.status === 404) {
+          collaboration.revoke(error.status === 401 ? 'session_expired' : 'document_unavailable')
+          return
+        }
+        if (error.status === 403) {
+          setAccess(true)
+          return
+        }
         const conflict = error.code === 'revision_conflict'
         confirmationRequired = error.code === 'confirmation_required'
         blocked = error.status < 500 && error.status !== 429
@@ -96,6 +192,7 @@ export function createHostedEditor(
       }
     } finally {
       running = false
+      synchronize()
     }
   }
 
@@ -158,16 +255,40 @@ export function createHostedEditor(
   })
 
   return {
-    editor, draft, retry, readOnly, flush,
+    editor, draft, retry, flush, collaboration,
+    holdCanvas() { canvasHeld = true },
+    get readOnly() { return readOnly },
+    get revoked() { return revoked },
     get revision() { return canonical.revision },
     get hasDraft() { return pending.length > 0 },
-    get canRetry() { return pending.length > 0 && (!blocked || confirmationRequired) },
+    get canRetry() { return !readOnly && !revoked && pending.length > 0 && (!blocked || confirmationRequired) },
     attach() {
       detached = false
       const online = () => { void flush() }
+      const stop = collaboration.start()
+      const release = () => {
+        if (!canvasHeld) return
+        canvasHeld = false
+        queueMicrotask(synchronize)
+      }
+      window.addEventListener('pointerup', release, true)
+      window.addEventListener('pointercancel', release, true)
+      window.addEventListener('blur', release)
+      const unsubscribe = editor.subscribe((state, previous) => {
+        if (state.selected !== previous.selected || state.activeInteraction !== previous.activeInteraction) {
+          collaboration.stage({ selectedIds: state.selected.slice(0, 32).filter(id => id.length <= 200), editing: state.activeInteraction !== null })
+        }
+        if (previous.activeInteraction && !state.activeInteraction) synchronize()
+      })
       window.addEventListener('online', online)
       return () => {
         detached = true
+        clearTimeout(syncTimer)
+        stop()
+        unsubscribe()
+        window.removeEventListener('pointerup', release, true)
+        window.removeEventListener('pointercancel', release, true)
+        window.removeEventListener('blur', release)
         window.removeEventListener('online', online)
         void flush()
       }

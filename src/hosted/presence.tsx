@@ -1,0 +1,42 @@
+import { useSyncExternalStore } from 'react'
+import { ViewportPortal, useViewport } from '@xyflow/react'
+import type { createCollaboration, Peer } from './collaboration'
+
+type Collaboration = ReturnType<typeof createCollaboration>
+
+export function CollaborationStatus({ collaboration }: { collaboration: Collaboration }) {
+  const { status, shared } = useSyncExternalStore(collaboration.subscribe, collaboration.getSnapshot)
+  return <span className="collaboration-status" data-live={status === 'Live'} role="status">
+    {status}{shared && ' · Shared'}
+  </span>
+}
+
+export function Collaborators({ collaboration }: { collaboration: Collaboration }) {
+  const { peers } = useSyncExternalStore(collaboration.subscribe, collaboration.getSnapshot)
+  if (!peers.length) return null
+  return <ul className="collaborator-list" aria-label="Active collaborators">
+    {peers.map(peer => <li key={peer.connectionId} title={peer.selectedIds?.length ? `${peer.selectedIds.length} selected` : undefined}>
+      {peer.displayName}{peer.editing ? ' · editing' : ''}
+    </li>)}
+  </ul>
+}
+
+const colors = ['#86b5a0', '#b4a0ce', '#d0b078', '#7da5d4', '#8ab8be']
+const color = (peer: Peer) => colors[Number.parseInt(peer.connectionId[0], 16) % colors.length]
+
+export function RemoteCursors({ collaboration }: { collaboration: Collaboration }) {
+  const { peers } = useSyncExternalStore(collaboration.subscribe, collaboration.getSnapshot)
+  const { zoom } = useViewport()
+  return <ViewportPortal>
+    {peers.filter(peer => peer.cursor).map(peer => {
+      const cursor = peer.cursor!
+      return <div key={peer.connectionId} className="remote-cursor" aria-label={`${peer.displayName}'s cursor`}
+        style={{ transform: `translate(${cursor.x}px, ${cursor.y}px) scale(${1 / zoom})`, color: color(peer) }}>
+        <svg viewBox="0 0 12 16" width="12" height="16" aria-hidden="true">
+          <path d="M1 1L11 9L6.5 9.5L4 14Z" fill="currentColor" stroke="#141820" />
+        </svg>
+        <span>{peer.displayName}</span>
+      </div>
+    })}
+  </ViewportPortal>
+}

@@ -11,6 +11,8 @@ import { createSaveQueue } from './save-queue'
 import { api, documentPath, downloadJson, type HostedDocument, type StorageMode } from './hosted/api'
 import { createHostedEditor, type HostedStatus } from './hosted/editor'
 import type { Draft } from './hosted/cache'
+import { CollaborationStatus, Collaborators, RemoteCursors } from './hosted/presence'
+import { ShareDialog } from './hosted/sharing'
 import { exportDocument } from './exchange'
 import { NotesDialog } from './notes'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointer } from 'react'
@@ -369,6 +371,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const [canvasModel] = useState(createCanvasProjection)
   const [notice, setNotice] = useState('')
   const [showDrafts, setShowDrafts] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const [hostedMessage, setHostedMessage] = useState('')
   const [saveStatus, setSaveStatus] = useState<string>(() => hosted ?
     (hosted.doc.role === 'viewer' || hosted.doc.archivedAt ? 'Read only' : hosted.offline ? 'Offline · cached copy' : 'Saved to workspace') :
@@ -1609,6 +1612,18 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const nameTarget = dialog?.kind === 'name' && dialog.id ? graph.entities.get(dialog.id) : undefined
   const closeDialog = () => { setDialog(null); section.current?.focus() }
 
+  const downloadDrafts = () => [...(hostedEditor?.hasDraft ? [hostedEditor.draft()] : []), ...(hosted?.drafts ?? [])].map(draft =>
+    <div key={draft.id} className="dialog-actions">
+      <span>Revision {draft.baseRevision} · {new Date(draft.updatedAt).toLocaleString()}</span>
+      <button type="button" onClick={() => void exportDocument(draft.snapshot).then(payload =>
+        downloadJson(draft.snapshot.metadata.title + '-draft', payload))}>Download draft</button>
+    </div>)
+
+  if (hostedEditor?.revoked) return <main className="hosted-auth"><section>
+    <a href="/hosted">← Workspaces</a><h1>Document access ended</h1><p role="alert">{hostedMessage}</p>
+    {downloadDrafts()}
+  </section></main>
+
   return <main className="workspace">
     <header className="topbar">
       <div className="brand"><span className="brand-icon"><LayoutGrid size={15} /></span>
@@ -1622,7 +1637,10 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         <button type="button" className="icon rename-board" aria-label="Rename board" title="Rename board"
           disabled={hostedEditor?.readOnly} onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
       </div>
-      <div className="top-actions"><span className="save" role="status" title={hostedMessage || saveStatus}><i /><span>{saveStatus}</span></span>
+      <div className="top-actions">
+        {hostedEditor && <><CollaborationStatus collaboration={hostedEditor.collaboration} />
+          <button className="topbar-btn" type="button" onClick={() => setSharing(true)}>Share</button></>}
+        <span className="save" role="status" title={hostedMessage || saveStatus}><i /><span>{saveStatus}</span></span>
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
@@ -1645,11 +1663,16 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     <section className="canvas" aria-label="Visual board" ref={section} tabIndex={-1} data-detail={scene.detail}
       onPointerDownCapture={event => {
         if (event.button !== 0 || !(event.target instanceof Element)) return
+        hostedEditor?.holdCanvas()
         const element = event.target.closest('[data-relation], .react-flow__node, .scene-edge')
         const id = element?.getAttribute('data-relation') ?? element?.getAttribute('data-id')
         if (id) setHeld(id)
       }}
-      onPointerMove={event => { cursor.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) }}>
+      onPointerMove={event => {
+        cursor.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+        hostedEditor?.collaboration.stage({ cursor: cursor.current })
+      }}
+      onPointerLeave={() => hostedEditor?.collaboration.stage({ cursor: null })}>
       <CanvasMenu actions={menuActions()} capture={captureMenu}>
       <ReactFlow<WorkspaceNode, Edge> className={target || (tool === 'connect' && source) ? 'picking-node' : undefined} nodes={scene.nodes} nodeTypes={nodeTypes}
         defaultViewport={initial.viewport} proOptions={{ hideAttribution: true }} onInit={() => { if (!initial.restored) fit() }}
@@ -1661,7 +1684,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           if (next.x !== previous.x || next.y !== previous.y || next.zoom !== previous.zoom) set({ viewport: next })
         }}
         colorMode="dark" nodesConnectable={false} deleteKeyCode={null} selectionKeyCode={null} panActivationKeyCode={null}
-        nodesDraggable={!pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]}
+        nodesDraggable={!hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]}
         onNodeDragStart={() => {
           ++layoutSerial.current
           layoutTask.current?.abort()
@@ -1807,6 +1830,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           }}
           cancel={() => set({ tool: 'select' })}
         />
+        {hostedEditor && <RemoteCursors collaboration={hostedEditor.collaboration} />}
       </ReactFlow>
       </CanvasMenu>
       <ContextBar
@@ -1999,6 +2023,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     <footer><span role="status"><AudioLines size={14} />{hostedMessage || notice || (routing ? 'Drag the path handles · right-click to edit waypoints' :
       focus ? 'Focus active · Esc to clear' : source ? 'Choose a target entity' : tool === 'draw' ? 'Drag to draw a stroke' :
         CREATION_TOOLS.has(tool) ? `Click or drag to place ${tool} · Esc to cancel` : 'Right-click for canvas actions')}</span>
+      {hostedEditor && <Collaborators collaboration={hostedEditor.collaboration} />}
       <span><i className="legend blue-dot" /> Hierarchy <i className="legend purple-dot" /> Relationship</span></footer>
     {dialog?.kind === 'notes' && noteItem && <NotesDialog
       title={noteLink ? (noteLink.title || (noteLink.kind === 'hierarchy' ? 'Child' : 'Relationship')) : getEntityText(noteEntity!)}
@@ -2045,14 +2070,11 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       }}
       close={closeDialog}
     />}
+    {sharing && hosted && <ShareDialog workspaceId={hosted.doc.workspaceId} accountId={hosted.accountId}
+      close={() => setSharing(false)} />}
     {showDrafts && hosted && <Dialog title="Recover hosted drafts" close={() => setShowDrafts(false)}>
       <p>Download a draft as a complete document. Use Import JSON in your library to open it as a separate hosted document.</p>
-      {[...(hostedEditor?.hasDraft ? [hostedEditor.draft()] : []), ...hosted.drafts].map(draft =>
-        <div key={draft.id} className="dialog-actions">
-          <span>Revision {draft.baseRevision} · {new Date(draft.updatedAt).toLocaleString()}</span>
-          <button type="button" onClick={() => void exportDocument(draft.snapshot).then(payload =>
-            downloadJson(draft.snapshot.metadata.title + '-draft', payload))}>Download draft</button>
-        </div>)}
+      {downloadDrafts()}
     </Dialog>}
     {dialog?.kind === 'boardTitle' && <Dialog title="Rename board" close={closeDialog}>
       <form onSubmit={event => {

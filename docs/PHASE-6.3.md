@@ -57,7 +57,7 @@ API responses use a `data` envelope on success and an `error` object with `code`
 
 The hosted editor submits operations and reconciles against acknowledgements. It keeps acknowledged snapshots and recoverable drafts in a separate IndexedDB database scoped by account, workspace, and document. A revision conflict pauses the queue. **Recover drafts** downloads a complete draft that can be imported as a separate document. An open editor can save a draft while offline and retry the same request on reconnect. Reopening the hosted application requires authentication. Hosted viewports are session-local.
 
-Hosted undo, hosted MCP, invitations, and live collaboration are deferred. The local editor keeps its IndexedDB persistence, undo, and MCP connection.
+Hosted undo and hosted MCP are deferred. Invitations and live collaboration are documented in [Phase 6.4](PHASE-6.4.md). The local editor keeps its IndexedDB persistence, undo, and MCP connection.
 
 ## Acceptance checks
 

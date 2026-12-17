@@ -35,3 +35,7 @@ export async function cacheDocument(accountId: string, document: HostedDocument)
 export async function getCachedDocument(accountId: string, documentId: string) {
   return (await snapshots.where('[accountId+documentId]').equals([accountId, documentId]).first())?.document
 }
+
+export function forgetCachedDocument(accountId: string, document: HostedDocument) {
+  return snapshots.delete(documentScope(accountId, document))
+}

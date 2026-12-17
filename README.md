@@ -63,7 +63,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 
 Open [Hosted workspaces](http://127.0.0.1:8080/hosted) and create an account. Use **Import local board** from a workspace library to copy an IndexedDB board on the same browser origin. The editor at [the root URL](http://127.0.0.1:8080/) uses IndexedDB. Existing boards on a different origin can be transferred using full JSON export and import.
 
-For Vite development, database backups, and acceptance tests, see [Phase 6.3](docs/PHASE-6.3.md). To run the worker supervisor and health endpoints without PostgreSQL, use Go 1.24 or newer and run `npm ci` followed by `npm run api` with `VISUAL_WORKSPACE_DATABASE_URL` unset.
+Use **Share** to invite another authenticated editor or viewer to a workspace. See [Phase 6.4](docs/PHASE-6.4.md) for sharing and collaboration tests and [Phase 6.3](docs/PHASE-6.3.md) for Vite development and database backups. To run the worker supervisor and health endpoints without PostgreSQL, use Go 1.24 or newer and run `npm ci` followed by `npm run api` with `VISUAL_WORKSPACE_DATABASE_URL` unset.
 
 ## Validate
 
