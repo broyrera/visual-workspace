@@ -51,9 +51,19 @@ When the MCP server starts, it binds a localhost-only WebSocket bridge (`127.0.0
 
 After pairing, call `get_canvas_render` with `{"scope":"board"}` for a PNG overview. Use `selection` or `region` to inspect an area in detail. See [Phase 7.5](docs/PHASE-7.5.md).
 
-## Run the local Go foundation
+## Run hosted workspaces
 
-With Go 1.23 or newer installed, run `npm run api` from the repository root after `npm ci`. Check `http://127.0.0.1:8080/readyz` once the Node worker starts. The browser still starts independently with `npm run dev`. See the [worker startup and protocol guide](docs/PHASE-6.1-6.2.md).
+Docker Compose runs the Go API, supervised Node worker, built frontend, and PostgreSQL on loopback.
+
+```sh
+cp -n .env.example .env
+docker compose up --build --wait
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+Open [Hosted workspaces](http://127.0.0.1:8080/hosted) and create an account. Use **Import local board** from a workspace library to copy an IndexedDB board on the same browser origin. The editor at [the root URL](http://127.0.0.1:8080/) uses IndexedDB. Existing boards on a different origin can be transferred using full JSON export and import.
+
+For Vite development, database backups, and acceptance tests, see [Phase 6.3](docs/PHASE-6.3.md). To run the worker supervisor and health endpoints without PostgreSQL, use Go 1.24 or newer and run `npm ci` followed by `npm run api` with `VISUAL_WORKSPACE_DATABASE_URL` unset.
 
 ## Validate
 

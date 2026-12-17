@@ -271,37 +271,26 @@ type ReadDocumentParams struct {
 }
 
 type ReadDocumentRow struct {
-	ID                 pgtype.UUID
-	WorkspaceID        pgtype.UUID
-	Title              string
-	BoardSnapshot      []byte
-	BoardSchemaVersion int32
-	Fingerprint        string
-	Revision           int64
-	CreatedBy          pgtype.UUID
-	UpdatedBy          pgtype.UUID
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	ArchivedAt         pgtype.Timestamptz
-	Role               string
+	Document Document
+	Role     string
 }
 
 func (q *Queries) ReadDocument(ctx context.Context, arg ReadDocumentParams) (ReadDocumentRow, error) {
 	row := q.db.QueryRow(ctx, readDocument, arg.ID, arg.UserID)
 	var i ReadDocumentRow
 	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Title,
-		&i.BoardSnapshot,
-		&i.BoardSchemaVersion,
-		&i.Fingerprint,
-		&i.Revision,
-		&i.CreatedBy,
-		&i.UpdatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.ArchivedAt,
+		&i.Document.ID,
+		&i.Document.WorkspaceID,
+		&i.Document.Title,
+		&i.Document.BoardSnapshot,
+		&i.Document.BoardSchemaVersion,
+		&i.Document.Fingerprint,
+		&i.Document.Revision,
+		&i.Document.CreatedBy,
+		&i.Document.UpdatedBy,
+		&i.Document.CreatedAt,
+		&i.Document.UpdatedAt,
+		&i.Document.ArchivedAt,
 		&i.Role,
 	)
 	return i, err

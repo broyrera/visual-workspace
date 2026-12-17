@@ -126,11 +126,7 @@ func (s Service) Read(ctx context.Context, id, actor pgtype.UUID) (Document, err
 	if err != nil {
 		return Document{}, database.NotFound(err)
 	}
-	return present(queries.Document{
-		ID: row.ID, WorkspaceID: row.WorkspaceID, Title: row.Title, BoardSnapshot: row.BoardSnapshot,
-		Fingerprint: row.Fingerprint, Revision: row.Revision, CreatedAt: row.CreatedAt,
-		UpdatedAt: row.UpdatedAt, ArchivedAt: row.ArchivedAt,
-	}, row.Role), nil
+	return present(row.Document, row.Role), nil
 }
 
 func validTitle(title string) bool {
@@ -217,7 +213,8 @@ func (s Service) create(ctx context.Context, workspaceID, actor pgtype.UUID, tit
 		return result, database.ErrInvalid
 	}
 	err = database.Transaction(ctx, s.Pool, func(q *queries.Queries) error {
-		if err := workspace.LockWrite(ctx, q, workspaceID, actor); err != nil {
+		current, err := workspace.LockWrite(ctx, q, workspaceID, actor)
+		if err != nil {
 			return err
 		}
 		row, err := q.InsertDocument(ctx, queries.InsertDocumentParams{
@@ -227,9 +224,8 @@ func (s Service) create(ctx context.Context, workspaceID, actor pgtype.UUID, tit
 		if err != nil {
 			return err
 		}
-		current, err := workspace.Check(ctx, q, workspaceID, actor)
 		result = present(row, current.Role)
-		return err
+		return nil
 	})
 	return result, err
 }
@@ -342,7 +338,11 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 	switch kind {
 	case "archive":
 		if !archived.Valid {
-			archived, next.IsNoOp = pgTime(now), false
+			next, err = s.validate(ctx, base)
+			if err != nil {
+				return nil, err
+			}
+			archived = pgTime(now)
 		}
 	case "restore":
 		if archived.Valid {
@@ -370,10 +370,7 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 	}
 
 	err = database.Transaction(ctx, s.Pool, func(q *queries.Queries) error {
-		if err := workspace.LockWrite(ctx, q, base.WorkspaceID, actor); err != nil {
-			return err
-		}
-		access, err := workspace.Check(ctx, q, base.WorkspaceID, actor)
+		access, err := workspace.LockWrite(ctx, q, base.WorkspaceID, actor)
 		if err != nil {
 			return err
 		}

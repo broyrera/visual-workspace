@@ -369,11 +369,12 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const [canvasModel] = useState(createCanvasProjection)
   const [notice, setNotice] = useState('')
   const [showDrafts, setShowDrafts] = useState(false)
+  const [hostedMessage, setHostedMessage] = useState('')
   const [saveStatus, setSaveStatus] = useState<string>(() => hosted ?
     (hosted.doc.role === 'viewer' || hosted.doc.archivedAt ? 'Read only' : hosted.offline ? 'Offline · cached copy' : 'Saved to workspace') :
     initial.error ? 'Local data unavailable · saving paused' : 'Saved locally')
   const [hostedEditor] = useState(() => hosted && createHostedEditor(hosted.doc, hosted.accountId, initial.viewport,
-    (status: HostedStatus, message) => { setSaveStatus(status); if (message) setNotice(message) }))
+    (status: HostedStatus, message) => { setSaveStatus(status); setHostedMessage(message ?? '') }))
   const [editor] = useState(() => hostedEditor?.editor ?? createEditor(initial.board, initial.metadata, initial.viewport))
   const {
     history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned, activeGroupId,
@@ -1621,11 +1622,11 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         <button type="button" className="icon rename-board" aria-label="Rename board" title="Rename board"
           disabled={hostedEditor?.readOnly} onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
       </div>
-      <div className="top-actions"><span className="save" role="status" title={saveStatus}><i /><span>{saveStatus}</span></span>
+      <div className="top-actions"><span className="save" role="status" title={hostedMessage || saveStatus}><i /><span>{saveStatus}</span></span>
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
-        {hostedEditor?.hasDraft && saveStatus !== 'Saving…' && !saveStatus.startsWith('Conflict') &&
+        {hostedEditor?.canRetry && saveStatus !== 'Saving…' &&
           <button className="icon" type="button" title="Retry hosted save" aria-label="Retry hosted save" onClick={hostedEditor.retry}>↻</button>}
         {hostedEditor && (hostedEditor.hasDraft || !!hosted?.drafts.length) &&
           <button type="button" className="topbar-btn" onClick={() => setShowDrafts(true)}>Recover drafts</button>}
@@ -1995,7 +1996,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         <strong>Canvas shortcuts</strong><p>V Select · H Pan · C Connect · P Draw · R Shape · T Text · S Sticky · G Frame · A Line · N Node · I Inspect · L Layout · F Focus · M Notes</p>
         <p>Right-click to edit. Hold Space to pan. Ctrl / ⌘ + click focuses one hop.</p><button onClick={() => void downloadRecovery()}>Download board and recovery copies</button></aside>}
     </section>
-    <footer><span role="status"><AudioLines size={14} />{notice || (routing ? 'Drag the path handles · right-click to edit waypoints' :
+    <footer><span role="status"><AudioLines size={14} />{hostedMessage || notice || (routing ? 'Drag the path handles · right-click to edit waypoints' :
       focus ? 'Focus active · Esc to clear' : source ? 'Choose a target entity' : tool === 'draw' ? 'Drag to draw a stroke' :
         CREATION_TOOLS.has(tool) ? `Click or drag to place ${tool} · Esc to cancel` : 'Right-click for canvas actions')}</span>
       <span><i className="legend blue-dot" /> Hierarchy <i className="legend purple-dot" /> Relationship</span></footer>

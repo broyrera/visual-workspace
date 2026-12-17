@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +35,7 @@ func run() error {
 		Args:    []string{"--experimental-strip-types", cfg.WorkerEntry},
 	})
 	defer client.Close()
-	options := httpapi.Options{Origin: cfg.Origin, SecureCookies: !cfg.Development}
+	options := httpapi.Options{Origin: cfg.Origin, SecureCookies: !cfg.Development || strings.HasPrefix(cfg.Origin, "https://")}
 	ready := client.Ready
 	if cfg.WebDirectory != "" {
 		options.Web = httpapi.Static(cfg.WebDirectory)

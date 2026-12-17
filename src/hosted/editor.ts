@@ -161,6 +161,7 @@ export function createHostedEditor(
     editor, draft, retry, readOnly, flush,
     get revision() { return canonical.revision },
     get hasDraft() { return pending.length > 0 },
+    get canRetry() { return pending.length > 0 && (!blocked || confirmationRequired) },
     attach() {
       detached = false
       const online = () => { void flush() }

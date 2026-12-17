@@ -29,15 +29,15 @@ func Check(ctx context.Context, q *queries.Queries, id, actor pgtype.UUID) (Work
 }
 
 // Membership changes must take the administrative workspace lock before changing any roles.
-func LockWrite(ctx context.Context, q *queries.Queries, id, actor pgtype.UUID) error {
+func LockWrite(ctx context.Context, q *queries.Queries, id, actor pgtype.UUID) (Workspace, error) {
 	if _, err := q.LockWorkspaceForWrite(ctx, id); err != nil {
-		return database.NotFound(err)
+		return Workspace{}, database.NotFound(err)
 	}
 	w, err := Check(ctx, q, id, actor)
 	if err == nil && !WriteAllowed(w.Role) {
-		return database.ErrForbidden
+		return Workspace{}, database.ErrForbidden
 	}
-	return err
+	return w, err
 }
 
 func Create(ctx context.Context, q *queries.Queries, actor pgtype.UUID, name, description string, personal bool) (Workspace, error) {

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { FilePlus, Folder, LayoutGrid, Plus, Search, Upload } from 'lucide-react'
 import { Dialog } from '../editor-ui'
 import { exportDocument } from '../exchange'
-import { openBoard } from '../storage'
+import { readLocalBoardForImport } from '../storage'
 import { Workspace } from '../workspace'
 import {
   ApiError, api, documentPath, downloadJson, workspacePath,
@@ -263,9 +263,7 @@ function Dashboard({ account }: { account: Account }) {
           </button>
           {canEdit && <div className="hosted-actions">
             <button type="button" disabled={busy} onClick={() => void action(async () => {
-              const local = await openBoard()
-              if (local.error) throw new Error('The local board could not be read.')
-              await createDocument(await exportDocument(local))
+              await createDocument(await exportDocument(await readLocalBoardForImport()))
             })}>Import local board</button>
             <label className="hosted-file-button"><Upload size={15} /> Import JSON
               <input type="file" aria-label="Import JSON" accept=".json,application/json" disabled={busy} onChange={event => {

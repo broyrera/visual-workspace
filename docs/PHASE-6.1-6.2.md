@@ -1,13 +1,13 @@
 # Phase 6.1–6.2 — Shared document engine and worker foundation
 
-Use Node.js 24, npm, and Go 1.23 or newer. From the repository root run `npm ci` and `npm run api`. The API defaults to `127.0.0.1:8080`.
+Use Node.js 24, npm, and Go 1.24 or newer on the current branch. See [Phase 6.3](PHASE-6.3.md) to enable hosted persistence. From the repository root run `npm ci` and `npm run api`. The API defaults to `127.0.0.1:8080`.
 
 ```sh
 curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/readyz
 ```
 
-Readiness returns HTTP 503 until the supervised child completes a compatible handshake. The API currently exposes only health and readiness. Set `VISUAL_WORKSPACE_API_ADDR` or `VISUAL_WORKSPACE_NODE` to override the listen address or Node executable. When starting the compiled Go binary from a different working directory, set `VISUAL_WORKSPACE_ENGINE_ENTRY` to the absolute path of `apps/engine-worker/src/main.ts`. The worker runs the checked-in TypeScript with Node’s type stripping.
+Readiness returns HTTP 503 until the supervised child completes a compatible handshake. With the database URL unset, the API exposes health and readiness. Set `VISUAL_WORKSPACE_API_ADDR` or `VISUAL_WORKSPACE_NODE` to override the listen address or Node executable. When starting the compiled Go binary from a different working directory, set `VISUAL_WORKSPACE_ENGINE_ENTRY` to the absolute path of `apps/engine-worker/src/main.ts`. The worker runs the checked-in TypeScript with Node’s type stripping.
 
 The independent browser workflow still uses `npm run dev`, `npm run mcp`, and `npm run setup:antigravity`. Rendering, capture, editor state and IndexedDB remain in the browser. The shared workspace package provides document and semantic schemas, geometry, commands, evaluation, exchange, layout contracts and diagnostics. The browser continues to prepare and commit through its existing local transaction API.
 
@@ -33,6 +33,6 @@ Requests and responses use one UTF-8 JSON message per line. Responses echo the p
 | `layout` | Supply `layout` with algorithm `mindmap` or `composition` and the relevant scope and options. Returns proposed positions. |
 | `visual_diagnostics` | Returns the bounded document diagnostics report. |
 
-Each mutation operation takes `execution: { timestamp, idSeed }`. Use a trusted timestamp and an operation-specific seed. Reuse that pair when evaluating the same attempt. A candidate includes the board, metadata, fingerprint, diff, affected and created IDs, warnings, no-op status and backup requirement. The worker holds no document state and returns no commit handle. The future persistence layer will check the expected revision and commit the candidate and any required backup atomically.
+Each mutation operation takes `execution: { timestamp, idSeed }`. Use a trusted timestamp and an operation-specific seed. Reuse that pair when evaluating the same attempt. A candidate includes the board, metadata, fingerprint, diff, affected and created IDs, warnings, no-op status and backup requirement. The worker holds no document state and returns no commit handle. The hosted persistence layer checks the expected revision and commits the candidate and any required backup atomically.
 
 The supervisor runs one request at a time with an eight-entry queue, a ten-second request deadline including queue time, and a five-second startup deadline. It rejects mismatched replies and restarts the child after timeouts, pipe failures, or malformed replies. Frames are capped at 32 MiB, and the engine applies the existing 10 MiB document and patch limits. Invalid domain mutations return issues and leave the worker available.

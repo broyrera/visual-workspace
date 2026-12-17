@@ -7,7 +7,7 @@ AND (sqlc.arg(search)::text = '' OR strpos(lower(d.title), lower(sqlc.arg(search
 ORDER BY d.updated_at DESC, d.id;
 
 -- name: ReadDocument :one
-SELECT d.*, m.role FROM documents d
+SELECT sqlc.embed(d), m.role FROM documents d
 JOIN workspaces w ON w.id = d.workspace_id
 JOIN workspace_members m ON m.workspace_id = w.id
 WHERE d.id = $1 AND m.user_id = $2 AND w.deleted_at IS NULL;

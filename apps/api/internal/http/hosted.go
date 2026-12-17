@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,7 +9,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -292,12 +292,46 @@ func decode(w http.ResponseWriter, r *http.Request, value any, limit int64) erro
 		}
 		return database.ErrInvalid
 	}
-	strict := json.NewDecoder(strings.NewReader(string(body)))
+	// Leave room for the worker envelope around document and patch payloads.
+	if tooDeep(body, 90) {
+		return database.ErrInvalid
+	}
+	strict := json.NewDecoder(bytes.NewReader(body))
 	strict.DisallowUnknownFields()
 	if strict.Decode(value) != nil {
 		return database.ErrInvalid
 	}
 	return nil
+}
+
+// Decode has already verified the JSON syntax. Ignore brackets inside strings.
+func tooDeep(body []byte, limit int) bool {
+	depth := 0
+	inString := false
+	for i := 0; i < len(body); i++ {
+		ch := body[i]
+		if inString {
+			switch ch {
+			case '\\':
+				i++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > limit {
+				return true
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return false
 }
 
 func respond(w http.ResponseWriter, status int, data any) {
@@ -327,7 +361,7 @@ func fail(w http.ResponseWriter, err error) {
 		sendError(w, 409, "revision_conflict", "The document changed. Reopen the latest revision before making further edits.", map[string]string{"currentRevision": conflict.Current})
 	case errors.As(err, &domain):
 		// Issues are domain validation details. Internal or protocol failures remain generic.
-		if domain.Code == "internal_error" || domain.Code == "engine_error" {
+		if domain.Code == "engine_failure" {
 			sendError(w, 503, "engine_unavailable", "The document engine is temporarily unavailable.", nil)
 		} else {
 			sendError(w, 422, "invalid_document_change", "The document engine rejected the change.", domain.Issues)

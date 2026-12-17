@@ -9,7 +9,7 @@
     "mcp": "node --experimental-strip-types server/mcp-server.ts",
     "setup:antigravity": "node scripts/setup-antigravity.mjs",
     "typecheck": "tsc --noEmit && tsc -p packages/document-engine/tsconfig.json",
-    "lint": "eslint src server tests packages/document-engine/src apps/engine-worker/src playwright.config.ts",
+    "lint": "eslint src server tests packages/document-engine/src apps/engine-worker/src playwright.config.ts vite.config.ts",
     "test": "node --experimental-strip-types --test src/*.test.ts src/integration/*.test.ts server/*.test.ts",
     "test:browser": "playwright test",
     "schemas:generate": "node --experimental-strip-types scripts/generate-schemas.mjs",

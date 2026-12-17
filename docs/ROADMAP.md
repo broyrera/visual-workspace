@@ -16,7 +16,8 @@ Visual Workspace is a general-purpose, AI-editable visual thinking canvas. Devel
 | 6.5 | [Phase 5.3 — Structured semantic nodes](PHASE-5.3.md) | Implemented | Product and technical objects, Markdown documents, ERD column ports and cardinalities, reusable custom templates, and Live Canvas schemas |
 | 7 | [Phase 7.5 — Visual inspection and feedback](PHASE-7.5.md) | MVP complete | Scoped browser PNG capture through `get_canvas_render` and a bounded visual feedback workflow |
 | 7.5 | [Phases 6.1–6.2 — Shared engine and worker foundation](PHASE-6.1-6.2.md) | Complete | Shared TypeScript engine, stateless Node worker, Go supervisor, health and readiness |
-| 8 | Phase 6 — Workspace management | Next | Multiple boards, search, organization, backup/restore, and the staged Go backend for hosted workspaces and permissions |
+| 8 | [Phase 6.3 — Hosted Workspace MVP](PHASE-6.3.md) | Implemented | Accounts, workspace library, PostgreSQL-backed visual documents, revision-checked hosted editing, and draft recovery |
+| 8.5 | Phase 6.4 — Hosted collaboration | Planned | Invitations, member management, and authenticated revision notifications |
 | 9 | Phase 8 — Personal release | Planned | PWA packaging, offline shell, companion server distribution, accessibility & cross-browser release checks |
 
 ## Hosted workspace rollout
