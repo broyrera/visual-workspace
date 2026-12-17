@@ -455,6 +455,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const [canvasModel] = useState(createCanvasProjection)
   const [notice, setNotice] = useState('')
   const [showDrafts, setShowDrafts] = useState(false)
+  const [confirmHostedSave, setConfirmHostedSave] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [integrations, setIntegrations] = useState(false)
   const [hostedMessage, setHostedMessage] = useState('')
@@ -1791,7 +1792,10 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
         {hostedEditor?.canRetry && saveStatus !== 'Saving…' &&
-          <button className="icon" type="button" title="Retry hosted save" aria-label="Retry hosted save" onClick={hostedEditor.retry}>↻</button>}
+          <button className="icon" type="button" title="Retry hosted save" aria-label="Retry hosted save" onClick={() => {
+            if (hostedEditor.needsConfirmation) setConfirmHostedSave(true)
+            else hostedEditor.retry()
+          }}>↻</button>}
         {hostedEditor && (hostedEditor.hasDraft || !!hosted?.drafts.length) &&
           <button type="button" className="topbar-btn" onClick={() => setShowDrafts(true)}>Recover drafts</button>}
         {bridge.snapshot && <IntegrationStatus
@@ -2326,6 +2330,16 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     {showDrafts && hosted && <Dialog title="Recover hosted drafts" close={() => setShowDrafts(false)}>
       <p>Download a draft as a complete document. Use Import JSON in your library to open it as a separate hosted document.</p>
       {downloadDrafts()}
+    </Dialog>}
+    {confirmHostedSave && hostedEditor && <Dialog title="Confirm destructive save" close={() => setConfirmHostedSave(false)}>
+      <p>Apply these destructive changes to the hosted document?</p>
+      <div className="dialog-actions">
+        <button type="button" onClick={() => setConfirmHostedSave(false)}>Cancel</button>
+        <button type="button" className="primary" onClick={() => {
+          setConfirmHostedSave(false)
+          hostedEditor.retry(true)
+        }}>Apply changes</button>
+      </div>
     </Dialog>}
     {dialog?.kind === 'boardTitle' && <Dialog title="Rename board" close={closeDialog}>
       <form onSubmit={event => {

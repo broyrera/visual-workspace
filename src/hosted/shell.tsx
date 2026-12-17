@@ -141,7 +141,8 @@ function HostedBoard({ account, id }: { account: Account; id: string }) {
 
 type LibraryDialog = { kind: 'workspace'; workspace?: HostedWorkspace } |
   { kind: 'create' } | { kind: 'rename'; doc: DocumentSummary } |
-  { kind: 'delete'; workspace: HostedWorkspace }
+  { kind: 'delete'; workspace: HostedWorkspace } |
+  { kind: 'replace'; doc: DocumentSummary; file: File }
 
 function Dashboard({ account }: { account: Account }) {
   const [sharing, setSharing] = useState(false)
@@ -239,6 +240,8 @@ function Dashboard({ account }: { account: Account }) {
         await mutate(dialog.doc, 'rename', { title: name })
       } else if (dialog.kind === 'create') {
         await createDocument(undefined, name)
+      } else if (dialog.kind === 'replace') {
+        await mutate(dialog.doc, 'import', { exchange: await readFile(dialog.file), confirmDestructive: true })
       } else {
         await api(workspacePath(dialog.workspace.id), 'DELETE', { confirmation: name })
         chooseWorkspace('')
@@ -321,9 +324,7 @@ function Dashboard({ account }: { account: Account }) {
                       onChange={event => {
                         const file = event.target.files?.[0]
                         event.target.value = ''
-                        if (file && window.confirm(`Replace “${doc.title}” with this file? The current revision will be backed up.`)) {
-                          void action(async () => { await mutate(doc, 'import', { exchange: await readFile(file), confirmDestructive: true }) })
-                        }
+                        if (file) openDialog({ kind: 'replace', doc, file })
                       }} />
                   </label>
                   <button type="button" disabled={busy} onClick={() => void action(async () => { await mutate(doc, 'archive') })}>Archive</button>
@@ -337,18 +338,25 @@ function Dashboard({ account }: { account: Account }) {
       close={() => setSharing(false)} changed={() => refresh(value => value + 1)} />}
     {dialog && <Dialog close={() => { if (!busy) setDialog(undefined) }} title={
       dialog.kind === 'workspace' ? dialog.workspace ? 'Edit workspace' : 'Create workspace' :
-        dialog.kind === 'delete' ? 'Delete workspace' : dialog.kind === 'rename' ? 'Rename document' : 'New document'
+        dialog.kind === 'delete' ? 'Delete workspace' :
+        dialog.kind === 'replace' ? 'Replace document' :
+        dialog.kind === 'rename' ? 'Rename document' : 'New document'
     }>
       <form onSubmit={submit}>
         {dialog.kind === 'delete' && <p>Type “{dialog.workspace.name}” to remove this workspace and its documents from the library.</p>}
-        <label>{dialog.kind === 'rename' || dialog.kind === 'create' ? 'Document title' : 'Workspace name'}
-          <input autoFocus name="name" required maxLength={dialog.kind === 'workspace' || dialog.kind === 'delete' ? 120 : 200}
+        {dialog.kind === 'replace' && <p>Replace “{dialog.doc.title}” with “{dialog.file.name}”? The current revision will be backed up.</p>}
+        {dialog.kind !== 'replace' && (
+          <label>{dialog.kind === 'rename' || dialog.kind === 'create' ? 'Document title' : 'Workspace name'}
+            <input autoFocus name="name" required maxLength={dialog.kind === 'workspace' || dialog.kind === 'delete' ? 120 : 200}
             defaultValue={dialog.kind === 'rename' ? dialog.doc.title : dialog.kind === 'workspace' ? dialog.workspace?.name : undefined} />
-        </label>
+          </label>
+        )}
         {dialog.kind === 'workspace' && <label>Description<textarea name="description" rows={3} maxLength={2000}
           defaultValue={dialog.workspace?.description} /></label>}
         {dialogError && <p className="hosted-error" role="alert">{dialogError}</p>}
-        <button className="primary" disabled={busy}>{dialog.kind === 'delete' ? 'Delete workspace' : 'Save'}</button>
+        <button className="primary" disabled={busy}>
+          {dialog.kind === 'delete' ? 'Delete workspace' : dialog.kind === 'replace' ? 'Replace document' : 'Save'}
+        </button>
       </form>
     </Dialog>}
   </main>

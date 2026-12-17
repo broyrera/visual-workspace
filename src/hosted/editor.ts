@@ -196,8 +196,8 @@ export function createHostedEditor(
     }
   }
 
-  function retry() {
-    if (confirmationRequired && window.confirm('Apply these destructive changes to the hosted document?')) {
+  function retry(confirmDestructive = false) {
+    if (confirmationRequired && confirmDestructive) {
       pending[0] = { ...pending[0], confirmDestructive: true }
       confirmationRequired = false
       blocked = false
@@ -213,9 +213,6 @@ export function createHostedEditor(
     }
     const destructive = commands.some(command => command.type === 'deleteEntities' || command.type === 'deleteConnections' ||
       command.type === 'deleteNodes' || command.type === 'deleteStrokes')
-    if (destructive && !window.confirm('Delete the selected items from this hosted document?')) {
-      return { ok: false as const, issues: [{ code: 'invalid_precondition' as const, path: 'commands', message: 'Deletion cancelled.' }] }
-    }
     const clientMutationId = crypto.randomUUID()
     return { ok: true as const, item: { clientMutationId, commands, confirmDestructive: destructive },
       context: previewContext(initial.id, accountId, clientMutationId) }
@@ -261,6 +258,7 @@ export function createHostedEditor(
     get revoked() { return revoked },
     get revision() { return canonical.revision },
     get hasDraft() { return pending.length > 0 },
+    get needsConfirmation() { return confirmationRequired },
     get canRetry() { return !readOnly && !revoked && pending.length > 0 && (!blocked || confirmationRequired) },
     attach() {
       detached = false
