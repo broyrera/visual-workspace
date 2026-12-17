@@ -7,8 +7,8 @@ import (
 	"io"
 	"log"
 	"mime"
-	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -28,15 +28,17 @@ const documentBodyLimit = 11 * 1024 * 1024
 const smallBodyLimit = 16 * 1024
 
 type Options struct {
-	Auth          *auth.Service
-	Workspaces    workspace.Service
-	Documents     document.Service
-	Origin        string
-	SecureCookies bool
-	Web           http.Handler
-	Collaboration *collaboration.Hub
-	Agents        *agent.Service
-	RemoteMCP     http.Handler
+	Auth           *auth.Service
+	Workspaces     workspace.Service
+	Documents      document.Service
+	Origin         string
+	SecureCookies  bool
+	ProductionHost string
+	TrustedProxy   netip.Addr
+	Web            http.Handler
+	Collaboration  *collaboration.Hub
+	Agents         *agent.Service
+	RemoteMCP      http.Handler
 }
 
 type api struct{ Options }
@@ -57,7 +59,7 @@ func (a api) mount(r chi.Router) {
 			return map[string]bool{"revoked": true}, a.Agents.Revoke(r.Context(), actor, id)
 		}))
 	}
-	rate := &authLimits{windows: make(map[string]authWindow), hashing: make(chan struct{}, 4)}
+	rate := &authLimits{windows: make(map[string]authWindow), hashing: make(chan struct{}, 4), trustedProxy: a.TrustedProxy}
 	r.With(rate.limit).Post("/auth/register", a.credentials(true))
 	r.With(rate.limit).Post("/auth/login", a.credentials(false))
 	r.Post("/auth/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -226,8 +228,9 @@ func (a api) cookie(w http.ResponseWriter, value string, age int) {
 func (a api) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		origins := r.Header.Values("Origin")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead &&
-			(r.Header.Get("Origin") != a.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site") {
+			(len(origins) != 1 || origins[0] != a.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site") {
 			sendError(w, 403, "csrf_rejected", "The request origin is not allowed.", nil)
 			return
 		}
@@ -240,10 +243,11 @@ type authWindow struct {
 	count int
 }
 type authLimits struct {
-	mu      sync.Mutex
-	windows map[string]authWindow
-	sweep   time.Time
-	hashing chan struct{}
+	mu           sync.Mutex
+	windows      map[string]authWindow
+	sweep        time.Time
+	hashing      chan struct{}
+	trustedProxy netip.Addr
 }
 
 func (limits *authLimits) allow(host string, now time.Time) bool {
@@ -274,11 +278,7 @@ func (limits *authLimits) allow(host string, now time.Time) bool {
 
 func (limits *authLimits) limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		if limits.allow(host, time.Now()) {
+		if limits.allow(clientAddress(r, limits.trustedProxy), time.Now()) {
 			select {
 			case limits.hashing <- struct{}{}:
 				defer func() { <-limits.hashing }()

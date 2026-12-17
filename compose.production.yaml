@@ -1,0 +1,92 @@
+services:
+  postgres:
+    image: postgres:18.6-bookworm
+    init: true
+    mem_limit: 512m
+    pids_limit: 128
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-visual_workspace}
+      POSTGRES_USER: ${POSTGRES_USER:-visual_workspace}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  workspace:
+    build: .
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      VISUAL_WORKSPACE_API_ADDR: 0.0.0.0:8080
+      VISUAL_WORKSPACE_ORIGIN: ${VISUAL_WORKSPACE_ORIGIN:?Set the public HTTPS origin}
+      VISUAL_WORKSPACE_DATABASE_URL_FILE: /run/secrets/database_url
+      VISUAL_WORKSPACE_TRUSTED_PROXY: ${VISUAL_WORKSPACE_TRUSTED_PROXY:-}
+      GOMEMLIMIT: 384MiB
+    secrets: [database_url]
+    networks:
+      - edge
+      - backend
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/readyz', {headers: {host: new URL(process.env.VISUAL_WORKSPACE_ORIGIN).host}}).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10-alpine
+    init: true
+    mem_limit: 256m
+    pids_limit: 128
+    depends_on:
+      workspace:
+        condition: service_healthy
+    environment:
+      VISUAL_WORKSPACE_DOMAIN: ${VISUAL_WORKSPACE_DOMAIN:?Set the public domain name}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge
+    restart: unless-stopped
+
+networks:
+  edge:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  database_url:
+    file: ${VISUAL_WORKSPACE_DATABASE_SECRET_PATH:?Set the path to the PostgreSQL URL secret file}
+  postgres_password:
+    file: ${VISUAL_WORKSPACE_POSTGRES_PASSWORD_FILE:?Set the path to the PostgreSQL password secret file}

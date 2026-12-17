@@ -58,10 +58,32 @@ func Handler(agents agent.Service, workspaces workspace.Service, documents docum
 		case err != nil:
 			http.Error(w, "Agent authentication is temporarily unavailable", http.StatusServiceUnavailable)
 		default:
-			transport.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credentialKey{}, credential)))
+			transport.ServeHTTP(privateResponse{ResponseWriter: w}, r.WithContext(context.WithValue(r.Context(), credentialKey{}, credential)))
 		}
 	})
 }
+
+// Preserve the cache policy when the MCP SDK configures streaming headers.
+type privateResponse struct{ http.ResponseWriter }
+
+func (w privateResponse) WriteHeader(status int) {
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w privateResponse) Write(body []byte) (int, error) {
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	return w.ResponseWriter.Write(body)
+}
+
+func (w privateResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w privateResponse) FlushError() error {
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w privateResponse) Flush() { _ = w.FlushError() }
 
 func allowedHost(configured *url.URL, host string) bool {
 	if configured == nil || configured.Host == "" || host == "" {

@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"io/fs"
 	"net/http"
+	"os"
+	"strings"
 
 	"github.com/broyrera/visual-workspace/apps/api/internal/health"
 	"github.com/go-chi/chi/v5"
@@ -11,13 +14,8 @@ import (
 func Router(ready func() bool, options Options) http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
-	router.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("X-Frame-Options", "DENY")
-			next.ServeHTTP(w, r)
-		})
-	})
+	router.Use(protectHTTP(options))
+	router.Use(limitRequests(24))
 	router.Get("/healthz", health.Live)
 	router.Get("/readyz", health.Ready(ready))
 	if options.RemoteMCP != nil {
@@ -41,7 +39,8 @@ func Router(ready func() bool, options Options) http.Handler {
 }
 
 func Static(directory string) http.Handler {
-	assets := http.FileServer(http.Dir(directory))
+	files := os.DirFS(directory)
+	assets := http.FileServer(http.FS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -52,8 +51,17 @@ func Static(directory string) http.Handler {
 			len(r.URL.Path) > len("/documents/") && r.URL.Path[:len("/documents/")] == "/documents/":
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, directory+"/index.html")
+		case strings.HasPrefix(r.URL.Path, "/assets/"):
+			name := strings.TrimPrefix(r.URL.Path, "/")
+			if fs.ValidPath(name) {
+				if info, err := fs.Stat(files, name); err == nil && info.Mode().IsRegular() {
+					assets.ServeHTTP(w, r)
+					return
+				}
+			}
+			http.NotFound(w, r)
 		default:
-			assets.ServeHTTP(w, r)
+			http.NotFound(w, r)
 		}
 	})
 }

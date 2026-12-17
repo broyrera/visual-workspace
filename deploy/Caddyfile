@@ -1,0 +1,7 @@
+{$VISUAL_WORKSPACE_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy workspace:8080 {
+		header_up X-Real-IP {remote_host}
+	}
+}

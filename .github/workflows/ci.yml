@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'phase-*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend:
+    name: TypeScript, lint, schemas, unit tests & build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run schemas:check
+      - run: npm test
+      - run: npm run build
+
+  backend:
+    name: Go build & race-enabled PostgreSQL tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.6-bookworm
+        env:
+          POSTGRES_DB: visual_workspace_test
+          POSTGRES_USER: visual_workspace
+          POSTGRES_PASSWORD: ci-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U visual_workspace -d visual_workspace_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: apps/api/go.sum
+      - run: npm ci
+      - name: Go build
+        working-directory: apps/api
+        run: go build ./...
+      - name: Go race & PostgreSQL integration tests
+        working-directory: apps/api
+        env:
+          VISUAL_WORKSPACE_TEST_DATABASE_URL: postgres://visual_workspace:ci-test-password@127.0.0.1:5432/visual_workspace_test?sslmode=disable
+        run: go test -race -count=1 ./...
+
+  container:
+    name: Container build verification
+    runs-on: ubuntu-latest
+    needs: [frontend, backend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -60,7 +60,8 @@ func (a api) acceptInvite(w http.ResponseWriter, r *http.Request, actor user.Use
 }
 
 func (a api) connectCollaboration(w http.ResponseWriter, r *http.Request) {
-	if !a.Collaboration.AllowsOrigin(r.Header.Get("Origin")) {
+	origins := r.Header.Values("Origin")
+	if len(origins) != 1 || !a.Collaboration.AllowsOrigin(origins[0]) {
 		sendError(w, 403, "origin_rejected", "The connection origin is not allowed.", nil)
 		return
 	}

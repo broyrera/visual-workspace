@@ -1626,7 +1626,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     {downloadDrafts()}
   </section></main>
 
-  return <main className="workspace">
+  return <main className={hosted ? 'workspace hosted-board' : 'workspace'}>
     <header className="topbar">
       <div className="brand"><span className="brand-icon"><LayoutGrid size={15} /></span>
         {hosted ? <a className="hosted-back" href={`/hosted?workspace=${hosted.doc.workspaceId}`}>← Library</a> :
@@ -1634,7 +1634,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       </div>
       <div className="board-name">
         <span className="breadcrumb">Workspace</span><span className="slash">/</span>
-        <span>{metadata.title}</span>
+        <span className="board-title" title={metadata.title}>{metadata.title}</span>
         <span className="board-meta">· {board.entities.length} {board.entities.length === 1 ? 'item' : 'items'}</span>
         <button type="button" className="icon rename-board" aria-label="Rename board" title="Rename board"
           disabled={hostedEditor?.readOnly} onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>

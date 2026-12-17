@@ -1,4 +1,4 @@
-FROM node:24.20.0-bookworm-slim AS web-build
+FROM node:24.24.0-bookworm-slim AS web-build
 WORKDIR /app
 COPY package*.json ./
 COPY packages/document-engine/package.json packages/document-engine/package.json
@@ -9,14 +9,14 @@ COPY packages/document-engine packages/document-engine
 COPY apps/engine-worker apps/engine-worker
 RUN npm run build && npm prune --omit=dev
 
-FROM golang:1.26.8-alpine AS api-build
+FROM golang:1.26.12-alpine AS api-build
 WORKDIR /build
 COPY apps/api/go.* ./
 RUN go mod download
 COPY apps/api .
 RUN CGO_ENABLED=0 go build -trimpath -o /visual-workspace ./cmd/server
 
-FROM node:24.20.0-bookworm-slim
+FROM node:24.24.0-bookworm-slim
 WORKDIR /app
 COPY --from=api-build /visual-workspace /usr/local/bin/visual-workspace
 COPY --from=web-build /app/node_modules node_modules

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -35,18 +36,25 @@ func run() error {
 	defer stop()
 	client := engine.Start(ctx, engine.Config{
 		Command: cfg.NodeBinary,
-		Args:    []string{"--experimental-strip-types", cfg.WorkerEntry},
+		Args:    []string{"--max-old-space-size=384", "--experimental-strip-types", cfg.WorkerEntry},
 	})
 	defer client.Close()
-	options := httpapi.Options{Origin: cfg.Origin, SecureCookies: !cfg.Development || strings.HasPrefix(cfg.Origin, "https://")}
+	options := httpapi.Options{
+		Origin: cfg.Origin, SecureCookies: !cfg.Development || strings.HasPrefix(cfg.Origin, "https://"),
+		ProductionHost: cfg.ProductionHost, TrustedProxy: cfg.TrustedProxy,
+	}
 	ready := client.Ready
 	if cfg.WebDirectory != "" {
 		options.Web = httpapi.Static(cfg.WebDirectory)
 	}
 	if cfg.DatabaseURL != "" {
-		pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+		poolConfig, err := cfg.DatabaseConfig()
 		if err != nil {
-			return errors.New("invalid PostgreSQL configuration")
+			return err
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+		if err != nil {
+			return errors.New("could not initialize the PostgreSQL pool")
 		}
 		defer pool.Close()
 		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -77,7 +85,7 @@ func run() error {
 	server := &http.Server{
 		Addr: cfg.Address, Handler: httpapi.Router(ready, options),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 20 * time.Second,
-		WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second,
+		WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024,
 	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.ListenAndServe() }()
@@ -96,7 +104,9 @@ func run() error {
 }
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err := run(); err != nil {
-		log.Fatal(err)
+		slog.Error("server exited", "error", err)
+		os.Exit(1)
 	}
 }

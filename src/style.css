@@ -119,6 +119,23 @@ summary { cursor: pointer; }
 .save i { flex: 0 0 7px; }
 @media (max-width: 490px) { .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 
+.hosted-board { grid-template-rows: auto minmax(0, 1fr) var(--ui-footer-height); }
+.hosted-board .topbar {
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  min-height: var(--ui-header-height);
+}
+.hosted-board .board-name { display: flex; min-width: 0; }
+.hosted-board .board-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hosted-board .top-actions { flex-wrap: wrap; }
+@media (max-width: 1100px) {
+  .hosted-board .topbar {
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 14px;
+    padding-block: 5px;
+  }
+  .hosted-board .top-actions { grid-column: 1 / -1; justify-self: stretch; }
+}
+
 .card { background: color-mix(in srgb, var(--accent) 8%, #1c2027); }
 .card .node-action { position: absolute; display: grid; place-items: center; width: 20px; height: 20px;
   padding: 0; border: 1px solid #48505e; border-radius: 5px; background: #191c21; color: #ccd7e4;

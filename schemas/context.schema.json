@@ -443,7 +443,7 @@
             "additionalProperties": false
           },
           "start": {
-            "anyOf": [
+            "oneOf": [
               {
                 "type": "object",
                 "properties": {
@@ -486,7 +486,7 @@
                     "minLength": 1
                   },
                   "anchor": {
-                    "anyOf": [
+                    "oneOf": [
                       {
                         "type": "object",
                         "properties": {
@@ -556,7 +556,7 @@
             ]
           },
           "end": {
-            "anyOf": [
+            "oneOf": [
               {
                 "type": "object",
                 "properties": {
@@ -599,7 +599,7 @@
                     "minLength": 1
                   },
                   "anchor": {
-                    "anyOf": [
+                    "oneOf": [
                       {
                         "type": "object",
                         "properties": {
@@ -775,7 +775,7 @@
             "minLength": 1
           },
           "sourceAnchor": {
-            "anyOf": [
+            "oneOf": [
               {
                 "type": "object",
                 "properties": {
@@ -836,7 +836,7 @@
             ]
           },
           "targetAnchor": {
-            "anyOf": [
+            "oneOf": [
               {
                 "type": "object",
                 "properties": {
