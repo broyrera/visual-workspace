@@ -83,6 +83,8 @@ import { ExchangeDialog, type ExchangeTab } from './exchange-ui'
 import { EntityInspector, Inspector, type ConnectionUpdatePatch } from './inspector'
 import { Drawing } from './drawing'
 import { Toolbar } from './toolbar'
+import { useCanvasBridge } from './integration/bridge-context'
+import { IntegrationStatus } from './integration/integration-status'
 
 type Initial = Awaited<ReturnType<typeof openBoard>>
 type MenuTarget = { point: Point; node?: string; edge?: string; waypoint?: number }
@@ -750,6 +752,43 @@ function BoardView({ initial }: { initial: Initial }) {
     }
     fitBoundsBox({ x: minX, y: minY, width: maxX - minX, height: maxY - minY })
   }
+
+  const fitEntitiesById = (ids: string[]) => {
+    const currentBoard = editor.getState().history.present.board
+    const entityMap = new Map(currentBoard.entities.map(e => [e.id, e]))
+    const resolveBox = (id: string) => {
+      const targetEntity = entityMap.get(id)
+      return targetEntity && targetEntity.kind !== 'line' ? getEntityBounds(targetEntity) : undefined
+    }
+    const boxes = ids
+      .map(id => entityMap.get(id))
+      .filter((e): e is VisualEntity => !!e)
+      .map(e => getEntityBounds(e, undefined, resolveBox))
+    if (!boxes.length) return
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const b of boxes) {
+      minX = Math.min(minX, b.x); minY = Math.min(minY, b.y)
+      maxX = Math.max(maxX, b.x + b.width); maxY = Math.max(maxY, b.y + b.height)
+    }
+    fitBoundsBox({ x: minX, y: minY, width: maxX - minX, height: maxY - minY })
+  }
+
+  const bridge = useCanvasBridge({
+    editor,
+    backupBeforeReplace: async currentSnapshot => {
+      await saveRecoveryBackup(currentSnapshot, storageRevision.current)
+    },
+    viewportController: {
+      fitBoard: () => requestAnimationFrame(() => {
+        const currentBoard = editor.getState().history.present.board
+        fitEntitiesById(currentBoard.entities.map(e => e.id))
+      }),
+      fitEntities: ids => requestAnimationFrame(() => fitEntitiesById(ids)),
+      focusEntity: id => requestAnimationFrame(() => focusNode(id)),
+      selectEntities: ids => set({ selected: ids, focus: ids.length === 1 ? { kind: 'node', id: ids[0] } : null }),
+    },
+    onNotice: setNotice,
+  })
   const [pickEdge] = useState(() => (id: string, additive?: boolean) => {
     section.current?.focus()
     latest.current.select(id, additive)
@@ -1481,6 +1520,11 @@ function BoardView({ initial }: { initial: Initial }) {
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
+        <IntegrationStatus
+          snapshot={bridge.snapshot}
+          onConnect={bridge.connect}
+          onDisconnect={bridge.disconnect}
+        />
         <button type="button" className="topbar-btn" aria-expanded={showLayers} onClick={() => setShowLayers(v => !v)}>
           <Layers size={13} /> Layers
         </button>

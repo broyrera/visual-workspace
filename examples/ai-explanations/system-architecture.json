@@ -1,0 +1,101 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "Event-Driven Order Processing Architecture",
+  "direction": "RIGHT",
+  "entities": [
+    {
+      "id": "zone-edge",
+      "kind": "container",
+      "title": "Edge & Checkout",
+      "body": "Synchronous customer-facing request path.",
+      "position": { "x": 40, "y": 40 },
+      "size": { "width": 360, "height": 340 }
+    },
+    {
+      "id": "checkout-api",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Order API",
+      "body": "- Validates cart & idempotency key\n- Writes `orders` + outbox row in one DB transaction",
+      "sizing": { "mode": "auto", "minWidth": 260, "maxWidth": 300 },
+      "position": { "x": 70, "y": 145 },
+      "parentId": "zone-edge",
+      "style": { "borderColor": "#6f9fd8" }
+    },
+    {
+      "id": "zone-bus",
+      "kind": "container",
+      "title": "Event Backbone",
+      "body": "Durable log decoupling checkout from downstream fulfillment.",
+      "position": { "x": 540, "y": 40 },
+      "size": { "width": 320, "height": 340 }
+    },
+    {
+      "id": "kafka-topic",
+      "kind": "shape",
+      "shape": "cylinder",
+      "text": "orders.events",
+      "body": "Partitioned by `order_id` for per-order ordering.",
+      "sizing": { "mode": "auto", "minWidth": 220, "maxWidth": 260 },
+      "position": { "x": 575, "y": 155 },
+      "parentId": "zone-bus"
+    },
+    {
+      "id": "zone-consumers",
+      "kind": "container",
+      "title": "Independent Consumers",
+      "body": "Each service maintains its own read model and retry policy.",
+      "position": { "x": 1000, "y": 40 },
+      "size": { "width": 380, "height": 340 }
+    },
+    {
+      "id": "billing-svc",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Billing Worker",
+      "body": "Captures payment via PSP and emits `PaymentCaptured`.",
+      "sizing": { "mode": "auto", "minWidth": 270, "maxWidth": 320 },
+      "position": { "x": 1030, "y": 135 },
+      "parentId": "zone-consumers",
+      "style": { "borderColor": "#5fa882" }
+    },
+    {
+      "id": "inventory-svc",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Inventory Worker",
+      "body": "Reserves SKU stock and triggers warehouse pick list.",
+      "sizing": { "mode": "auto", "minWidth": 270, "maxWidth": 320 },
+      "position": { "x": 1030, "y": 250 },
+      "parentId": "zone-consumers",
+      "style": { "borderColor": "#c79c52" }
+    }
+  ],
+  "relations": [
+    {
+      "id": "rel-publish",
+      "source": "checkout-api",
+      "target": "kafka-topic",
+      "title": "Publish OrderPlaced",
+      "semantics": { "type": "event", "direction": "forward" },
+      "style": { "pattern": "dashed", "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "rel-consume-billing",
+      "source": "kafka-topic",
+      "target": "billing-svc",
+      "title": "Consume (billing)",
+      "semantics": { "type": "event", "direction": "forward" },
+      "style": { "pattern": "dashed", "endMarker": "arrow" }
+    },
+    {
+      "id": "rel-consume-inv",
+      "source": "kafka-topic",
+      "target": "inventory-svc",
+      "title": "Consume (inventory)",
+      "semantics": { "type": "event", "direction": "forward" },
+      "style": { "pattern": "dashed", "endMarker": "arrow" }
+    }
+  ]
+}

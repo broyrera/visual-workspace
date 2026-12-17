@@ -1,0 +1,87 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "B2B SaaS Growth Strategy Brainstorm",
+  "direction": "RIGHT",
+  "entities": [
+    {
+      "id": "goal",
+      "kind": "mindmap",
+      "title": "Q3 Goal: Double Self-Serve Activation",
+      "category": "North Star",
+      "body": "Increase 7-day team activation from **18% → 36%** without expanding sales headcount.",
+      "tone": "blue",
+      "sizing": { "mode": "auto", "minWidth": 280, "maxWidth": 340 },
+      "position": { "x": 40, "y": 190 }
+    },
+    {
+      "id": "zone-plg",
+      "kind": "container",
+      "title": "Product-Led Levers",
+      "body": "Reduce time-to-first-value during onboarding.",
+      "position": { "x": 480, "y": 30 },
+      "size": { "width": 390, "height": 290 }
+    },
+    {
+      "id": "idea-templates",
+      "kind": "sticky",
+      "content": "Interactive starter templates tailored by role (PM, Eng, Ops) so teams see value in < 2 minutes.",
+      "position": { "x": 515, "y": 135 },
+      "size": { "width": 320, "height": 140 },
+      "parentId": "zone-plg"
+    },
+    {
+      "id": "zone-dist",
+      "kind": "container",
+      "title": "Distribution & Conversion",
+      "body": "Expand organic acquisition and team invites.",
+      "position": { "x": 480, "y": 360 },
+      "size": { "width": 390, "height": 290 }
+    },
+    {
+      "id": "idea-share",
+      "kind": "sticky",
+      "content": "Read-only public share links with a one-click 'Duplicate to workspace' viral loop.",
+      "position": { "x": 515, "y": 465 },
+      "size": { "width": 320, "height": 140 },
+      "parentId": "zone-dist"
+    },
+    {
+      "id": "tradeoff",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Key Trade-Off",
+      "category": "Decision",
+      "body": "- **Prioritize onboarding first**: fixing activation multiplies every future acquisition channel.\n- **Defer enterprise SSO** until Q4 unless 3+ annual deals block on it.",
+      "sizing": { "mode": "auto", "minWidth": 300, "maxWidth": 360 },
+      "position": { "x": 990, "y": 215 },
+      "style": { "borderColor": "#c79c52" }
+    }
+  ],
+  "relations": [
+    {
+      "id": "rel-g-plg",
+      "source": "goal",
+      "target": "idea-templates",
+      "title": "Primary lever",
+      "semantics": { "type": "support", "direction": "forward" },
+      "style": { "color": "#5fa882", "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "rel-g-dist",
+      "source": "goal",
+      "target": "idea-share",
+      "title": "Secondary lever",
+      "semantics": { "type": "support", "direction": "forward" },
+      "style": { "pattern": "dashed", "endMarker": "arrow" }
+    },
+    {
+      "id": "rel-plg-tradeoff",
+      "source": "idea-templates",
+      "target": "tradeoff",
+      "title": "Informs priority",
+      "semantics": { "type": "causation", "direction": "forward" },
+      "style": { "endMarker": "arrow" }
+    }
+  ]
+}

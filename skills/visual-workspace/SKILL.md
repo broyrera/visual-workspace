@@ -1,0 +1,86 @@
+---
+name: visual-workspace
+description: Use Visual Workspace as a live, persistent visual reasoning medium through MCP tools. Activate when explaining concepts, architecture, processes, decisions, learning topics, or brainstorming visually on a connected canvas, or when incrementally refining an existing diagram.
+---
+
+# Visual Workspace — Visual Reasoning Skill
+
+Visual Workspace is a **general-purpose, AI-editable visual thinking canvas** for continuous human–AI reasoning. Treat the live canvas as a shared medium for thinking and explaining—not merely a final diagram generator or a mindmap-only tool.
+
+## Core Reasoning Workflow
+
+Follow this loop whenever a live Visual Workspace canvas is connected:
+
+```text
+Understand the user's objective
+  → Check live canvas state (get_canvas_state)
+  → Identify the explanatory structure
+  → Select a visual representation
+  → Decide appropriate information density
+  → Construct or incrementally update the canvas (import_diagram / apply_canvas_patch)
+  → Inspect diagnostics (check_canvas)
+  → Make targeted improvements & focus relevant region (focus_canvas)
+```
+
+## Conversation Behavior
+
+1. **Use the live canvas directly when connected.** Do not reply only with Markdown, Mermaid, ASCII art, or raw JSON when the user asks for a visual explanation and a canvas is paired.
+2. **Explain alongside the visual.** Continue conversing naturally—summarize what you placed or changed on the canvas and highlight key insights.
+3. **Never recreate the whole board on follow-ups.** When the user asks to go deeper, compare alternatives, or fix a detail:
+   - Read the relevant scope with `get_canvas_context`.
+   - Identify stable entity and connection IDs.
+   - Apply the minimum meaningful atomic `apply_canvas_patch` (or `import_diagram` in `append` mode for a new adjacent region).
+   - Preserve unrelated user work and stable IDs.
+4. **Respect user ownership and revisions.**
+   - Pass `expectedRevision` from `get_canvas_state` on mutations.
+   - If you receive `interaction_active` or `revision_conflict`, re-read `get_canvas_state` / `get_canvas_context` and retry cleanly.
+   - Never pass `confirmReplace: true` or `confirmDestructive: true` without explicit user approval.
+
+## Selecting the Right Visual Representation
+
+Do **not** force every topic into a mind map. Compose existing primitives to match the subject:
+
+| Explanatory Goal | Preferred Composition |
+| --- | --- |
+| Hierarchical breakdown / taxonomy | Mindmap hierarchy (`kind: "mindmap"` + `hierarchy` edges) |
+| Process, workflow, or branching logic | Flowchart (`shape`: `rounded-rectangle`, `diamond`, `cylinder` + directed `relation` edges) |
+| Dependencies, protocols, or causality | Directed graph (`shape` / `mindmap` + semantic `relation` edges with labels) |
+| System boundaries, layers, or phases | Containers (`kind: "container"`) grouping contained members (`parentId`) |
+| Comparing options or trade-offs | Side-by-side containers or aligned columns with contrast connections |
+| Chronological sequence or roadmap | Linear horizontal/vertical stages with sequence labels |
+| Brainstorming or open exploration | Mixed sticky notes (`kind: "sticky"`), text callouts, and freeform clusters |
+| Complex technical explanation | Mixed composition: containers + detailed explanatory cards + compact labels |
+
+## Information Density Rules
+
+A node represents a **coherent idea**, not necessarily a single keyword.
+
+- **Use visible `body` (Markdown) for essential explanations.** Do not hide core reasoning inside `notes`. Reserve `notes` for optional deeper references or caveats.
+- **Mix compact and detailed nodes intentionally:**
+  - Compact keyword/actor nodes (`sizing: { mode: "fixed-width", maxWidth: 200 }`) when the label is self-explanatory.
+  - Explanatory cards (`sizing: { mode: "fixed-width", maxWidth: 360 }` or `440`) with `title` + `body` (multi-sentence prose, bullet lists, or short fenced code blocks) when understanding requires context.
+- **Do not over-fragment** a coherent concept into five tiny one-word boxes just to keep boxes small.
+- **Do not wall-of-text** the entire canvas when structured bullets and meaningful connections communicate faster.
+
+## Connection Reasoning
+
+Every connector must communicate real meaning:
+
+- Set explicit `semantics.type` (e.g., `request`, `response`, `event`, `dependency`, `causation`, `comparison`, `branch`, `association`) and `semantics.direction` (`forward`, `reverse`, `bidirectional`, `undirected`).
+- Match visual markers and stroke patterns to meaning (e.g., solid + `filled-arrow` for synchronous flow, dashed + `arrow` for async events/dependencies, dotted for responses).
+- Add concise edge `title` labels whenever the relationship would otherwise be ambiguous, and leave enough gap between nodes so labels do not collide with borders.
+
+## Post-Edit Diagnostic Loop
+
+After constructing or modifying a diagram:
+1. Call `check_canvas` to detect `overlapping_entities`, `clipped_child`, `content_overflow`, or `unlabeled_connector`.
+2. Fix confirmed issues with targeted `apply_canvas_patch` or scoped `layout_canvas` (avoid moving unrelated content).
+3. Use `focus_canvas` sparingly when directing attention to a new section or updated region.
+
+## Reference Guides
+
+Read these targeted references as needed:
+- [references/visual-reasoning.md](references/visual-reasoning.md) — Representation patterns and density heuristics.
+- [references/canvas-operations.md](references/canvas-operations.md) — Exact MCP tool contracts, compact exchange v3, and patch v2 templates.
+- [references/composition-guide.md](references/composition-guide.md) — Spacing, container headers, colors, and diagnostic remediation.
+- [references/examples.md](references/examples.md) — End-to-end creation and incremental follow-up walkthroughs.
