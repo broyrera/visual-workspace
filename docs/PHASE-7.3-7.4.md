@@ -29,6 +29,8 @@ AI Agent (MCP stdio client)
   - Compact topbar status pill (`Agent offline`, `Connecting…`, `Agent connected`, `Agent editing…`, `Bridge error`) with pairing popover and copyable MCP config.
   - Supports `?bridgeToken=...&bridgePort=...` quick-pair URL (immediately strips token from browser URL).
   - Enforces `expectedRevision` conflict detection, `activeInteraction` guards, `confirmReplace: true` + mandatory recovery backup on replace, and `confirmDestructive: true` on broad deletions.
+- **Google Antigravity Setup (`scripts/setup-antigravity.mjs`)**:
+  - `npm run setup:antigravity` verifies `server/mcp-server.ts` with the absolute Node binary (`process.execPath`), detects `~/.gemini/config` and `~/.gemini/antigravity`, backs up existing `mcp_config.json` before modifying, preserves all existing MCP server entries, installs `skills/visual-workspace/` globally to `~/.gemini/config/skills/visual-workspace/`, and is strictly idempotent.
 - **Visual Reasoning Skill (`skills/visual-workspace/`)**:
   - `SKILL.md` + `references/{visual-reasoning,canvas-operations,composition-guide,examples}.md`.
 - **AI Explanation Examples (`examples/ai-explanations/`)**:

@@ -15,7 +15,17 @@ Open the URL printed by Vite. Click a branch counter to collapse or expand it. C
 
 ## Connect an AI Agent (MCP Live Canvas)
 
-Start the web app (`npm run dev`), then configure your MCP-compatible AI client (Claude Desktop, Cursor, Windsurf, Antigravity, etc.) to launch the companion MCP stdio server:
+### Google Antigravity (Recommended — One-Command Setup)
+
+```sh
+npm run setup:antigravity
+```
+
+This idempotently detects your local Visual Workspace path and installed Antigravity config directories (`~/.gemini/config` and `~/.gemini/antigravity`), backs up existing `mcp_config.json` files before updating them, registers the stdio MCP server with absolute executable and repository paths, and installs the global `visual-workspace` skill (`SKILL.md` + `references/`) so you can use the canvas from any project. Pass `-- --dry-run` to preview changes or `-- --token <secret>` to pin a reusable pairing token.
+
+### Manual MCP Client Configuration
+
+Start the web app (`npm run dev`), then configure your MCP-compatible AI client (Claude Desktop, Cursor, Windsurf, etc.) to launch the companion MCP stdio server:
 
 ```json
 {
