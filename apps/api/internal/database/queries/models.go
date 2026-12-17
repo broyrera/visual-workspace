@@ -75,6 +75,20 @@ type Workspace struct {
 	DeletedAt   pgtype.Timestamptz
 }
 
+type WorkspaceInvitation struct {
+	ID          pgtype.UUID
+	WorkspaceID pgtype.UUID
+	TokenHash   []byte
+	Role        string
+	Email       string
+	CreatedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+	AcceptedAt  pgtype.Timestamptz
+	AcceptedBy  pgtype.UUID
+}
+
 type WorkspaceMember struct {
 	WorkspaceID pgtype.UUID
 	UserID      pgtype.UUID

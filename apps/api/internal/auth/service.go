@@ -28,6 +28,7 @@ const passwordCost = 12
 type Service struct {
 	pool              *pgxpool.Pool
 	dummyPasswordHash []byte
+	SessionRevoked    func(pgtype.UUID)
 }
 
 func New(pool *pgxpool.Pool) (*Service, error) {
@@ -109,20 +110,37 @@ func (s *Service) Login(ctx context.Context, email, password string) (user.User,
 	return current, value, err
 }
 
+type Session struct {
+	User user.User
+	ID   pgtype.UUID
+}
+
 func (s *Service) Authenticate(ctx context.Context, value string) (user.User, error) {
+	session, err := s.AuthenticateSession(ctx, value)
+	return session.User, err
+}
+
+func (s *Service) AuthenticateSession(ctx context.Context, value string) (Session, error) {
 	if len(value) != 43 {
-		return user.User{}, database.ErrUnauthenticated
+		return Session{}, database.ErrUnauthenticated
 	}
 	row, err := queries.New(s.pool).Authenticate(ctx, digest(value))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return user.User{}, database.ErrUnauthenticated
+		return Session{}, database.ErrUnauthenticated
 	}
-	return user.User(row), err
+	return Session{User: user.User{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName}, ID: row.SessionID}, err
 }
 
 func (s *Service) Revoke(ctx context.Context, value string) error {
 	if len(value) != 43 {
 		return nil
 	}
-	return queries.New(s.pool).RevokeSession(ctx, digest(value))
+	id, err := queries.New(s.pool).RevokeSession(ctx, digest(value))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err == nil && s.SessionRevoked != nil {
+		s.SessionRevoked(id)
+	}
+	return err
 }

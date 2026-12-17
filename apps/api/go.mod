@@ -3,6 +3,7 @@ module github.com/broyrera/visual-workspace/apps/api
 go 1.24.0
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/go-chi/chi/v5 v5.2.5
 	github.com/jackc/pgx/v5 v5.7.6
 	github.com/pressly/goose/v3 v3.26.0

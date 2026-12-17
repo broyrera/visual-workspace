@@ -13,6 +13,7 @@ import (
 
 	schema "github.com/broyrera/visual-workspace/apps/api/database"
 	"github.com/broyrera/visual-workspace/apps/api/internal/auth"
+	"github.com/broyrera/visual-workspace/apps/api/internal/collaboration"
 	"github.com/broyrera/visual-workspace/apps/api/internal/config"
 	"github.com/broyrera/visual-workspace/apps/api/internal/database"
 	"github.com/broyrera/visual-workspace/apps/api/internal/document"
@@ -59,8 +60,10 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		options.Workspaces = workspace.Service{Pool: pool}
-		options.Documents = document.Service{Pool: pool, Engine: client}
+		options.Collaboration = collaboration.New(ctx, pool, cfg.Origin)
+		options.Auth.SessionRevoked = options.Collaboration.SessionRevoked
+		options.Workspaces = workspace.Service{Pool: pool, AccessChanged: options.Collaboration.WorkspaceChanged}
+		options.Documents = document.Service{Pool: pool, Engine: client, Committed: options.Collaboration.Publish}
 		ready = func() bool {
 			check, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()

@@ -11,7 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Service struct{ Pool *pgxpool.Pool }
+type Service struct {
+	Pool          *pgxpool.Pool
+	AccessChanged func(pgtype.UUID)
+}
+
+func (s Service) notifyAccess(id pgtype.UUID) {
+	if s.AccessChanged != nil {
+		s.AccessChanged(id)
+	}
+}
 
 type Workspace struct {
 	ID          pgtype.UUID `json:"id"`
@@ -19,6 +28,7 @@ type Workspace struct {
 	Description string      `json:"description"`
 	Personal    bool        `json:"personal"`
 	Role        string      `json:"role"`
+	Shared      bool        `json:"shared"`
 }
 
 func WriteAllowed(role string) bool { return role == "owner" || role == "editor" }
@@ -100,7 +110,7 @@ func (s Service) Update(ctx context.Context, id, actor pgtype.UUID, name, descri
 }
 
 func (s Service) Delete(ctx context.Context, id, actor pgtype.UUID, confirmation string) error {
-	return s.administer(ctx, id, actor, func(q *queries.Queries, w Workspace) error {
+	err := s.administer(ctx, id, actor, func(q *queries.Queries, w Workspace) error {
 		if w.Personal {
 			return database.ErrForbidden
 		}
@@ -109,6 +119,10 @@ func (s Service) Delete(ctx context.Context, id, actor pgtype.UUID, confirmation
 		}
 		return q.DeleteWorkspace(ctx, id)
 	})
+	if err == nil {
+		s.notifyAccess(id)
+	}
+	return err
 }
 
 func (s Service) administer(ctx context.Context, id, actor pgtype.UUID, fn func(*queries.Queries, Workspace) error) error {

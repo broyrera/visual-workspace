@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/broyrera/visual-workspace/apps/api/internal/auth"
+	"github.com/broyrera/visual-workspace/apps/api/internal/collaboration"
 	"github.com/broyrera/visual-workspace/apps/api/internal/database"
 	"github.com/broyrera/visual-workspace/apps/api/internal/document"
 	"github.com/broyrera/visual-workspace/apps/api/internal/engine"
@@ -32,6 +33,7 @@ type Options struct {
 	Origin        string
 	SecureCookies bool
 	Web           http.Handler
+	Collaboration *collaboration.Hub
 }
 
 type api struct{ Options }
@@ -40,6 +42,10 @@ type endpoint func(http.ResponseWriter, *http.Request, user.User) (any, error)
 
 func (a api) mount(r chi.Router) {
 	r.Use(a.protect)
+	if a.Collaboration != nil {
+		r.Get("/collaboration", a.connectCollaboration)
+	}
+	r.Post("/invitations/accept", a.require(200, a.acceptInvite))
 	rate := &authLimits{windows: make(map[string]authWindow), hashing: make(chan struct{}, 4)}
 	r.With(rate.limit).Post("/auth/register", a.credentials(true))
 	r.With(rate.limit).Post("/auth/login", a.credentials(false))
@@ -63,6 +69,7 @@ func (a api) mount(r chi.Router) {
 		return a.Workspaces.Create(r.Context(), u.ID, in.Name, in.Description)
 	}))
 	r.Route("/workspaces/{workspaceId}", func(r chi.Router) {
+		a.sharingRoutes(r)
 		r.Get("/", a.resource("workspaceId", 200, func(_ http.ResponseWriter, r *http.Request, actor, id pgtype.UUID) (any, error) {
 			return a.Workspaces.Read(r.Context(), id, actor)
 		}))
@@ -376,6 +383,12 @@ func fail(w http.ResponseWriter, err error) {
 		sendError(w, 404, "not_found", "The requested resource is unavailable.", nil)
 	case errors.Is(err, database.ErrConflict):
 		sendError(w, 409, "already_exists", "An account with that email already exists.", nil)
+	case errors.Is(err, workspace.ErrInvitation):
+		sendError(w, 410, "invitation_unavailable", err.Error(), nil)
+	case errors.Is(err, workspace.ErrInvitationEmail):
+		sendError(w, 403, "invitation_email_required", err.Error(), nil)
+	case errors.Is(err, workspace.ErrOwnerProtected), errors.Is(err, workspace.ErrPersonalSharing):
+		sendError(w, 403, "workspace_protected", err.Error(), nil)
 	case errors.Is(err, document.ErrMutationID):
 		sendError(w, 409, "mutation_id_reused", err.Error(), nil)
 	case errors.Is(err, document.ErrArchived):

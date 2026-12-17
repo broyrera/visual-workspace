@@ -26,8 +26,16 @@ type Engine interface {
 }
 
 type Service struct {
-	Pool   *pgxpool.Pool
-	Engine Engine
+	Pool      *pgxpool.Pool
+	Engine    Engine
+	Committed func(Commit)
+}
+
+type Commit struct {
+	DocumentID pgtype.UUID
+	ActorID    pgtype.UUID
+	Revision   int64
+	MutationID string
 }
 
 var (
@@ -369,6 +377,7 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 		return nil, ErrConfirmation
 	}
 
+	var committedRevision int64
 	err = database.Transaction(ctx, s.Pool, func(q *queries.Queries) error {
 		access, err := workspace.LockWrite(ctx, q, base.WorkspaceID, actor)
 		if err != nil {
@@ -404,6 +413,9 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 				return err
 			}
 		}
+		if !next.IsNoOp {
+			committedRevision = row.Revision
+		}
 		result, err = json.Marshal(MutationResult{Document: present(row, access.Role), IsNoOp: next.IsNoOp, Warnings: next.Warnings})
 		if err != nil {
 			return err
@@ -413,6 +425,9 @@ func (s Service) Mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 			BaseRevision: baseRevision, CommittedRevision: row.Revision, Result: result,
 		})
 	})
+	if err == nil && committedRevision > 0 && s.Committed != nil {
+		s.Committed(Commit{DocumentID: id, ActorID: actor, Revision: committedRevision, MutationID: m.ClientMutationID})
+	}
 	return result, err
 }
 

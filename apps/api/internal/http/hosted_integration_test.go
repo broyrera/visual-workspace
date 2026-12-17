@@ -86,23 +86,24 @@ func (e pausedEngine) Call(ctx context.Context, request engine.Request) (json.Ra
 	return result, err
 }
 
-func TestHostedPostgresIntegrity(t *testing.T) {
+func integrationPostgres(t *testing.T) (context.Context, *pgxpool.Pool) {
+	t.Helper()
 	url := os.Getenv("VISUAL_WORKSPACE_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("VISUAL_WORKSPACE_TEST_DATABASE_URL is required for PostgreSQL integration")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	admin, err := pgxpool.New(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(admin.Close)
 	isolated := "hosted_test_" + strings.ReplaceAll(database.NewUUID().String(), "-", "")
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+isolated); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = admin.Exec(context.Background(), "DROP SCHEMA "+isolated+" CASCADE") }()
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP SCHEMA "+isolated+" CASCADE") })
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +113,7 @@ func TestHostedPostgresIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	db := stdlib.OpenDBFromPool(pool)
 	defer db.Close()
 	if database.Ready(ctx, pool) {
@@ -124,7 +125,11 @@ func TestHostedPostgresIntegrity(t *testing.T) {
 	if !database.Ready(ctx, pool) {
 		t.Fatal("migrated schema reported unavailable")
 	}
+	return ctx, pool
+}
 
+func TestHostedPostgresIntegrity(t *testing.T) {
+	ctx, pool := integrationPostgres(t)
 	worker := engine.Start(ctx, engine.Config{Command: "node", Args: []string{"--experimental-strip-types", "../../../engine-worker/src/main.ts"}})
 	defer worker.Close()
 	for !worker.Ready() {
@@ -258,20 +263,7 @@ func TestHostedPostgresIntegrity(t *testing.T) {
 		replies <- request(gated, "POST", path+"/mutations", viewerCookie, mutate("revoked", "2", "Revoked edit"), testOrigin)
 	}()
 	awaitWorker(gate.ready)
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(context.Background())
-	if _, err := tx.Exec(ctx, "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", team.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, "DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=$2", team.ID, viewer.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	status(t, req("DELETE", teamPath+"/members/"+viewer.ID.String(), cookie, nil), 200)
 	close(gate.resume)
 	status(t, <-replies, 404)
 

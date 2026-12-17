@@ -45,7 +45,7 @@ func Static(directory string) http.Handler {
 			return
 		}
 		switch {
-		case r.URL.Path == "/", r.URL.Path == "/hosted", r.URL.Path == "/account",
+		case r.URL.Path == "/", r.URL.Path == "/hosted", r.URL.Path == "/account", r.URL.Path == "/invite",
 			len(r.URL.Path) > len("/documents/") && r.URL.Path[:len("/documents/")] == "/documents/":
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, directory+"/index.html")

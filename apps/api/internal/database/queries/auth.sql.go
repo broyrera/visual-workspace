@@ -12,7 +12,7 @@ import (
 )
 
 const authenticate = `-- name: Authenticate :one
-SELECT u.id, u.email, u.display_name
+SELECT u.id, u.email, u.display_name, s.id AS session_id
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
 `
@@ -21,12 +21,18 @@ type AuthenticateRow struct {
 	ID          pgtype.UUID
 	Email       string
 	DisplayName string
+	SessionID   pgtype.UUID
 }
 
 func (q *Queries) Authenticate(ctx context.Context, tokenHash []byte) (AuthenticateRow, error) {
 	row := q.db.QueryRow(ctx, authenticate, tokenHash)
 	var i AuthenticateRow
-	err := row.Scan(&i.ID, &i.Email, &i.DisplayName)
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.SessionID,
+	)
 	return i, err
 }
 
@@ -78,11 +84,24 @@ func (q *Queries) FindCredentials(ctx context.Context, email string) (FindCreden
 	return i, err
 }
 
-const revokeSession = `-- name: RevokeSession :exec
-UPDATE sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL
+const revokeSession = `-- name: RevokeSession :one
+UPDATE sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL RETURNING id
 `
 
-func (q *Queries) RevokeSession(ctx context.Context, tokenHash []byte) error {
-	_, err := q.db.Exec(ctx, revokeSession, tokenHash)
-	return err
+func (q *Queries) RevokeSession(ctx context.Context, tokenHash []byte) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, revokeSession, tokenHash)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const sessionActive = `-- name: SessionActive :one
+SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND revoked_at IS NULL AND expires_at > now())
+`
+
+func (q *Queries) SessionActive(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, sessionActive, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
