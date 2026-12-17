@@ -128,10 +128,13 @@ bearer_token_env_var = "VISUAL_WORKSPACE_AGENT_TOKEN"`
         </details>
       </div>}
       {status && <p role="status">{status}</p>}
-      {credentials && <>
-        <h3>Your agent credentials</h3>
-        {credentials.length ? <ul>{credentials.map(credential => {
-          const expired = Date.parse(credential.expiresAt) <= Date.now()
+      {credentials && (() => {
+        const now = Date.now()
+        const isExpired = (c: Credential) => Date.parse(c.expiresAt) <= now
+        const active = credentials.filter(c => !c.revokedAt && !isExpired(c))
+        const inactive = credentials.filter(c => !!c.revokedAt || isExpired(c))
+        const renderItem = (credential: Credential) => {
+          const expired = isExpired(credential)
           const target = documents.find(doc => doc.id === credential.documentId)?.title ??
             (credential.documentId ? `Document ${credential.documentId}` : workspace?.name ?? `Workspace ${credential.workspaceId}`)
           return <li key={credential.id}>
@@ -140,16 +143,24 @@ bearer_token_env_var = "VISUAL_WORKSPACE_AGENT_TOKEN"`
                 {credential.lastUsedAt && ` · Used ${date.format(new Date(credential.lastUsedAt))}`}</small></span>
             {!credential.revokedAt && !expired && <button type="button" disabled={busy}
               aria-label={`Revoke ${credential.displayName}`} onClick={() => {
-                if (!confirm(`Revoke “${credential.displayName}”?`)) return
                 void action(async () => {
                   await api('/agent-credentials/' + credential.id, 'DELETE')
                   if (issued?.credential.id === credential.id) setIssued(undefined)
                   setCredentials(await api<Credential[]>(endpoint))
+                  setStatus(`Revoked “${credential.displayName}”.`)
                 })
               }}>Revoke</button>}
           </li>
-        })}</ul> : <p>No agent credentials.</p>}
-      </>}
+        }
+        return <>
+          <h3>Your agent credentials</h3>
+          {active.length ? <ul>{active.map(renderItem)}</ul> : <p>No active agent credentials.</p>}
+          {inactive.length > 0 && <details>
+            <summary>Inactive credentials ({inactive.length})</summary>
+            <ul>{inactive.map(renderItem)}</ul>
+          </details>}
+        </>
+      })()}
     </div>
   </Dialog>
 }
