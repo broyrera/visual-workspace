@@ -68,7 +68,6 @@ test('the hosted agent credential works over the stdio relay and broadcasts edit
 
   await page.getByRole('button', { name: 'AI Integrations' }).click()
   await expect(page.getByRole('textbox', { name: 'Agent token', exact: true })).toHaveCount(0)
-  page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Revoke Acceptance agent' }).click()
-  await expect(page.getByText('Revoked', { exact: false })).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('status')).toContainText('Revoked')
 })
