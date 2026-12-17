@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { cardinalitySchema, databaseRelationshipSchema } from './entities.ts'
+import { semanticDataSchema } from './semantic/registry.ts'
 import {
   anchorSpecSchema,
   compositionLayoutPreferencesSchema,
@@ -41,6 +43,8 @@ export { toneSchema, type Tone } from './domain.ts'
 export const partialLinkStyleSchema = linkStyleSchema.partial().strict()
 
 export const partialConnectionSemanticsSchema = z.object({
+  cardinality: cardinalitySchema.nullable().optional(),
+  databaseKind: databaseRelationshipSchema.nullable().optional(),
   type: z.string().nullable().optional(),
   direction: directionalitySchema.optional(),
   description: z.string().nullable().optional(),
@@ -54,6 +58,14 @@ export const geometryPatchSchema = z.object({
 }).strict()
 
 export const entityPatchSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('semantic'),
+    data: semanticDataSchema.optional(),
+    unset: z.array(z.string().min(1)).max(100).optional(),
+    presentation: presentationModeSchema.optional(),
+    sizing: sizingSpecSchema.optional(),
+    color: hexColorSchema.nullable().optional(),
+  }),
   z.object({
     kind: z.literal('mindmap'),
     title: z.string().trim().min(1).optional(),

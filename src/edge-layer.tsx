@@ -1,6 +1,8 @@
 import { memo, useId, useState } from 'react'
 import { ViewportPortal } from '@xyflow/react'
 import type { EndpointMarker } from './domain'
+import { cardinalityMarkers } from './entities'
+import type { ConnectorSnapshot } from './connector'
 import {
   ConnectorEdge,
   HierarchyLine,
@@ -54,6 +56,13 @@ const EdgeItem = memo(function EdgeItem({
   </g>
 })
 
+function displayMarkers(connector: ConnectorSnapshot) {
+  const cardinality = connector.semantics?.cardinality
+  return cardinality
+    ? { start: cardinalityMarkers[cardinality.source], end: cardinalityMarkers[cardinality.target] }
+    : { start: connector.style.startMarker, end: connector.style.endMarker }
+}
+
 export function EdgeLayer({ edges, select, detail, sparse, active }: {
   edges: SceneEdge[]; select: (id: string, additive?: boolean) => void; detail: Detail; sparse: boolean; active?: string
 }) {
@@ -72,8 +81,9 @@ export function EdgeLayer({ edges, select, detail, sparse, active }: {
     if (edge.type === 'hierarchy' || !edge.data) continue
     const { style } = edge.data.connector
     const opacity = style.opacity ?? 1
-    registerMarker(style.startMarker, style.color, opacity)
-    registerMarker(style.endMarker, style.color, opacity)
+    const markers = displayMarkers(edge.data.connector)
+    registerMarker(markers.start, style.color, opacity)
+    registerMarker(markers.end, style.color, opacity)
   }
 
   return <ViewportPortal>
@@ -84,13 +94,15 @@ export function EdgeLayer({ edges, select, detail, sparse, active }: {
         ))}
       </defs>
       {edges.map(edge => {
-        const style = edge.type !== 'hierarchy' && edge.data ? edge.data.connector.style : undefined
+        const connector = edge.type === 'hierarchy' ? undefined : edge.data?.connector
+        const style = connector?.style
+        const markers = connector ? displayMarkers(connector) : undefined
         const opacity = style?.opacity ?? 1
-        const startMarkerId = style && style.startMarker !== 'none'
-          ? markerIdFor(prefix, style.startMarker, style.color, opacity)
+        const startMarkerId = style && markers && markers.start !== 'none'
+          ? markerIdFor(prefix, markers.start, style.color, opacity)
           : undefined
-        const endMarkerId = style && style.endMarker !== 'none'
-          ? markerIdFor(prefix, style.endMarker, style.color, opacity)
+        const endMarkerId = style && markers && markers.end !== 'none'
+          ? markerIdFor(prefix, markers.end, style.color, opacity)
           : undefined
         const showLabel = edge.id === active || !!edge.data?.focused || (edge.type === 'connector-line' && !!edge.data?.selected) || detail !== 'overview' || (sparse && edge.type !== 'hierarchy')
         return <EdgeItem

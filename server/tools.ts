@@ -18,7 +18,7 @@ const SCHEMA_RESOURCES = [
   {
     name: 'compact-exchange-schema',
     uri: 'visual-workspace://schemas/compact-exchange',
-    file: 'compact-exchange.schema.json',
+    file: 'exchange.schema.json',
     description: 'Compact AI exchange schema for creating or importing diagrams (v1–v3).',
   },
   {
@@ -318,7 +318,7 @@ export function registerVisualWorkspaceTools(server: McpServer, bridge: CanvasBr
             }
         if (includeSchemas) {
           const [compactSchema, patchSchema] = await Promise.all([
-            fs.readFile(path.join(SCHEMAS_DIR, 'compact-exchange.schema.json'), 'utf8').then(s => JSON.parse(s)),
+            fs.readFile(path.join(SCHEMAS_DIR, 'exchange.schema.json'), 'utf8').then(s => JSON.parse(s)),
             fs.readFile(path.join(SCHEMAS_DIR, 'patch.schema.json'), 'utf8').then(s => JSON.parse(s)),
           ])
           return okJson({ ...base, schemas: { compactExchange: compactSchema, patch: patchSchema } })

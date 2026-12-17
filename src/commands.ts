@@ -48,6 +48,8 @@ import {
   rebaseConnectorGeometry,
   routeConnectorSnapshot,
 } from './connector.ts'
+import { remapSemanticReferences } from './semantic/references.ts'
+import { validateSemanticConnections } from './semantic/ports.ts'
 import { clampResize, getEntityBounds, resolveEndpointPoint, type Box } from './geometry.ts'
 import {
   defaultCommandContext,
@@ -318,6 +320,7 @@ function translateEntity(
     id,
     position: { x: entity.position.x + delta.x, y: entity.position.y + delta.y },
   }
+  if (next.kind === 'semantic') next.data = remapSemanticReferences(next.semanticType, next.data, id => ids.get(id) ?? id)
   if (nextParent) next.parentId = nextParent
   else delete next.parentId
   return next
@@ -481,6 +484,20 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
     ...(existing.hidden !== undefined ? { hidden: existing.hidden } : {}),
   }
   switch (changes.kind) {
+    case 'semantic': {
+      if (existing.kind !== 'semantic') return existing
+      const { data, color, unset, presentation, sizing } = changes
+      const nextData = data || unset ? { ...existing.data, ...data } : existing.data
+      unset?.forEach(key => { delete nextData[key] })
+      const next = {
+        ...existing, data: nextData,
+        ...(presentation !== undefined ? { presentation } : {}),
+        ...(sizing !== undefined ? { sizing } : {}),
+      }
+      if (color === null) delete next.color
+      else if (color !== undefined) next.color = color
+      return next
+    }
     case 'mindmap': {
       if (existing.kind !== 'mindmap') return existing
       const nextBody = changes.body === null ? undefined : changes.body !== undefined ? changes.body : existing.body
@@ -593,6 +610,8 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
         nextSemantics = {
           ...(nextType !== undefined ? { type: nextType } : {}),
           direction: changes.semantics.direction ?? base.direction,
+          cardinality: changes.semantics.cardinality === null ? undefined : changes.semantics.cardinality ?? base.cardinality,
+          databaseKind: changes.semantics.databaseKind === null ? undefined : changes.semantics.databaseKind ?? base.databaseKind,
           ...(nextDesc !== undefined ? { description: nextDesc } : {}),
         }
       }
@@ -686,7 +705,25 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
   }
 }
 
+const semanticReferenceCommands = new Set<DocumentCommand['type']>([
+  'createEntity', 'updateEntity', 'createConnector', 'createConnection', 'updateConnection',
+  'reconnectConnection', 'setConnectorEndpoint', 'reverseConnection', 'deleteEntities',
+])
+
 export function executeCommand(
+  state: { board: Board; metadata: DocumentMetadata },
+  command: DocumentCommand,
+  context = defaultCommandContext,
+): CommandResult {
+  const result = executeDocumentCommand(state, command, context)
+  if (result.ok && result.nextState.board !== state.board && semanticReferenceCommands.has(command.type)) {
+    const issues = validateSemanticConnections(result.nextState.board)
+    if (issues.length) return { ok: false, issues }
+  }
+  return result
+}
+
+function executeDocumentCommand(
   state: { board: Board; metadata: DocumentMetadata },
   rawCommand: DocumentCommand,
   context: CommandExecutionContext = defaultCommandContext,
@@ -875,7 +912,7 @@ export function executeCommand(
         }
       }
       if (existing.kind !== 'mindmap' && existing.kind !== 'shape' && existing.kind !== 'text' &&
-          existing.kind !== 'sticky' && existing.kind !== 'icon' && existing.kind !== 'container') {
+          existing.kind !== 'sticky' && existing.kind !== 'icon' && existing.kind !== 'container' && existing.kind !== 'semantic') {
         return {
           ok: false,
           issues: [issue('invalid_precondition', 'id', `Entity kind "${existing.kind}" does not support resizing`, command.id)],
@@ -884,7 +921,7 @@ export function executeCommand(
       const clampedSize = clampResize(existing.kind, command.size, getEntityCapabilities(existing).aspectLocked)
       const nextPos = command.position ?? existing.position
       const nextSizingMode = command.sizingMode
-      if (existing.kind === 'mindmap') {
+      if (existing.kind === 'mindmap' || existing.kind === 'semantic') {
         const nextSizing = nextSizingMode
           ? { ...existing.sizing, mode: nextSizingMode }
           : { ...existing.sizing, mode: 'manual' as const }
@@ -1339,6 +1376,8 @@ export function executeCommand(
         nextSemantics = {
           ...(nextType !== undefined ? { type: nextType } : {}),
           direction: semantics.direction ?? existing.semantics.direction,
+          cardinality: semantics.cardinality === null ? undefined : semantics.cardinality ?? existing.semantics.cardinality,
+          databaseKind: semantics.databaseKind === null ? undefined : semantics.databaseKind ?? existing.semantics.databaseKind,
           ...(nextDesc !== undefined ? { description: nextDesc } : {}),
         }
       }
@@ -1690,7 +1729,12 @@ export function executeCommand(
         target: existing.source,
         ...(existing.targetAnchor !== undefined ? { sourceAnchor: existing.targetAnchor } : {}),
         ...(existing.sourceAnchor !== undefined ? { targetAnchor: existing.sourceAnchor } : {}),
-        semantics: { ...existing.semantics, direction: nextDirection },
+        semantics: {
+          ...existing.semantics, direction: nextDirection,
+          ...(existing.semantics.cardinality ? { cardinality: {
+            source: existing.semantics.cardinality.target, target: existing.semantics.cardinality.source,
+          } } : {}),
+        },
         style: nextStyle,
         ...(nextLabels ? { labels: nextLabels } : {}),
         ...(existing.geometry ? {

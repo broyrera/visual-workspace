@@ -1,3 +1,4 @@
+import { TABLE_HEADER_HEIGHT, TABLE_ROW_HEIGHT } from './semantic/ports.ts'
 import {
   DEFAULT_ENTITY_SIZES,
   MINDMAP_CARD_SIZE,
@@ -599,6 +600,21 @@ export function measureEntityContent(entity: VisualEntity): ContentMeasurement {
 }
 
 export function resolveEntitySize(entity: VisualEntity, measured?: Size): Size {
+  if (entity.kind === 'semantic') {
+    const { size, data, semanticType, sizing, presentation } = entity
+    if (sizing?.mode === 'manual') return size
+    if (semanticType === 'erd-table') {
+      return { width: size.width, height: TABLE_HEADER_HEIGHT + (Array.isArray(data.columns) ? data.columns.length : 0) * TABLE_ROW_HEIGHT }
+    }
+    const compact = presentation === 'compact'
+    const text = [data.title, data.description, data.content, data.source, data.action, data.benefit]
+      .filter(value => typeof value === 'string').join('\n')
+    const wrapWidth = Math.max(12, Math.floor((size.width - 24) / 7))
+    const lines = text.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / wrapWidth)), 0)
+    const criteria = Array.isArray(data.acceptanceCriteria) ? data.acceptanceCriteria.length : Array.isArray(data.checklist) ? data.checklist.length : 0
+    const maxHeight = presentation === 'expanded' ? 500 : 300
+    return { width: size.width, height: compact ? 100 : Math.min(maxHeight, Math.max(104, 72 + lines * 17 + criteria * 24)) }
+  }
   if (entity.kind === 'mindmap') {
     if (entity.sizing?.mode === 'manual' && entity.size) return entity.size
     if (entity.sizing?.mode === 'fixed-width') return measureEntityContent(entity).size

@@ -15,6 +15,8 @@ const inside = (point: Point, box: Box, pad = 9) =>
 export type AnchorEntityHint = Pick<VisualEntity, 'kind'> & {
   shape?: 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'diamond' | 'cylinder'
   style?: unknown
+  semanticType?: string
+  data?: Record<string, unknown>
 }
 
 function resolveAnchor(

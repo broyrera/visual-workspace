@@ -23,7 +23,7 @@ export type Tool =
   | 'line'
   | 'icon'
   | 'container'
-export type CreateKind = Exclude<EntityKind, 'mindmap' | 'freehand' | 'group'>
+export type CreateKind = Exclude<EntityKind, 'mindmap' | 'freehand' | 'group' | 'semantic'>
 export type Focus = { kind: 'node' | 'edge'; id: string }
 export type Target = { kind: 'reparent' | 'source' | 'target'; id: string }
 export type DocumentState = { board: Board; metadata: DocumentMetadata }

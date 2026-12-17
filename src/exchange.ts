@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { remapSemanticReferences } from './semantic/references.ts'
+import { semanticEntityShape } from './entities.ts'
+import { semanticDataSchema, semanticTypeSchema, validateSemanticPayload } from './semantic/registry.ts'
 import {
   DEFAULT_BOARD_TITLE,
   DEFAULT_ENTITY_SIZES,
@@ -206,6 +209,7 @@ export const compactExchangeV2Schema = z.object({
 }).strict()
 
 export const compactEntityV3Schema = z.discriminatedUnion('kind', [
+  z.strictObject({ ...semanticEntityShape, position: pointSchema.optional() }).superRefine(validateSemanticPayload),
   compactNodeSchema.extend({
     kind: z.literal('mindmap'),
     ...compositionMemberFields,
@@ -377,7 +381,10 @@ export const contextScopeSchema = z.enum(['board', 'selection', 'subtree', 'neig
 
 export const contextEntitySchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['mindmap', 'shape', 'text', 'sticky', 'line', 'freehand', 'icon', 'container', 'group']),
+  kind: z.enum(['mindmap', 'shape', 'text', 'sticky', 'line', 'freehand', 'icon', 'container', 'group', 'semantic']),
+  semanticType: semanticTypeSchema.optional(),
+  schemaVersion: z.number().int().positive().optional(),
+  data: semanticDataSchema.optional(),
   title: z.string(),
   parent: z.string().min(1).optional(),
   parentId: z.string().min(1).optional(),
@@ -549,6 +556,10 @@ function toCompactEntity(
     ...(entity.hidden !== undefined ? { hidden: entity.hidden } : {}),
   }
   switch (entity.kind) {
+    case 'semantic': {
+      const { position, ...fields } = entity
+      return { ...fields, ...(includePositions ? { position } : {}) }
+    }
     case 'mindmap':
       return {
         kind: 'mindmap',
@@ -736,6 +747,13 @@ export async function exportContext(
         ...(entity.hidden !== undefined ? { hidden: entity.hidden } : {}),
         ...(includeGeometry && entity.kind !== 'line' ? { position: entity.position } : {}),
       }
+      if (entity.kind === 'semantic') {
+        return {
+          ...base, semanticType: entity.semanticType, schemaVersion: entity.schemaVersion, data: entity.data,
+          presentation: entity.presentation, sizing: entity.sizing, color: entity.color,
+          ...(includeGeometry ? { size: resolveEntitySize(entity) } : {}),
+        }
+      }
       if (entity.kind === 'mindmap') {
         const parent = graph.parents.get(entity.id)
         const resolved = resolveEntitySize(entity)
@@ -882,6 +900,8 @@ export async function exportContext(
           title: edge.title,
           category: edge.category,
           semantics: edge.semantics,
+          ...(edge.sourceAnchor ? { sourceAnchor: edge.sourceAnchor } : {}),
+          ...(edge.targetAnchor ? { targetAnchor: edge.targetAnchor } : {}),
           ...(includeNotes && edge.notes ? { notes: edge.notes } : {}),
           ...(edge.labels?.length ? { labels: edge.labels } : {}),
           ...(includeGeometry ? { style: edge.style, ...(edge.geometry ? { geometry: edge.geometry } : {}) } : {}),
@@ -1061,6 +1081,7 @@ function isAbortError(error: unknown) {
 }
 
 function estimatedCompactSize(entity: CompactEntityV3): Size {
+  if (entity.kind === 'semantic') return entity.size
   if (entity.kind === 'mindmap') return MINDMAP_CARD_SIZE
   if (entity.kind === 'line') return { width: 180, height: 24 }
   if (entity.kind === 'group') return entity.size ?? { width: 120, height: 80 }
@@ -1104,6 +1125,9 @@ function materializeCompactEntity(
     ...(entity.hidden !== undefined ? { hidden: entity.hidden } : {}),
   }
   switch (entity.kind) {
+    case 'semantic': return {
+      ...entity, ...memberMeta, id, position, data: remapSemanticReferences(entity.semanticType, entity.data, remapId),
+    }
     case 'mindmap':
       return {
         id,
@@ -2020,9 +2044,10 @@ export async function prepareImport(
         ...(mappedParent !== undefined ? { parentId: mappedParent } : {}),
       }
     }
+    const next = { ...entity, id: nextId }
+    if (next.kind === 'semantic') next.data = remapSemanticReferences(next.semanticType, next.data, id => idMap.get(id) ?? id)
     return {
-      ...entity,
-      id: nextId,
+      ...next,
       position: { x: entity.position.x + shift.x, y: entity.position.y + shift.y },
       ...(mappedParent !== undefined ? { parentId: mappedParent } : {}),
     }

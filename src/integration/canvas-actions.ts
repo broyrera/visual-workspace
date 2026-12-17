@@ -1,3 +1,4 @@
+import { semanticCapabilities } from '../semantic/registry.ts'
 import {
   CONNECTION_PRESETS,
   type Board,
@@ -85,6 +86,7 @@ const AVAILABLE_ENTITY_TYPES: EntityKind[] = [
   'icon',
   'container',
   'group',
+  'semantic',
 ]
 
 function summarizeEditor(editor: EditorStore): CanvasSessionSummary {
@@ -657,6 +659,7 @@ export class CanvasActionAdapter {
           context: { format: 'visual-workspace-context', versions: [1, 2] },
         },
         entityTypes: AVAILABLE_ENTITY_TYPES,
+        semanticTypes: semanticCapabilities(),
         shapeKinds: ['rectangle', 'rounded-rectangle', 'ellipse', 'diamond', 'cylinder'],
         layoutAlgorithms: ['hierarchy', 'layered', 'grid', 'linear-horizontal', 'linear-vertical'],
         layoutScopes: ['board', 'selection', 'container', 'subtree'],

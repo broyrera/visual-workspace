@@ -1,0 +1,167 @@
+.semantic-node {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.semantic-node.is-dim { opacity: .28; }
+
+.semantic-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 9px;
+  background: var(--ui-surface-panel);
+  color: var(--ui-text-primary);
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.semantic-node.is-selected .semantic-card { border-color: var(--semantic-accent); }
+
+.semantic-card header {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  padding: 8px 12px 7px;
+  flex: none;
+}
+
+.semantic-card header small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--semantic-accent);
+  font-size: 10px;
+}
+
+.semantic-card header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 42px;
+  font-size: 14px;
+}
+
+.semantic-card button, .semantic-dialog button {
+  color: inherit;
+  background: var(--ui-surface-panel);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+
+.semantic-card .semantic-open {
+  position: absolute;
+  right: 8px;
+  top: 10px;
+  color: var(--semantic-accent);
+  opacity: 0;
+}
+
+.semantic-node:is(:hover, :focus-within, .is-selected) .semantic-open { opacity: 1; }
+.react-flow.picking-node .semantic-open { display: none; }
+
+.semantic-card-content {
+  overflow: hidden;
+  padding: 0 12px 10px;
+  overflow-wrap: anywhere;
+}
+
+.semantic-markdown > :first-child, .semantic-card-content > p:first-child { margin-top: 0; }
+.semantic-markdown > :last-child { margin-bottom: 0; }
+.semantic-markdown pre, .semantic-card pre, .semantic-dialog pre {
+  background: var(--ui-surface-input);
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.semantic-markdown table { border-collapse: collapse; }
+.semantic-markdown :is(td, th) { padding: 3px 6px; border: 1px solid var(--ui-border-strong); }
+.semantic-markdown blockquote { border-left: 2px solid var(--ui-border-strong); margin-left: 0; padding-left: 10px; }
+
+.semantic-badges, .semantic-edit-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.semantic-badges { margin-top: 7px; }
+.semantic-badges span { border: 1px solid var(--ui-border-strong); border-radius: 8px; padding: 1px 6px; font-size: 10px; }
+.semantic-checklist-preview { list-style: none; padding: 0; margin: 7px 0; }
+.semantic-checklist-preview span { color: var(--semantic-accent); }
+.semantic-card-erd-table header {
+  height: 55px;
+  background: color-mix(in srgb, var(--semantic-accent) 14%, var(--ui-surface-panel));
+}
+
+.semantic-table { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.semantic-table-row {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) minmax(0, 42%);
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  border-top: 1px solid var(--ui-border-strong);
+  overflow: hidden;
+}
+.semantic-table-row:hover { background: color-mix(in srgb, var(--semantic-accent) 12%, transparent); }
+.semantic-table-row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.semantic-table-row span { color: var(--semantic-accent); font-size: 9px; }
+.semantic-table-row b { font-weight: 500; }
+.semantic-table-row small { opacity: .75; text-align: right; }
+.semantic-values { margin: 4px 0; }
+.semantic-values > div { padding: 4px 0; border-bottom: 1px solid var(--ui-border-strong); }
+.semantic-values dt { font-size: 10px; color: var(--semantic-accent); }
+.semantic-values dd { margin: 0; }
+.semantic-card-table .semantic-values > div { display: grid; grid-template-columns: 85px 1fr; gap: 4px; }
+.semantic-progress { margin-top: 8px; }
+.semantic-progress label { display: flex; justify-content: space-between; }
+.semantic-progress progress { width: 100%; accent-color: var(--semantic-accent); height: 6px; }
+
+.visual-palette { max-height: calc(100vh - 150px); overflow: auto; }
+.semantic-palette-search { width: 100%; padding: 5px 8px; margin-bottom: 6px; }
+.semantic-palette-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.semantic-palette-grid .palette-card { min-height: 32px; padding: 5px; font-size: 11px; }
+
+.semantic-inspector-main { border: 0; padding: 0; margin: 0; min-width: 0; }
+.semantic-inspector-fields { display: grid; gap: 8px; }
+.semantic-field {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+fieldset.semantic-field { border: 1px solid var(--ui-border-strong); padding: 8px; border-radius: 6px; }
+.semantic-field details { padding: 5px; border-bottom: 1px solid var(--ui-border-strong); }
+.semantic-field details summary { cursor: pointer; }
+.semantic-field .semantic-choice { display: flex; align-items: center; gap: 4px; }
+.semantic-field .semantic-choice input, .semantic-edit-row input[type=checkbox] { width: auto; }
+.semantic-edit-row input:not([type=checkbox]) { flex: 1; min-width: 100px; }
+.semantic-field [aria-invalid=true] { border-color: #d78d85; }
+.semantic-field [role=alert] { color: #eaa49e; }
+
+.semantic-dialog {
+  color: var(--ui-text-primary);
+  background: var(--ui-surface-panel);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 10px;
+  width: min(720px, 92vw);
+  max-height: 84vh;
+  overflow: auto;
+  padding: 18px;
+}
+.semantic-dialog::backdrop { background: #090b0dc7; }
+.semantic-dialog header { display: flex; align-items: center; gap: 7px; margin-bottom: 14px; }
+.semantic-dialog h2 { flex: 1; margin: 0; font-size: 18px; }
+.semantic-dialog :is(textarea, input:not([type=checkbox]), select) {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-input);
+  color: inherit;
+}
+
+.semantic-method, .semantic-code-token { color: var(--semantic-accent, #9cb5df); }
+.semantic-method { font-family: ui-monospace, monospace; font-size: 11px; }
+.semantic-markdown a { color: #8cbbe3; }

@@ -11,6 +11,7 @@ import {
   connectorEndpointSchema,
   geometrySchema,
   hexColorSchema,
+  iconNameSchema,
   legacyV3DocumentSchema,
   legacyV3EntitySchema,
   legacyV3LineStyleSchema,
@@ -93,7 +94,7 @@ const legacyV1EntityPatchSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({
     kind: z.literal('icon'),
-    icon: entityPatchSchema.options[5].shape.icon,
+    icon: iconNameSchema.optional(),
     color: hexColorSchema.optional(),
     label: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),
@@ -997,7 +998,7 @@ export function compilePatch(
 function boardToLegacyV3IfLossless(board: Board): LegacyBoardV3 | null {
   for (const entity of board.entities) {
     if (entity.parentId !== undefined || entity.locked !== undefined || entity.hidden !== undefined) return null
-    if (entity.kind === 'group') return null
+    if (entity.kind === 'group' || entity.kind === 'semantic') return null
     if (entity.kind === 'container' && (entity.padding !== undefined || entity.layout !== undefined)) return null
     if (entity.kind === 'line') {
       if (
@@ -1029,7 +1030,7 @@ function boardToLegacyV3IfLossless(board: Board): LegacyBoardV3 | null {
   const candidate: LegacyBoardV3 = {
     version: 3,
     entities: board.entities.flatMap((entity): LegacyBoardV3['entities'] => {
-      if (entity.kind === 'group') return []
+      if (entity.kind === 'group' || entity.kind === 'semantic') return []
       if (entity.kind !== 'line') return [entity]
       const { routing: _r, ...styleRest } = entity.style
       void _r

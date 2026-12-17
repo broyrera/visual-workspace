@@ -40,6 +40,9 @@ import {
   resolveEntitySize,
 } from './text-layout'
 import type { EntityPatch } from './command-types'
+import { cardinalities, type Cardinality } from './entities'
+import { SemanticInspector } from './semantic-ui'
+import { semanticDefinition } from './semantic/registry'
 import { MarkerSvgDef, strokeDashArray } from './renderers'
 
 const markers: ReadonlyArray<{ value: EndpointMarker; label: string }> = [
@@ -105,7 +108,7 @@ export interface ConnectionUpdatePatch {
   title?: string
   notes?: string | null
   category?: string
-  semantics?: { type?: string | null; direction?: Directionality; description?: string | null }
+  semantics?: { type?: string | null; direction?: Directionality; description?: string | null; cardinality?: Cardinality | null; databaseKind?: Link['semantics']['databaseKind'] | null }
   style?: Partial<Link['style']>
   labels?: ConnectionLabel[] | null
 }
@@ -161,8 +164,10 @@ export function Inspector({
   reverse,
   openNotes,
   routing,
+  databaseEndpoints = false,
 }: {
   link: Link
+  databaseEndpoints?: boolean
   update: (patch: ConnectionUpdatePatch) => void
   text: (patch: ConnectionUpdatePatch, finish?: boolean) => void
   close: () => void
@@ -239,6 +244,33 @@ export function Inspector({
         {matchedPreset && <p className="insp-preset-desc">{matchedPreset.description}</p>}
       </div>
 
+      {databaseEndpoints && <fieldset className="semantic-field">
+        <legend>Database relationship</legend>
+        <label>Relationship kind<select value={link.semantics.databaseKind ?? ''}
+          onChange={event => {
+            const databaseKind = event.target.value as Link['semantics']['databaseKind'] | ''
+            if (!databaseKind) update({ semantics: { databaseKind: null, cardinality: null, type: null } })
+            else update({ semantics: {
+              databaseKind, type: databaseKind === 'foreign-key' ? 'foreign_key' : 'relates_to',
+              ...(databaseKind === 'foreign-key' ? { direction: 'forward' } : {}),
+              cardinality: link.semantics.cardinality ?? { source: 'zero-or-many', target: 'one' },
+            } })
+          }}>
+          <option value="">General relationship</option>
+          <option value="conceptual">Conceptual ERD</option>
+          <option value="foreign-key" disabled={link.sourceAnchor?.mode !== 'port' || link.targetAnchor?.mode !== 'port'}>Foreign key</option>
+        </select></label>
+        {link.semantics.cardinality && (['source', 'target'] as const).map((side, index) => (
+          <label key={side}>{index === 0 ? 'Source cardinality' : 'Target cardinality'}
+            <select value={link.semantics.cardinality?.[side]} onChange={event => {
+              const cardinality = link.semantics.cardinality
+              if (cardinality) update({ semantics: { cardinality: { ...cardinality, [side]: event.target.value } } })
+            }}>
+              {cardinalities.map(cardinality => <option key={cardinality} value={cardinality}>{cardinality.replaceAll('-', ' ')}</option>)}
+            </select>
+          </label>
+        ))}
+      </fieldset>}
       <section className="insp-section">
         <button
           type="button"
@@ -465,6 +497,10 @@ export function EntityInspector({
   onUngroup,
   onFitContainer,
   onLayoutContainer,
+  semanticUpdate,
+  semanticReferences,
+  semanticForeignKeyPorts,
+  semanticLocked,
 }: {
   entity: Exclude<VisualEntity, { kind: 'freehand' }>
   update: (changes: EntityPatch) => void
@@ -484,11 +520,15 @@ export function EntityInspector({
   onUngroup?: () => void
   onFitContainer?: () => void
   onLayoutContainer?: () => void
+  semanticUpdate?: (changes: EntityPatch) => boolean
+  semanticReferences?: Array<{ id: string; label: string }>
+  semanticForeignKeyPorts?: string[]
+  semanticLocked?: boolean
 }) {
   return (
     <aside className="inspector" aria-label="Entity inspector">
       <header>
-        <strong><Shapes size={15} /> {entity.kind.charAt(0).toUpperCase() + entity.kind.slice(1)}</strong>
+        <strong><Shapes size={15} /> {entity.kind === 'semantic' ? semanticDefinition(entity.semanticType).name : entity.kind.charAt(0).toUpperCase() + entity.kind.slice(1)}</strong>
         <div className="insp-header-actions">
           {togglePin && (
             <button
@@ -506,6 +546,11 @@ export function EntityInspector({
         </div>
       </header>
 
+      {entity.kind === 'semantic' && semanticUpdate && (
+        <fieldset className="semantic-inspector-main" disabled={semanticLocked}>
+          <SemanticInspector entity={entity} update={semanticUpdate} references={semanticReferences} foreignKeyPorts={semanticForeignKeyPorts} />
+        </fieldset>
+      )}
       {entity.kind === 'mindmap' && (
         <>
           <label>

@@ -8,6 +8,7 @@ import {
   type Size,
   type VisualEntity,
 } from './entities.ts'
+import { columnPortIds, TABLE_HEADER_HEIGHT } from './semantic/ports.ts'
 import { resolveEntitySize } from './text-layout.ts'
 
 export type Box = Point & Size
@@ -120,11 +121,19 @@ export function resolveAnchorTarget(box: Box, toward: Point, anchor?: AnchorSpec
 }
 
 export function getConnectionAnchor(
-  entity: Pick<VisualEntity, 'kind'> & { shape?: ShapeKind; style?: unknown },
+  entity: Pick<VisualEntity, 'kind'> & { shape?: ShapeKind; style?: unknown; semanticType?: string; data?: Record<string, unknown> },
   box: Box,
   toward: Point,
   anchor?: AnchorSpec,
 ): Point {
+  if (anchor?.mode === 'port' && entity.semanticType === 'erd-table' && entity.data) {
+    const ports = columnPortIds(entity.data)
+    const row = ports.indexOf(anchor.portId)
+    if (row !== -1) {
+      const rowHeight = Math.max(0, box.height - TABLE_HEADER_HEIGHT) / ports.length
+      return { x: toward.x < box.x + box.width / 2 ? box.x : box.x + box.width, y: box.y + TABLE_HEADER_HEIGHT + (row + 0.5) * rowHeight }
+    }
+  }
   const effectiveToward = resolveAnchorTarget(box, toward, anchor)
   const middle = boxCenter(box)
   const dx = effectiveToward.x - middle.x
@@ -293,6 +302,17 @@ export function evaluateAttachmentCandidate(
   // Containers only attach along their border band so drawing freely inside a container is unimpeded.
   if (entity.kind === 'container' && perimeterDist > tolerance) {
     return undefined
+  }
+
+  if (entity.kind === 'semantic' && entity.semanticType === 'erd-table' && pointer.y >= box.y + TABLE_HEADER_HEIGHT) {
+    const ports = columnPortIds(entity.data)
+    const row = Math.floor((pointer.y - box.y - TABLE_HEADER_HEIGHT) / (box.height - TABLE_HEADER_HEIGHT) * ports.length)
+    const portId = ports[row]
+    if (portId && Math.min(Math.abs(pointer.x - box.x), Math.abs(pointer.x - box.x - box.width)) <= tolerance) {
+      const anchor: AnchorSpec = { mode: 'port', portId }
+      const snapPoint = getConnectionAnchor(entity, box, pointer, anchor)
+      return { entity, box, anchor, snapPoint, perimeterDistance: Math.hypot(pointer.x - snapPoint.x, pointer.y - snapPoint.y), inside, isContainer: false, order }
+    }
   }
 
   let anchor: AnchorSpec = { mode: 'auto' }

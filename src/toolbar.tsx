@@ -18,6 +18,7 @@ import {
 import type { ShapeKind } from './domain'
 import type { Tool } from './editor-state'
 import { hint } from './shortcuts'
+import { semanticDefinitions, semanticTypes, type CustomTemplate, type SemanticType } from './semantic/registry'
 
 type PaletteItem = {
   id: string
@@ -125,6 +126,8 @@ export function Toolbar({
   chooseShape,
   create,
   layout,
+  createSemantic,
+  customTemplates,
 }: {
   active: Tool
   shapeKind: ShapeKind
@@ -132,7 +135,10 @@ export function Toolbar({
   chooseShape: (shape: ShapeKind) => void
   create: () => void
   layout: () => void
+  createSemantic: (type: SemanticType, template?: CustomTemplate) => void
+  customTemplates: CustomTemplate[]
 }) {
+  const [query, setQuery] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const paletteRef = useRef<HTMLDivElement>(null)
 
@@ -225,6 +231,32 @@ export function Toolbar({
 
           {paletteOpen && (
             <div className="visual-palette" role="menu" aria-label="Shape palette">
+              <input className="semantic-palette-search" aria-label="Search objects" placeholder="Search objects"
+                value={query} onChange={event => setQuery(event.target.value)} />
+              {['Product', 'Documentation', 'Database', 'Custom'].map(category => {
+                const matches = semanticTypes.filter(type => {
+                  const definition = semanticDefinitions[type]
+                  return definition.category === category && definition.name.toLowerCase().includes(query.trim().toLowerCase())
+                })
+                const templates = category === 'Custom'
+                  ? customTemplates.filter(template => template.name.toLowerCase().includes(query.trim().toLowerCase()))
+                  : []
+                if (!matches.length && !templates.length) return null
+                return <div className="palette-section" key={category}>
+                  <div className="palette-heading">{category}</div>
+                  <div className="semantic-palette-grid">
+                    {matches.map(type => <button key={type} type="button" role="menuitem" className="palette-card"
+                      onClick={() => { createSemantic(type); setPaletteOpen(false); setQuery('') }}>
+                      {type === 'custom' ? 'New template' : semanticDefinitions[type].name}
+                    </button>)}
+                    {templates.map(template => <button key={JSON.stringify(template)} type="button" role="menuitem" className="palette-card"
+                      onClick={() => { createSemantic('custom', template); setPaletteOpen(false); setQuery('') }}>
+                      {template.name} · v{template.version}
+                    </button>)}
+                  </div>
+                </div>
+              })}
+              <div hidden={!!query.trim()}>
               <div className="palette-section">
                 <div className="palette-heading">Basic shapes</div>
                 <div className="palette-grid">
@@ -266,6 +298,7 @@ export function Toolbar({
                     )
                   })}
                 </div>
+              </div>
               </div>
             </div>
           )}

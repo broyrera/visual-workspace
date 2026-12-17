@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { semanticDataSchema, semanticDefinition, semanticTitle, semanticTypeSchema, validateSemanticPayload, type SemanticData, type SemanticType } from './semantic/registry.ts'
 
 export const pointSchema = z.object({ x: z.number(), y: z.number() }).strict()
 export const sizeSchema = z.object({
@@ -49,6 +50,10 @@ export const endpointMarkerSchema = z.enum([
   'filled-circle',
   'bar',
   'crow-foot',
+  'erd-one',
+  'erd-zero-one',
+  'erd-one-many',
+  'erd-zero-many',
 ])
 export const routingKindSchema = z.enum(['straight', 'curve', 'elbow', 'manual'])
 export const directionalitySchema = z.enum(['undirected', 'forward', 'reverse', 'bidirectional'])
@@ -142,6 +147,7 @@ export const stickyStyleSchema = z.object({
 
 export const anchorSpecSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('auto') }).strict(),
+  z.strictObject({ mode: z.literal('port'), portId: z.string().min(1).max(200) }),
   z.object({
     mode: z.literal('perimeter'),
     nx: z.number().min(0).max(1),
@@ -182,7 +188,23 @@ export const linkStyleSchema = z.object({
 
 export const lineStyleSchema = linkStyleSchema
 
+export const cardinalities = ['one', 'zero-or-one', 'one-or-many', 'zero-or-many'] as const
+export const databaseRelationshipSchema = z.enum(['conceptual', 'foreign-key'])
+export const cardinalitySchema = z.strictObject({
+  source: z.enum(cardinalities),
+  target: z.enum(cardinalities),
+})
+export type Cardinality = z.infer<typeof cardinalitySchema>
+export const cardinalityMarkers: Record<Cardinality['source'], z.infer<typeof endpointMarkerSchema>> = {
+  one: 'erd-one',
+  'zero-or-one': 'erd-zero-one',
+  'one-or-many': 'erd-one-many',
+  'zero-or-many': 'erd-zero-many',
+}
+
 export const connectionSemanticsSchema = z.object({
+  cardinality: cardinalitySchema.optional(),
+  databaseKind: databaseRelationshipSchema.optional(),
   type: z.string().optional(),
   direction: directionalitySchema,
   description: z.string().optional(),
@@ -356,6 +378,31 @@ export const groupEntitySchema = z.object({
   ...compositionMemberFields,
 }).strict()
 
+export const semanticEntityShape = {
+  id: z.string().min(1),
+  kind: z.literal('semantic'),
+  semanticType: semanticTypeSchema,
+  schemaVersion: z.number().int().positive(),
+  data: semanticDataSchema,
+  position: pointSchema,
+  size: sizeSchema,
+  sizing: sizingSpecSchema.optional(),
+  presentation: presentationModeSchema.optional(),
+  color: hexColorSchema.optional(),
+  ...compositionMemberFields,
+}
+
+export const semanticEntitySchema = z.strictObject(semanticEntityShape).superRefine(validateSemanticPayload)
+export type SemanticEntity = z.infer<typeof semanticEntitySchema>
+
+export function createSemanticEntity(type: SemanticType, id: string, position: Point, data?: SemanticData): SemanticEntity {
+  const definition = semanticDefinition(type)
+  return semanticEntitySchema.parse({
+    kind: 'semantic', semanticType: type, schemaVersion: definition.version, data: data ?? definition.defaults(),
+    id, position, size: { width: definition.minWidth, height: 104 }, sizing: { mode: 'auto' },
+  })
+}
+
 export const visualEntitySchema = z.discriminatedUnion('kind', [
   mindmapEntitySchema,
   shapeEntitySchema,
@@ -366,6 +413,7 @@ export const visualEntitySchema = z.discriminatedUnion('kind', [
   iconEntitySchema,
   containerEntitySchema,
   groupEntitySchema,
+  semanticEntitySchema,
 ])
 
 export type Point = z.infer<typeof pointSchema>
@@ -423,6 +471,16 @@ export interface EntityCapabilities {
 }
 
 const CAPABILITIES: Record<EntityKind, EntityCapabilities> = {
+  semantic: {
+    movable: true,
+    resizable: true,
+    connectable: true,
+    textEditable: false,
+    styleEditable: true,
+    hierarchyParticipant: false,
+    collapsible: false,
+    aspectLocked: false,
+  },
   mindmap: {
     movable: true,
     resizable: true,
@@ -548,7 +606,8 @@ export const DEFAULT_ENTITY_SIZES: Record<'shape' | 'text' | 'sticky' | 'icon' |
   container: { width: 380, height: 240 },
 }
 
-export const MIN_ENTITY_SIZES: Record<'mindmap' | 'shape' | 'text' | 'sticky' | 'icon' | 'container', Size> = {
+export const MIN_ENTITY_SIZES: Record<'semantic' | 'mindmap' | 'shape' | 'text' | 'sticky' | 'icon' | 'container', Size> = {
+  semantic: { width: 160, height: 80 },
   mindmap: { width: 120, height: 36 },
   shape: { width: 48, height: 36 },
   text: { width: 72, height: 28 },
@@ -822,6 +881,7 @@ export function getEntityText(entity: VisualEntity): string {
     case 'line': return entity.label ?? ''
     case 'icon': return entity.label ?? entity.icon
     case 'freehand': return ''
+    case 'semantic': return semanticTitle(entity.semanticType, entity.data)
   }
 }
 
@@ -839,6 +899,7 @@ export function createDefaultEntity(
   },
 ): VisualEntity {
   switch (kind) {
+    case 'semantic': return createSemanticEntity('task', id, position)
     case 'mindmap':
       return {
         id,

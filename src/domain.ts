@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { migrateSemanticEntity } from './semantic/registry.ts'
+import { validateSemanticConnections } from './semantic/ports.ts'
 import { randomUuidV4, sha256Hex } from './crypto-compat.ts'
 import {
   anchorSpecSchema,
@@ -646,7 +648,9 @@ export function migrateBoard(
   }
   const raw = input as Record<string, unknown>
   if (raw.version === 4) {
-    const parsed = documentSchema.safeParse(raw)
+    const parsed = documentSchema.safeParse(Array.isArray(raw.entities)
+      ? { ...raw, entities: raw.entities.map(migrateSemanticEntity) }
+      : raw)
     if (!parsed.success) {
       return { ok: false, issues: mapZodIssues(parsed.error.issues, prefix) }
     }
@@ -855,6 +859,7 @@ export function validateBoard(
     }
   })
 
+  issues.push(...validateSemanticConnections(board).map(issue => ({ ...issue, path: pathOf(issue.path) })))
   board.connections.forEach((edge, index) => {
     if (edge.parentId !== undefined) {
       if (edge.kind === 'hierarchy') {

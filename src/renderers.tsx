@@ -1,3 +1,4 @@
+import { SemanticCard } from './semantic-ui'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react'
 import {
   BaseEdge,
@@ -72,6 +73,18 @@ export type Card = Node<{
   actions?: { add: (where: 'child' | 'above' | 'below') => void; reparent: (parent?: string) => void }
 }, 'card'>
 
+export type SemanticNodeData = Node<{
+  entity: import('./entities').SemanticEntity
+  position: Point
+  size: Size
+  dim: boolean
+  focused: boolean
+  resize?: ResizeHandler
+  edit?: () => void
+  progress?: { done: number; total: number }
+  foreignKeyPorts?: ReadonlySet<string>
+}, 'semantic'>
+
 export type Ink = Node<{ stroke: FreehandEntity; dim: boolean }, 'ink'>
 
 export type ShapeNodeData = Node<{
@@ -124,6 +137,7 @@ export type WorkspaceNode =
   | StickyNodeData
   | IconNodeData
   | ContainerNodeData
+  | SemanticNodeData
 
 export type ConnectorEdgeData = {
   connector: ConnectorSnapshot
@@ -186,7 +200,8 @@ export function MarkerSvgDef({
   opacity?: number
 }) {
   if (marker === 'none') return null
-  const refX =
+  const erd = marker.startsWith('erd-')
+  const refX = erd ? 12 :
     marker === 'filled-arrow' ? 10
       : marker === 'arrow' || marker === 'triangle' ? 10.5
         : marker === 'diamond' || marker === 'filled-diamond' || marker === 'crow-foot' ? 11
@@ -225,6 +240,14 @@ export function MarkerSvgDef({
     {marker === 'bar' && (
       <path d="M 8.5 1.5 L 8.5 10.5" fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="2" strokeLinecap="round" />
     )}
+    {erd && <g fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="1.3">
+      {marker.includes('zero')
+        ? <circle cx="3" cy="6" r="2.2" fill="#101216" />
+        : <path d="M 4 2 V 10" />}
+      {marker.endsWith('many')
+        ? <path d="M 6 6 L 12 2 M 6 6 L 12 10 M 6 6 H 12" />
+        : <path d="M 9 2 V 10 M 6 6 H 12" />}
+    </g>}
     {marker === 'crow-foot' && (
       <path d="M 11 1.5 L 4 6 L 11 10.5 M 11 6 L 2 6" fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     )}
@@ -263,7 +286,7 @@ function ResizeGrips({
   aspectLocked,
   resize,
 }: {
-  kind: 'mindmap' | 'shape' | 'text' | 'sticky' | 'icon' | 'container'
+  kind: 'mindmap' | 'shape' | 'text' | 'sticky' | 'icon' | 'container' | 'semantic'
   position: Point
   size: Size
   aspectLocked?: boolean
@@ -1079,7 +1102,18 @@ export function renderNotes(source: string) {
   return notesMarkdown.parse(source, { async: false }) as string
 }
 
+function SemanticNode({ data, selected }: NodeProps<SemanticNodeData>) {
+  const overview = useStore(state => state.transform[2] < 0.45)
+  return (
+    <div className={`semantic-node ${selected || data.focused ? 'is-selected' : ''} ${data.dim ? 'is-dim' : ''}`}>
+      <SemanticCard entity={data.entity} overview={overview && !selected && !data.focused} edit={data.edit} progress={data.progress} foreignKeyPorts={data.foreignKeyPorts} />
+      {selected && data.resize && <ResizeGrips kind="semantic" position={data.position} size={data.size} resize={data.resize} />}
+    </div>
+  )
+}
+
 export const nodeTypes = {
+  semantic: SemanticNode,
   card: CardNode,
   ink: InkNode,
   shape: ShapeNode,
