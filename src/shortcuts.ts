@@ -23,6 +23,7 @@ const bindings = {
   Enter: 'sibling',
   F2: 'rename',
   Delete: 'delete',
+  Backspace: 'delete',
   Escape: 'cancel',
   ' ': 'temporaryPan',
   'mod+z': 'undo',

@@ -783,6 +783,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const openNotes = (item: 'node' | 'edge', id: string) => setDialog({ kind: 'notes', item, id })
   const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null, inspector: false })
   const [held, setHeld] = useState<string>()
+  const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
+  const marqueeGesture = useRef<{ pointer: number; start: Point; end: Point; active: boolean } | null>(null)
   const [showMinimap, setShowMinimap] = useState(true)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [movingViewport, setMovingViewport] = useState(false)
@@ -1810,7 +1812,76 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         hostedEditor?.holdCanvas()
         const element = event.target.closest('[data-relation], .react-flow__node, .scene-edge')
         const id = element?.getAttribute('data-relation') ?? element?.getAttribute('data-id')
-        if (id) setHeld(id)
+        if (id) {
+          setHeld(id)
+          return
+        }
+        if (!pan && tool === 'select' && !event.target.closest('.react-flow__panel, .context-bar, .inspector, [role="dialog"], [role="menu"]')) {
+          const p = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+          const pointer = event.pointerId
+          const g = { pointer, start: p, end: p, active: false }
+          marqueeGesture.current = g
+          const onMove = (moveEvent: PointerEvent) => {
+            if (moveEvent.pointerId !== pointer || marqueeGesture.current !== g) return
+            const next = flow.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY })
+            g.end = next
+            if (!g.active && Math.hypot(next.x - g.start.x, next.y - g.start.y) > 4) {
+              g.active = true
+              suppressPaneClick.current = true
+            }
+            if (g.active) {
+              setMarquee({
+                x: Math.min(g.start.x, g.end.x),
+                y: Math.min(g.start.y, g.end.y),
+                width: Math.abs(g.end.x - g.start.x),
+                height: Math.abs(g.end.y - g.start.y),
+              })
+            }
+          }
+          const cleanup = () => {
+            window.removeEventListener('pointermove', onMove, true)
+            window.removeEventListener('pointerup', onUp, true)
+            window.removeEventListener('pointercancel', cleanup, true)
+            if (marqueeGesture.current === g) {
+              marqueeGesture.current = null
+              setMarquee(null)
+            }
+          }
+          const onUp = (upEvent: PointerEvent) => {
+            if (upEvent.pointerId !== pointer) return
+            const wasActive = g.active
+            const box = {
+              x: Math.min(g.start.x, g.end.x),
+              y: Math.min(g.start.y, g.end.y),
+              width: Math.abs(g.end.x - g.start.x),
+              height: Math.abs(g.end.y - g.start.y),
+            }
+            cleanup()
+            if (!wasActive) return
+            const compIndex = indexComposition(board)
+            const ids = new Set<string>()
+            for (const entity of board.entities) {
+              if (entity.hidden || entity.kind === 'line') continue
+              const b = getEntityBounds(entity)
+              if (b.x < box.x + box.width && b.x + b.width > box.x && b.y < box.y + box.height && b.y + b.height > box.y) {
+                let selectId = entity.id
+                while (true) {
+                  const pId = compIndex.parentById.get(selectId)
+                  if (!pId || pId === activeGroupId) break
+                  const parent = compIndex.entityMap.get(pId)
+                  if (parent?.kind !== 'group') break
+                  selectId = pId
+                }
+                ids.add(selectId)
+              }
+            }
+            set({ selected: [...ids], focus: null, routing: null, inspector: false })
+            setTimeout(() => { suppressPaneClick.current = false }, 50)
+          }
+          window.addEventListener('pointermove', onMove, true)
+          window.addEventListener('pointerup', onUp, true)
+          window.addEventListener('pointercancel', cleanup, true)
+        }
       }}
       onPointerMove={event => {
         cursor.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
@@ -1846,6 +1917,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           if (next.x !== previous.x || next.y !== previous.y || next.zoom !== previous.zoom) set({ viewport: next })
         }}
         colorMode="dark" nodesConnectable={false} deleteKeyCode={null} selectionKeyCode={null} panActivationKeyCode={null}
+        panOnScroll
         nodesDraggable={!hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]}
         onNodeDragStart={() => {
           ++layoutSerial.current
@@ -1945,6 +2017,19 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           sparse={model.nodes.length < 40} />
         <ViewportPortal>
           <SnapIndicatorSvg candidate={endpointSnap} />
+          {marquee && (
+            <svg className="draft-primitive" width="1" height="1" aria-hidden="true">
+              <rect
+                x={marquee.x}
+                y={marquee.y}
+                width={marquee.width}
+                height={marquee.height}
+                fill="rgba(125, 165, 212, 0.12)"
+                stroke="#7da5d4"
+                strokeWidth={1.25}
+              />
+            </svg>
+          )}
         </ViewportPortal>
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="var(--ui-grid-dot)" />
         <Toolbar

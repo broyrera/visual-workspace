@@ -212,6 +212,10 @@ summary { cursor: pointer; }
 .destructive-list { margin-top: 8px; }
 
 /* Phase 5.1-R Left vertical creation rail & categorized visual primitive palette */
+.react-flow__selection {
+  background: rgba(125, 165, 212, 0.12);
+  border: 1px solid #7da5d4;
+}
 .react-flow .react-flow__panel.creation-rail { z-index: 9; margin: 14px; }
 .creation-rail {
   display: flex;

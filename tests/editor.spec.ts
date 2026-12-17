@@ -204,3 +204,25 @@ test('parallel edges separate and a self-loop can be edited', async ({ page }) =
   const loop = (await savedBoard(page)).board.connections.find(link => link.kind === 'relation' && link.source === link.target)!
   await expect(page.locator(`[data-relation="${loop.id}"] .edge-title`)).toBeVisible()
 })
+
+test('left-drag box selection multi-selects nodes and Delete removes them', async ({ page }) => {
+  await page.goto('/')
+  const first = await card(page, 'Autosave').boundingBox()
+  const second = await card(page, 'Board schema').boundingBox()
+  expect(first).not.toBeNull()
+  expect(second).not.toBeNull()
+  const minX = Math.min(first!.x, second!.x) - 24
+  const minY = Math.min(first!.y, second!.y) - 24
+  const maxX = Math.max(first!.x + first!.width, second!.x + second!.width) + 24
+  const maxY = Math.max(first!.y + first!.height, second!.y + second!.height) + 24
+
+  await page.mouse.move(maxX, maxY)
+  await page.mouse.down()
+  await page.mouse.move(minX, minY, { steps: 6 })
+  await page.mouse.up()
+
+  await expect(page.getByRole('toolbar', { name: 'Selection actions' })).toBeVisible()
+  await page.keyboard.press('Delete')
+  await expect(card(page, 'Autosave')).toHaveCount(0)
+  await expect(card(page, 'Board schema')).toHaveCount(0)
+})
