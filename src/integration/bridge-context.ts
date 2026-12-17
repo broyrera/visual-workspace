@@ -15,6 +15,7 @@ import {
 } from './bridge-client.ts'
 
 export function useCanvasBridge(deps: {
+  enabled: boolean
   editor: EditorStore
   backupBeforeReplace: (snapshot: DocumentSnapshot) => Promise<void>
   viewportController: ViewportController
@@ -25,7 +26,7 @@ export function useCanvasBridge(deps: {
   depsRef.current = deps
 
   const clientRef = useRef<CanvasBridgeClient | null>(null)
-  if (!clientRef.current) {
+  if (deps.enabled && !clientRef.current) {
     const saved = loadSavedBridgeConfig()
     const adapter = new CanvasActionAdapter({
       editor: deps.editor,
@@ -49,10 +50,11 @@ export function useCanvasBridge(deps: {
     })
   }
 
-  const [snapshot, setSnapshot] = useState<BridgeClientSnapshot>(() => clientRef.current!.getSnapshot())
+  const [snapshot, setSnapshot] = useState<BridgeClientSnapshot | null>(() => clientRef.current?.getSnapshot() ?? null)
 
   useEffect(() => {
-    const client = clientRef.current!
+    const client = clientRef.current
+    if (!client) return
     const unsubscribe = client.subscribe(setSnapshot)
     const saved = loadSavedBridgeConfig()
     if (saved.autoConnect && saved.token) {

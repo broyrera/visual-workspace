@@ -8,6 +8,10 @@ import { EdgeLayer } from './edge-layer'
 import { BoardMinimap } from './board-minimap'
 import { useViewportScene } from './viewport-scene'
 import { createSaveQueue } from './save-queue'
+import { api, documentPath, downloadJson, type HostedDocument, type StorageMode } from './hosted/api'
+import { createHostedEditor, type HostedStatus } from './hosted/editor'
+import type { Draft } from './hosted/cache'
+import { exportDocument } from './exchange'
 import { NotesDialog } from './notes'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointer } from 'react'
 import { useStore } from 'zustand'
@@ -331,7 +335,20 @@ function PrimitiveCreator({
   </>
 }
 
-export function Workspace() {
+type HostedView = { doc: HostedDocument; accountId: string; drafts: Draft[]; offline?: boolean }
+
+export function Workspace(props: { storageMode?: 'local' } | { storageMode: 'hosted'; hosted: HostedView }) {
+  const mode: StorageMode = props.storageMode ?? 'local'
+  if (mode === 'hosted' && props.storageMode === 'hosted') {
+    const { hosted } = props
+    const initial: Initial = { board: hosted.doc.board, metadata: hosted.doc.metadata,
+      viewport: initialViewport, revision: 0, restored: true, error: false }
+    return <ReactFlowProvider><BoardView initial={initial} hosted={hosted} /></ReactFlowProvider>
+  }
+  return <LocalWorkspace />
+}
+
+function LocalWorkspace() {
   const [initial, setInitial] = useState<Initial | null>(null)
   useEffect(() => {
     let mounted = true
@@ -348,9 +365,16 @@ export function Workspace() {
   return initial ? <ReactFlowProvider><BoardView initial={initial} /></ReactFlowProvider> : <main className="loading">Opening local board…</main>
 }
 
-function BoardView({ initial }: { initial: Initial }) {
+function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView }) {
   const [canvasModel] = useState(createCanvasProjection)
-  const [editor] = useState(() => createEditor(initial.board, initial.metadata, initial.viewport))
+  const [notice, setNotice] = useState('')
+  const [showDrafts, setShowDrafts] = useState(false)
+  const [saveStatus, setSaveStatus] = useState<string>(() => hosted ?
+    (hosted.doc.role === 'viewer' || hosted.doc.archivedAt ? 'Read only' : hosted.offline ? 'Offline · cached copy' : 'Saved to workspace') :
+    initial.error ? 'Local data unavailable · saving paused' : 'Saved locally')
+  const [hostedEditor] = useState(() => hosted && createHostedEditor(hosted.doc, hosted.accountId, initial.viewport,
+    (status: HostedStatus, message) => { setSaveStatus(status); if (message) setNotice(message) }))
+  const [editor] = useState(() => hostedEditor?.editor ?? createEditor(initial.board, initial.metadata, initial.viewport))
   const {
     history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned, activeGroupId,
     beginInteraction, endInteraction, dispatchCommand, dispatchTransaction, commitPreparedTransaction, back, forward,
@@ -372,7 +396,6 @@ function BoardView({ initial }: { initial: Initial }) {
 
   const [menu, setMenu] = useState<MenuTarget>({ point: { x: 0, y: 0 } })
   const [dialog, setDialog] = useState<EditorDialog | null>(null)
-  const [saveStatus, setSaveStatus] = useState(initial.error ? 'Local data unavailable · saving paused' : 'Saved locally')
   const storageRevision = useRef(initial.revision)
   const [saveQueue] = useState(() => {
     let revision = initial.revision
@@ -386,7 +409,6 @@ function BoardView({ initial }: { initial: Initial }) {
     }, error => setSaveStatus(error ? 'Could not save locally' : conflict ? 'Conflict · draft backed up' : 'Saved locally'))
   })
   const previousSave = useRef({ present: history.present, viewport })
-  const [notice, setNotice] = useState('')
   const [help, setHelp] = useState(false)
   const [temporaryPan, setTemporaryPan] = useState(false)
   const pan = tool === 'pan' || temporaryPan
@@ -402,13 +424,16 @@ function BoardView({ initial }: { initial: Initial }) {
   const [dropTargetId, setDropTargetId] = useState<string | null>(null)
 
   useEffect(() => {
-    if (initial.error || (previousSave.current.present === history.present && previousSave.current.viewport === viewport)) return
+    if (hostedEditor || initial.error || (previousSave.current.present === history.present && previousSave.current.viewport === viewport)) return
     previousSave.current = { present: history.present, viewport }
     setSaveStatus('Saving…')
     saveQueue.schedule({ board, metadata, viewport })
-  }, [board, metadata, history.present, viewport, initial.error, saveQueue])
+  }, [board, metadata, history.present, viewport, initial.error, saveQueue, hostedEditor])
+
+  useEffect(() => hostedEditor?.attach(), [hostedEditor])
 
   useEffect(() => {
+    if (hostedEditor) return
     const flush = () => { void saveQueue.flush() }
     const hidden = () => { if (document.visibilityState === 'hidden') flush() }
     window.addEventListener('pagehide', flush)
@@ -418,18 +443,19 @@ function BoardView({ initial }: { initial: Initial }) {
       document.removeEventListener('visibilitychange', hidden)
       flush()
     }
-  }, [saveQueue])
+  }, [saveQueue, hostedEditor])
 
   useEffect(() => {
-    if (saveStatus !== 'Saving…' && saveStatus !== 'Could not save locally') return
+    if (hostedEditor ? !hostedEditor.hasDraft : saveStatus !== 'Saving…' && saveStatus !== 'Could not save locally') return
     const warn = (event: BeforeUnloadEvent) => {
-      void saveQueue.flush()
+      if (hostedEditor) void hostedEditor.flush()
+      else void saveQueue.flush()
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [saveStatus, saveQueue])
+  }, [saveStatus, saveQueue, hostedEditor])
 
   function retrySave() {
     setSaveStatus('Saving…')
@@ -788,6 +814,7 @@ function BoardView({ initial }: { initial: Initial }) {
   }
 
   const bridge = useCanvasBridge({
+    enabled: !hosted,
     editor,
     renderCanvas: async (request, state) => {
       const width = section.current?.clientWidth ?? 0
@@ -1449,7 +1476,7 @@ function BoardView({ initial }: { initial: Initial }) {
       { label: 'Select all', dividerBefore: true, shortcut: 'selectAll', run: selectAll },
       { label: 'Auto layout entire canvas', shortcut: 'layout', run: () => openLayout('all', []) },
       { label: 'Fit canvas', run: fit },
-      { label: 'Import / Export JSON', dividerBefore: true, run: () => setDialog({ kind: 'exchange', tab: 'import' }) },
+      { label: hosted ? 'Export JSON' : 'Import / Export JSON', dividerBefore: true, run: () => setDialog({ kind: 'exchange', tab: hosted ? 'export' : 'import' }) },
       { label: 'Apply Patch JSON', run: () => setDialog({ kind: 'exchange', tab: 'patch' }) },
       { label: 'Rename board', run: () => setDialog({ kind: 'boardTitle' }) },
     ]
@@ -1583,27 +1610,34 @@ function BoardView({ initial }: { initial: Initial }) {
 
   return <main className="workspace">
     <header className="topbar">
-      <div className="brand"><span className="brand-icon"><LayoutGrid size={15} /></span>Visual Workspace</div>
+      <div className="brand"><span className="brand-icon"><LayoutGrid size={15} /></span>
+        {hosted ? <a className="hosted-back" href={`/hosted?workspace=${hosted.doc.workspaceId}`}>← Library</a> :
+          <>Visual Workspace <a className="hosted-back local-hosted-link" href="/hosted">Hosted</a></>}
+      </div>
       <div className="board-name">
         <span className="breadcrumb">Workspace</span><span className="slash">/</span>
         <span>{metadata.title}</span>
         <span className="board-meta">· {board.entities.length} {board.entities.length === 1 ? 'item' : 'items'}</span>
         <button type="button" className="icon rename-board" aria-label="Rename board" title="Rename board"
-          onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
+          disabled={hostedEditor?.readOnly} onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
       </div>
       <div className="top-actions"><span className="save" role="status" title={saveStatus}><i /><span>{saveStatus}</span></span>
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
-        <IntegrationStatus
+        {hostedEditor?.hasDraft && saveStatus !== 'Saving…' && !saveStatus.startsWith('Conflict') &&
+          <button className="icon" type="button" title="Retry hosted save" aria-label="Retry hosted save" onClick={hostedEditor.retry}>↻</button>}
+        {hostedEditor && (hostedEditor.hasDraft || !!hosted?.drafts.length) &&
+          <button type="button" className="topbar-btn" onClick={() => setShowDrafts(true)}>Recover drafts</button>}
+        {bridge.snapshot && <IntegrationStatus
           snapshot={bridge.snapshot}
           onConnect={bridge.connect}
           onDisconnect={bridge.disconnect}
-        />
+        />}
         <button type="button" className="topbar-btn" aria-expanded={showLayers} onClick={() => setShowLayers(v => !v)}>
           <Layers size={13} /> Layers
         </button>
-        <button type="button" className="topbar-btn" onClick={() => setDialog({ kind: 'exchange', tab: 'export' })}>Import / Export</button>
+        <button type="button" className="topbar-btn" onClick={() => setDialog({ kind: 'exchange', tab: 'export' })}>{hosted ? 'Export' : 'Import / Export'}</button>
         <button className="icon" aria-label="Help" onClick={() => setHelp(!help)}><CircleHelp size={18} /></button>
       </div>
     </header>
@@ -1983,8 +2017,13 @@ function BoardView({ initial }: { initial: Initial }) {
       } : undefined} />}
     {dialog?.kind === 'exchange' && <ExchangeDialog
       initialTab={dialog.tab}
+      exportOnly={!!hosted}
+      onExportFull={hosted ? async () => {
+        try { downloadJson(metadata.title, await api(documentPath(hosted.doc.id) + '/export')) }
+        catch (error) { setNotice(error instanceof Error ? error.message : 'Export failed.') }
+      } : undefined}
       snapshot={{ board, metadata, viewport }}
-      editorRevision={editorRevision}
+      editorRevision={hostedEditor?.revision ?? editorRevision}
       selectedNodeIds={dialog.contextIds ?? (selected.length ? selected : selectedMindmapIds)}
       getCurrent={() => {
         const current = editor.getState()
@@ -2005,6 +2044,15 @@ function BoardView({ initial }: { initial: Initial }) {
       }}
       close={closeDialog}
     />}
+    {showDrafts && hosted && <Dialog title="Recover hosted drafts" close={() => setShowDrafts(false)}>
+      <p>Download a draft as a complete document. Use Import JSON in your library to open it as a separate hosted document.</p>
+      {[...(hostedEditor?.hasDraft ? [hostedEditor.draft()] : []), ...hosted.drafts].map(draft =>
+        <div key={draft.id} className="dialog-actions">
+          <span>Revision {draft.baseRevision} · {new Date(draft.updatedAt).toLocaleString()}</span>
+          <button type="button" onClick={() => void exportDocument(draft.snapshot).then(payload =>
+            downloadJson(draft.snapshot.metadata.title + '-draft', payload))}>Download draft</button>
+        </div>)}
+    </Dialog>}
     {dialog?.kind === 'boardTitle' && <Dialog title="Rename board" close={closeDialog}>
       <form onSubmit={event => {
         event.preventDefault()

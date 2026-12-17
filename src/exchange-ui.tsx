@@ -72,6 +72,8 @@ function DiffPreview({ diff }: { diff: TransactionDiff }) {
 
 export function ExchangeDialog({
   initialTab,
+  exportOnly,
+  onExportFull,
   snapshot,
   editorRevision,
   selectedNodeIds,
@@ -82,6 +84,8 @@ export function ExchangeDialog({
   close,
 }: {
   initialTab: ExchangeTab
+  exportOnly?: boolean
+  onExportFull?: () => Promise<void>
   snapshot: DocumentSnapshot
   editorRevision: string
   selectedNodeIds: string[]
@@ -274,6 +278,7 @@ export function ExchangeDialog({
   }
 
   async function handleExportFull() {
+    if (onExportFull) return onExportFull()
     const payload = await exportDocument(snapshot)
     downloadJson(`${slug(snapshot.metadata.title)}.document.json`, payload)
     setStatusMessage('Full document JSON downloaded.')
@@ -308,14 +313,14 @@ export function ExchangeDialog({
   const meta: DocumentMetadata = snapshot.metadata
   const board: Board = snapshot.board
 
-  return <Dialog title="Import, Export & Patch" close={close}>
+  return <Dialog title={exportOnly ? "Export document" : "Import, Export & Patch"} close={close}>
     <div className="exchange-tabs" role="tablist" aria-label="Interoperability actions">
       <button type="button" role="tab" aria-selected={tab === 'export'} className={tab === 'export' ? 'primary' : ''}
         onClick={() => setTab('export')}>Export</button>
-      <button type="button" role="tab" aria-selected={tab === 'import'} className={tab === 'import' ? 'primary' : ''}
+      {!exportOnly && <><button type="button" role="tab" aria-selected={tab === 'import'} className={tab === 'import' ? 'primary' : ''}
         onClick={() => setTab('import')}>Import</button>
       <button type="button" role="tab" aria-selected={tab === 'patch'} className={tab === 'patch' ? 'primary' : ''}
-        onClick={() => setTab('patch')}>Patch</button>
+        onClick={() => setTab('patch')}>Patch</button></>}
       <button type="button" role="tab" aria-selected={tab === 'context'} className={tab === 'context' ? 'primary' : ''}
         onClick={() => setTab('context')}>Context</button>
     </div>
