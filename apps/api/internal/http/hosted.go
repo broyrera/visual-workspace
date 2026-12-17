@@ -9,6 +9,8 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -225,12 +227,28 @@ func (a api) cookie(w http.ResponseWriter, value string, age int) {
 		Secure: a.SecureCookies, SameSite: http.SameSiteStrictMode})
 }
 
+func sameLoopbackOrigin(configured, actual string) bool {
+	if actual == configured {
+		return true
+	}
+	base, err1 := url.Parse(configured)
+	got, err2 := url.Parse(actual)
+	if err1 != nil || err2 != nil || base.Scheme != "http" || got.Scheme != "http" {
+		return false
+	}
+	isLoopback := func(host string) bool {
+		return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+	}
+	return isLoopback(base.Hostname()) && isLoopback(got.Hostname()) && base.Port() == got.Port() &&
+		got.User == nil && got.Path == "" && got.RawQuery == "" && got.Fragment == ""
+}
+
 func (a api) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		origins := r.Header.Values("Origin")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead &&
-			(len(origins) != 1 || origins[0] != a.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site") {
+			(len(origins) != 1 || !sameLoopbackOrigin(a.Origin, origins[0]) || r.Header.Get("Sec-Fetch-Site") == "cross-site") {
 			sendError(w, 403, "csrf_rejected", "The request origin is not allowed.", nil)
 			return
 		}
