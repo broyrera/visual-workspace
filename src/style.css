@@ -324,6 +324,94 @@ summary { cursor: pointer; }
 }
 .palette-svg { width: 42px; height: 28px; display: block; }
 
+.object-library {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 0;
+  width: 286px;
+  max-height: min(560px, calc(100vh - 180px));
+  padding: 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-panel);
+  box-shadow: var(--ui-shadow-popover);
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.library-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+.library-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.library-tabs button {
+  padding: 3px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background: var(--ui-surface-input);
+  color: var(--ui-text-secondary);
+  font-size: 11px;
+}
+.library-tabs button.active {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-accent-surface);
+  color: var(--ui-accent-text);
+}
+.library-scroll {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+.library-semantic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.library-semantic-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-input);
+  color: var(--ui-text-secondary);
+  font-size: 11px;
+  text-align: left;
+  cursor: grab;
+}
+.library-semantic-card:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-elevated);
+  color: var(--ui-text-primary);
+}
+.library-semantic-card span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.object-library .palette-card {
+  cursor: grab;
+}
+.library-hint {
+  font-size: 11px;
+  color: var(--ui-text-muted);
+  text-align: center;
+  border-top: 1px solid var(--ui-divider);
+  padding-top: 6px;
+}
+
 /* Phase 5.1-R Contextual floating selection bar */
 .context-bar {
   position: absolute;

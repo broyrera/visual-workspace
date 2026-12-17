@@ -94,7 +94,7 @@ import { CanvasMenu, Dialog, LayoutDialog, type LayoutOptions, type MenuAction }
 import { ExchangeDialog, type ExchangeTab } from './exchange-ui'
 import { EntityInspector, Inspector, type ConnectionUpdatePatch } from './inspector'
 import { Drawing } from './drawing'
-import { Toolbar } from './toolbar'
+import { LIBRARY_DRAG_MIME, Toolbar, type LibraryDragPayload } from './toolbar'
 import { useCanvasBridge } from './integration/bridge-context'
 import { IntegrationStatus } from './integration/integration-status'
 
@@ -784,6 +784,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null, inspector: false })
   const [held, setHeld] = useState<string>()
   const [showMinimap, setShowMinimap] = useState(true)
+  const [libraryOpen, setLibraryOpen] = useState(false)
   const [movingViewport, setMovingViewport] = useState(false)
   const [canvasSize, setCanvasSize] = useState({ width: 1280, height: 648 })
 
@@ -946,9 +947,9 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     .map(entity => ({ id: entity.id, label: getEntityText(entity) || entity.id }))
   const semanticUpdate = (id: string, changes: EntityPatch) => dispatchCommand({ type: 'updateEntity', id, changes }).ok
 
-  function newSemantic(type: SemanticType, template?: CustomTemplate) {
+  function newSemantic(type: SemanticType, template?: CustomTemplate, at?: Point) {
     const id = crypto.randomUUID()
-    const position = flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    const basePoint = at ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
     const data = type === 'custom' ? template
       ? { title: template.name, template, values: {} }
       : {
@@ -957,22 +958,53 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           values: {},
         }
       : undefined
-    const entity = createSemanticEntity(type, id, position, data)
-    const bounds = { ...position, ...entity.size }
-    for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
-      const candidate = { ...bounds, y: position.y + offset * (entity.size.height + 36) }
-      if (!scene.nodes.some(node => {
-        const x = node.position.x
-        const y = node.position.y
-        return candidate.x < x + (node.width ?? 0) + 16 && candidate.x + candidate.width + 16 > x &&
-          candidate.y < y + (node.height ?? 0) + 16 && candidate.y + candidate.height + 16 > y
-      })) {
-        entity.position = { x: candidate.x, y: candidate.y }
-        break
+    const entity = createSemanticEntity(type, id, basePoint, data)
+    if (at) {
+      entity.position = { x: at.x - entity.size.width / 2, y: at.y - entity.size.height / 2 }
+    } else {
+      const bounds = { ...basePoint, ...entity.size }
+      for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+        const candidate = { ...bounds, y: basePoint.y + offset * (entity.size.height + 36) }
+        if (!scene.nodes.some(node => {
+          const x = node.position.x
+          const y = node.position.y
+          return candidate.x < x + (node.width ?? 0) + 16 && candidate.x + candidate.width + 16 > x &&
+            candidate.y < y + (node.height ?? 0) + 16 && candidate.y + candidate.height + 16 > y
+        })) {
+          entity.position = { x: candidate.x, y: candidate.y }
+          break
+        }
       }
     }
     if (dispatchCommand({ type: 'createEntity', entity }).ok) {
       set({ selected: [id], focus: null, tool: 'select', inspector: true })
+    }
+  }
+
+  function dropLibraryItem(payload: LibraryDragPayload, at: Point) {
+    if (hostedEditor?.readOnly) return
+    if (payload.kind === 'mindmap') {
+      newNode(at)
+      return
+    }
+    if (payload.kind === 'semantic') {
+      newSemantic(payload.semanticType, payload.template, at)
+      return
+    }
+    if (!CREATION_TOOLS.has(payload.tool)) return
+    const createKind = payload.tool as Exclude<CreateKind, 'line'>
+    const id = crypto.randomUUID()
+    const defaultSize = DEFAULT_ENTITY_SIZES[createKind]
+    const base = createDefaultEntity(createKind, id, at, { shape: payload.shape ?? shapeKind }) as Exclude<
+      VisualEntity,
+      { kind: 'line' } | { kind: 'freehand' }
+    >
+    const entity = {
+      ...base,
+      position: { x: at.x - defaultSize.width / 2, y: at.y - defaultSize.height / 2 },
+    } as VisualEntity
+    if (dispatchCommand({ type: 'createEntity', entity }).ok) {
+      set({ selected: [id], focus: null, tool: 'select', inspector: inspectorPinned })
     }
   }
 
@@ -1625,6 +1657,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       case 'inspect':
         if (!activeLink && !activePrimitive) return false
         set({ inspector: !inspector }); return true
+      case 'library':
+        setLibraryOpen(open => !open); return true
       case 'notes': if (!notesTarget) return false; openNotes(notesTarget.item, notesTarget.id); return true
       case 'create': newNode(); return true
       case 'menu': {
@@ -1763,7 +1797,25 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         cursor.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
         hostedEditor?.collaboration.stage({ cursor: cursor.current })
       }}
-      onPointerLeave={() => hostedEditor?.collaboration.stage({ cursor: null })}>
+      onPointerLeave={() => hostedEditor?.collaboration.stage({ cursor: null })}
+      onDragOver={event => {
+        if (event.dataTransfer.types.includes(LIBRARY_DRAG_MIME)) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+        }
+      }}
+      onDrop={event => {
+        const raw = event.dataTransfer.getData(LIBRARY_DRAG_MIME)
+        if (!raw) return
+        event.preventDefault()
+        try {
+          const payload = JSON.parse(raw) as LibraryDragPayload
+          const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+          dropLibraryItem(payload, at)
+        } catch {
+          // Ignore malformed external drag payloads.
+        }
+      }}>
       <CanvasMenu actions={menuActions()} capture={captureMenu}>
       <ReactFlow<WorkspaceNode, Edge> className={target || (tool === 'connect' && source) ? 'picking-node' : undefined} nodes={scene.nodes} nodeTypes={nodeTypes}
         defaultViewport={initial.viewport} proOptions={{ hideAttribution: true }} onInit={() => { if (!initial.restored) fit() }}
@@ -1879,6 +1931,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         <Toolbar
           active={pan ? 'pan' : tool}
           shapeKind={shapeKind}
+          libraryOpen={libraryOpen}
+          onToggleLibrary={open => setLibraryOpen(current => open ?? !current)}
           choose={choose}
           chooseShape={nextShape => set({ shapeKind: nextShape })}
           create={() => newNode()}

@@ -15,6 +15,8 @@ const bindings = {
   f: 'focus',
   m: 'notes',
   i: 'inspect',
+  o: 'library',
+  'mod+k': 'library',
   ContextMenu: 'menu',
   'Shift+F10': 'menu',
   Tab: 'child',

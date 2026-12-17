@@ -2,18 +2,25 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Panel } from '@xyflow/react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import {
+  Boxes,
   ChevronRight,
+  Code2,
+  FileText,
   Frame,
   GitFork,
   Hand,
+  Layers,
   Link2,
   Minus,
   MousePointer2,
   Pencil,
   Shapes,
+  Sparkles,
   StickyNote,
+  Table2,
   Type,
   Workflow,
+  X,
 } from 'lucide-react'
 import type { ShapeKind } from './domain'
 import type { Tool } from './editor-state'
@@ -119,9 +126,31 @@ function Tip({ children, text }: { children: ReactElement; text: string }) {
   )
 }
 
+export type LibraryDragPayload =
+  | { kind: 'primitive'; tool: Tool; shape?: ShapeKind }
+  | { kind: 'mindmap' }
+  | { kind: 'semantic'; semanticType: SemanticType; template?: CustomTemplate }
+
+export const LIBRARY_DRAG_MIME = 'application/x-visual-workspace-item'
+
+function SemanticIcon({ type }: { type: SemanticType }) {
+  switch (type) {
+    case 'erd-table': return <Table2 size={16} />
+    case 'document': return <FileText size={16} />
+    case 'code': return <Code2 size={16} />
+    case 'custom': return <Sparkles size={16} />
+    default: return <Layers size={16} />
+  }
+}
+
+type LibraryCategory = 'All' | 'Shapes' | 'Product' | 'Documentation' | 'Database' | 'Custom'
+const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ['All', 'Shapes', 'Product', 'Documentation', 'Database', 'Custom']
+
 export function Toolbar({
   active,
   shapeKind,
+  libraryOpen,
+  onToggleLibrary,
   choose,
   chooseShape,
   create,
@@ -131,6 +160,8 @@ export function Toolbar({
 }: {
   active: Tool
   shapeKind: ShapeKind
+  libraryOpen: boolean
+  onToggleLibrary: (open?: boolean) => void
   choose: (tool: Tool) => void
   chooseShape: (shape: ShapeKind) => void
   create: () => void
@@ -139,6 +170,8 @@ export function Toolbar({
   customTemplates: CustomTemplate[]
 }) {
   const [query, setQuery] = useState('')
+  const [libraryQuery, setLibraryQuery] = useState('')
+  const [libraryCategory, setLibraryCategory] = useState<LibraryCategory>('All')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const paletteRef = useRef<HTMLDivElement>(null)
 
@@ -177,6 +210,12 @@ export function Toolbar({
     setPaletteOpen(false)
     setQuery('')
   }
+
+  const startDrag = (event: React.DragEvent, payload: LibraryDragPayload) => {
+    event.dataTransfer.setData(LIBRARY_DRAG_MIME, JSON.stringify(payload))
+    event.dataTransfer.effectAllowed = 'copy'
+  }
+  const normalizedLibQuery = libraryQuery.trim().toLowerCase()
 
   return (
     <Panel position="top-left" className="creation-rail" aria-label="Creation tools">
@@ -373,7 +412,138 @@ export function Toolbar({
             <Workflow size={16} />
           </button>
         </Tip>
+        <Tip text={`Object library (${hint('library')})`}>
+          <button
+            type="button"
+            aria-label="Object library"
+            className={libraryOpen ? 'chosen' : ''}
+            aria-pressed={libraryOpen}
+            onClick={() => { setPaletteOpen(false); onToggleLibrary() }}
+          >
+            <Boxes size={16} />
+          </button>
+        </Tip>
       </Tooltip.Provider>
+
+      {libraryOpen && (
+        <div className="object-library" role="region" aria-label="Object library">
+          <div className="library-header">
+            <span>Objects</span>
+            <button type="button" className="icon" aria-label="Close object library" onClick={() => onToggleLibrary(false)}>
+              <X size={14} />
+            </button>
+          </div>
+          <input
+            className="semantic-palette-search"
+            aria-label="Filter library"
+            placeholder="Search shapes, ERD, docs…"
+            value={libraryQuery}
+            onChange={event => setLibraryQuery(event.target.value)}
+          />
+          <div className="library-tabs" role="tablist" aria-label="Object categories">
+            {LIBRARY_CATEGORIES.map(category => (
+              <button
+                key={category}
+                type="button"
+                role="tab"
+                aria-selected={libraryCategory === category}
+                className={libraryCategory === category ? 'active' : ''}
+                onClick={() => setLibraryCategory(category)}
+              >
+                {category === 'Documentation' ? 'Docs' : category}
+              </button>
+            ))}
+          </div>
+          <div className="library-scroll">
+            {(libraryCategory === 'All' || libraryCategory === 'Shapes') && ['shapes', 'structure'].map(category => {
+              const items = PALETTE_ITEMS.filter(item =>
+                item.category === category && item.label.toLowerCase().includes(normalizedLibQuery))
+              const showMindmap = category === 'structure' && 'mind map'.includes(normalizedLibQuery)
+              if (!items.length && !showMindmap) return null
+              return (
+                <div className="palette-section" key={category}>
+                  <div className="palette-heading">{category === 'shapes' ? 'Basic shapes' : 'Annotation & structure'}</div>
+                  <div className="palette-grid">
+                    {items.map(item => {
+                      const selected = active === item.tool && (!item.shape || item.shape === shapeKind)
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          draggable
+                          onDragStart={event => startDrag(event, { kind: 'primitive', tool: item.tool, shape: item.shape })}
+                          className={`palette-card ${selected ? 'selected' : ''}`}
+                          onClick={() => selectPaletteItem(item)}
+                        >
+                          <ShapePreviewSvg item={item} />
+                          <span>{item.label}</span>
+                        </button>
+                      )
+                    })}
+                    {showMindmap && (
+                      <button
+                        type="button"
+                        draggable
+                        onDragStart={event => startDrag(event, { kind: 'mindmap' })}
+                        className="palette-card"
+                        onClick={() => create()}
+                      >
+                        <GitFork size={16} />
+                        <span>Mind map</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+            {(['Product', 'Documentation', 'Database', 'Custom'] as const).map(category => {
+              if (libraryCategory !== 'All' && libraryCategory !== category) return null
+              const matches = semanticTypes.filter(type => {
+                const definition = semanticDefinitions[type]
+                return definition.category === category && definition.name.toLowerCase().includes(normalizedLibQuery)
+              })
+              const templates = category === 'Custom'
+                ? customTemplates.filter(template => template.name.toLowerCase().includes(normalizedLibQuery))
+                : []
+              if (!matches.length && !templates.length) return null
+              return (
+                <div className="palette-section" key={category}>
+                  <div className="palette-heading">{category}</div>
+                  <div className="library-semantic-grid">
+                    {matches.map(type => (
+                      <button
+                        key={type}
+                        type="button"
+                        draggable
+                        onDragStart={event => startDrag(event, { kind: 'semantic', semanticType: type })}
+                        className="library-semantic-card"
+                        onClick={() => createSemantic(type)}
+                      >
+                        <SemanticIcon type={type} />
+                        <span>{type === 'custom' ? 'New template' : semanticDefinitions[type].name}</span>
+                      </button>
+                    ))}
+                    {templates.map(template => (
+                      <button
+                        key={JSON.stringify(template)}
+                        type="button"
+                        draggable
+                        onDragStart={event => startDrag(event, { kind: 'semantic', semanticType: 'custom', template })}
+                        className="library-semantic-card"
+                        onClick={() => createSemantic('custom', template)}
+                      >
+                        <SemanticIcon type="custom" />
+                        <span>{template.name} · v{template.version}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          <div className="library-hint">Drag onto canvas or click to place</div>
+        </div>
+      )}
     </Panel>
   )
 }

@@ -197,3 +197,23 @@ test('color swatches render cleanly, empty board shows quick-start guide, and un
   await expect(page.getByLabel('Empty canvas guide')).toBeVisible()
   await expect(page.locator('.react-flow__minimap')).toHaveCount(0)
 })
+
+test('object library exposes categorized shapes and semantic objects with drag-and-drop', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Object library' }).click()
+  const library = page.getByRole('region', { name: 'Object library' })
+  await expect(library).toBeVisible()
+  await expect(library.getByRole('tab', { name: 'Database' })).toBeVisible()
+
+  await library.getByLabel('Filter library').fill('ERD')
+  const erdCard = library.getByRole('button', { name: 'ERD Table' })
+  await expect(erdCard).toBeVisible()
+
+  await erdCard.dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 640, y: 380 } })
+  await expect(page.getByLabel('Entity inspector')).toBeVisible()
+  await expect(page.locator('.react-flow__node', { hasText: 'new_table' })).toHaveCount(1)
+  await library.getByRole('button', { name: 'Close object library' }).click()
+  await expect(library).toHaveCount(0)
+})
