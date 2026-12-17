@@ -45,6 +45,7 @@ import type {
 } from './renderers'
 import { parallelLanes, routeConnector, type ConnectorRouteInput } from './routing'
 import { BoxIndex } from './spatial'
+import { measureEntityContent, resolveEntitySize } from './text-layout'
 
 type Route = ConnectorRouteInput
 type GeometryResult = ReturnType<typeof routeConnector>
@@ -143,8 +144,20 @@ function sameGeometry(previous: Board, board: Board) {
       if (entity.kind === 'line' || next.kind === 'line') return false
       if (entity.position !== next.position) return false
       if ('size' in entity && 'size' in next && entity.size !== next.size) return false
+      if (entity.kind === 'mindmap' && next.kind === 'mindmap') {
+        if (entity.title !== next.title || entity.body !== next.body || entity.category !== next.category ||
+            entity.notes !== next.notes || entity.sizing !== next.sizing || entity.presentation !== next.presentation ||
+            entity.textStyle !== next.textStyle) return false
+      }
       if (entity.kind === 'shape' && next.kind === 'shape' &&
-          (entity.shape !== next.shape || entity.style.cornerRadius !== next.style.cornerRadius)) return false
+          (entity.shape !== next.shape || entity.style !== next.style ||
+            entity.text !== next.text || entity.body !== next.body || entity.category !== next.category ||
+            entity.notes !== next.notes || entity.sizing !== next.sizing || entity.presentation !== next.presentation)) return false
+      if ((entity.kind === 'text' || entity.kind === 'sticky') && next.kind === entity.kind &&
+          (entity.content !== next.content || entity.style !== next.style ||
+            entity.sizing !== next.sizing || entity.presentation !== next.presentation)) return false
+      if (entity.kind === 'sticky' && next.kind === 'sticky' &&
+          (entity.body !== next.body || entity.category !== next.category || entity.notes !== next.notes)) return false
       return true
     }))) &&
     (previous.connections === board.connections || (previous.connections.length === board.connections.length &&
@@ -166,7 +179,7 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
   const connectableMeta = new Map<Box, { entity: VisualEntity; order: number }>()
 
   index.visibleNodes.forEach((entity, order) => {
-    const box = getEntityBounds(entity, sizes.get(entity.id) ?? cardSize)
+    const box = getEntityBounds(entity, sizes.get(entity.id))
     boxes.set(entity.id, box)
     if (isConnectableEntity(entity)) {
       connectableIndex.add(box)
@@ -303,11 +316,14 @@ export function createCanvasProjection() {
         const count = graph.children.get(entity.id)?.length ?? 0
         const total = graph.totals.get(entity.id) ?? 0
         const collapsed = index.collapsed.has(entity.id)
-        const size = plan.boxes.get(entity.id) ?? cardSize
-        const position = drag[entity.id] ?? entity.position
-        liveBoxes.set(entity.id, { ...position, width: size.width, height: size.height })
+        const activeResize = resizeDraft?.id === entity.id ? resizeDraft : undefined
+        const resolved = activeResize?.size ?? resolveEntitySize(entity)
+        const position = drag[entity.id] ?? activeResize?.position ?? entity.position
+        const overflow = !activeResize && measureEntityContent(entity).overflow
+        const resizeHandler = !locked ? makeResizeHandler(entity.id) : undefined
+        liveBoxes.set(entity.id, { ...position, width: resolved.width, height: resolved.height })
         return reuse(nodeCache, nextNodes, entity.id, [
-          entity.title, entity.color, entity.tone, position, size.width, size.height,
+          entity, position, resolved.width, resolved.height, overflow,
           count, total, collapsed, dim, focused, isSelected, showActions, locked, events,
         ], () => ({
           id: entity.id,
@@ -315,20 +331,25 @@ export function createCanvasProjection() {
           type: 'card',
           zIndex: 2002,
           draggable: !locked,
-          ...cardSize,
+          width: resolved.width,
+          height: resolved.height,
           position,
-          measured: { width: size.width, height: size.height },
+          measured: { width: resolved.width, height: resolved.height },
           selected: isSelected,
           data: {
+            entity: activeResize ? { ...entity, position } : entity,
             title: entity.title,
             tone: entity.tone,
             color: entity.color,
+            size: resolved,
+            overflow,
             count,
             total,
             collapsed,
             dim,
             focused,
             toggle: () => events.collapse(entity.id),
+            resize: resizeHandler,
             actions: showActions
               ? { add: where => events.add(entity.id, where), reparent: parent => events.reparent(entity.id, parent) }
               : undefined,
@@ -354,7 +375,7 @@ export function createCanvasProjection() {
 
       const activeResize = resizeDraft?.id === entity.id ? resizeDraft : undefined
       const position = drag[entity.id] ?? activeResize?.position ?? entity.position
-      const size = activeResize?.size ?? entity.size
+      const size = activeResize?.size ?? resolveEntitySize(entity)
       liveBoxes.set(entity.id, { ...position, width: size.width, height: size.height })
 
       const common = {

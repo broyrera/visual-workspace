@@ -1,3 +1,6 @@
+import { installCryptoCompat } from './crypto-compat'
+installCryptoCompat()
+
 import { createRoot } from 'react-dom/client'
 import { Workspace } from './workspace'
 import '@fontsource/inter/400.css'

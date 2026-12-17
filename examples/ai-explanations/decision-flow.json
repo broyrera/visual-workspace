@@ -1,0 +1,105 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "Production Incident Triage Flow",
+  "direction": "RIGHT",
+  "entities": [
+    {
+      "id": "alert",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Pager Alert Fires",
+      "body": "Error rate > 2% or p99 latency > 1.5s for 5 consecutive minutes.",
+      "sizing": { "mode": "auto", "minWidth": 220, "maxWidth": 270 },
+      "position": { "x": 40, "y": 170 }
+    },
+    {
+      "id": "check-deploy",
+      "kind": "shape",
+      "shape": "diamond",
+      "text": "Recent\nDeploy?",
+      "position": { "x": 420, "y": 155 },
+      "size": { "width": 150, "height": 110 }
+    },
+    {
+      "id": "rollback",
+      "kind": "shape",
+      "shape": "rectangle",
+      "text": "Immediate Rollback",
+      "body": "- Revert to last known-good release\n- Verify error rate drops within 3m\n- Open post-incident review",
+      "sizing": { "mode": "auto", "minWidth": 260, "maxWidth": 320 },
+      "position": { "x": 700, "y": 40 },
+      "style": { "borderColor": "#5fa882" }
+    },
+    {
+      "id": "check-dep",
+      "kind": "shape",
+      "shape": "diamond",
+      "text": "External\nOutage?",
+      "position": { "x": 720, "y": 255 },
+      "size": { "width": 150, "height": 110 }
+    },
+    {
+      "id": "degrade",
+      "kind": "shape",
+      "shape": "rectangle",
+      "text": "Enable Graceful Degradation",
+      "body": "Trip circuit breaker, serve stale cache, and post status page update.",
+      "sizing": { "mode": "auto", "minWidth": 260, "maxWidth": 320 },
+      "position": { "x": 1020, "y": 170 },
+      "style": { "borderColor": "#c79c52" }
+    },
+    {
+      "id": "escalate",
+      "kind": "shape",
+      "shape": "rectangle",
+      "text": "Page Service Owner (SEV-1)",
+      "body": "Capture heap/CPU profile, inspect DB locks, and start incident bridge.",
+      "sizing": { "mode": "auto", "minWidth": 260, "maxWidth": 320 },
+      "position": { "x": 1020, "y": 340 },
+      "style": { "borderColor": "#c86b72" }
+    }
+  ],
+  "relations": [
+    {
+      "id": "r-1",
+      "source": "alert",
+      "target": "check-deploy",
+      "title": "Inspect timeline",
+      "semantics": { "type": "sequence", "direction": "forward" },
+      "style": { "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "r-2",
+      "source": "check-deploy",
+      "target": "rollback",
+      "title": "Yes (< 30m)",
+      "semantics": { "type": "branch", "direction": "forward" },
+      "style": { "color": "#5fa882", "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "r-3",
+      "source": "check-deploy",
+      "target": "check-dep",
+      "title": "No",
+      "semantics": { "type": "branch", "direction": "forward" },
+      "style": { "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "r-4",
+      "source": "check-dep",
+      "target": "degrade",
+      "title": "Yes",
+      "semantics": { "type": "branch", "direction": "forward" },
+      "style": { "color": "#c79c52", "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "r-5",
+      "source": "check-dep",
+      "target": "escalate",
+      "title": "No (Internal)",
+      "semantics": { "type": "branch", "direction": "forward" },
+      "style": { "color": "#c86b72", "endMarker": "filled-arrow" }
+    }
+  ]
+}

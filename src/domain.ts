@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { randomUuidV4, sha256Hex } from './crypto-compat.ts'
 import {
   anchorSpecSchema,
   compositionMemberFields,
@@ -35,6 +36,7 @@ import {
   type ConnectorEndpoint,
   type ContainerEntity,
   type ContainerStyle,
+  type ContentFormat,
   type Directionality,
   type EndpointMarker,
   type EntityCapabilities,
@@ -50,12 +52,16 @@ import {
   type LineStyle,
   type LinkStyle,
   type MindmapEntity,
+  type NodeTypography,
   type Point,
+  type PresentationMode,
   type RoutingKind,
   type ShapeEntity,
   type ShapeKind,
   type ShapeStyle,
   type Size,
+  type SizingMode,
+  type SizingSpec,
   type StickyEntity,
   type StickyStyle,
   type StrokePattern,
@@ -88,6 +94,7 @@ export {
   connectorEndpointSchema,
   containerEntitySchema,
   containerStyleSchema,
+  contentFormatSchema,
   defaultVisualConnectorSemantics,
   geometrySchema,
   groupEntitySchema,
@@ -115,12 +122,16 @@ export {
   lineStyleSchema,
   linkStyleSchema,
   mindmapEntitySchema,
+  nodeTypographySchema,
   pointSchema,
+  presentationModeSchema,
   routingKindSchema,
   shapeEntitySchema,
   shapeKindSchema,
   shapeStyleSchema,
   sizeSchema,
+  sizingModeSchema,
+  sizingSpecSchema,
   stickyEntitySchema,
   stickyStyleSchema,
   strokePatternSchema,
@@ -138,6 +149,11 @@ export type {
   ConnectionLabel,
   ConnectionLabelRole,
   ConnectionPreset,
+  ContentFormat,
+  NodeTypography,
+  PresentationMode,
+  SizingMode,
+  SizingSpec,
   ConnectionSemantics,
   ConnectorEndpoint,
   ContainerEntity,
@@ -422,7 +438,9 @@ export function boardFreehands(board: Board): FreehandEntity[] {
 
 export function createMetadata(
   title = DEFAULT_BOARD_TITLE,
-  id: string = crypto.randomUUID(),
+  id: string = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : randomUuidV4(),
   now = new Date().toISOString(),
 ): DocumentMetadata {
   return { id, title, createdAt: now, updatedAt: now }
@@ -454,8 +472,7 @@ export function canonicalJson(value: unknown): string {
 
 export async function computeBoardFingerprint(board: Board): Promise<string> {
   const bytes = new TextEncoder().encode(canonicalJson(board))
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+  return sha256Hex(bytes)
 }
 
 export function hierarchy(board: Board) {

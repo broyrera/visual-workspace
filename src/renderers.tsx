@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react'
 import {
   BaseEdge,
   EdgeLabelRenderer,
   useReactFlow,
+  useStore,
   type Edge,
   type Node,
   type NodeProps,
@@ -17,7 +18,9 @@ import type {
   FreehandEntity,
   Geometry,
   IconEntity,
+  MindmapEntity,
   Point,
+  PresentationMode,
   ShapeEntity,
   Size,
   StickyEntity,
@@ -26,6 +29,7 @@ import type {
 } from './domain'
 import { clampResize } from './geometry'
 import { ICONS } from './icons'
+import { getEffectivePresentation, getEntityTypography, getShapeInteriorFactors } from './text-layout'
 import {
   routeConnector,
   subtract,
@@ -35,7 +39,13 @@ import {
   type RouteChoice,
 } from './routing'
 
-export type ResizeHandler = (pos: Point, size: Size, finish?: boolean, cancel?: boolean) => void
+export type ResizeHandler = (
+  pos: Point,
+  size: Size,
+  finish?: boolean,
+  cancel?: boolean,
+  sizingMode?: 'fixed-width' | 'manual',
+) => void
 export type LineBodyDragHandler = (delta: Point, finish?: boolean, cancel?: boolean) => void
 export type EndpointDragHandler = (
   handle: 'start' | 'end',
@@ -46,15 +56,19 @@ export type EndpointDragHandler = (
 ) => void
 
 export type Card = Node<{
+  entity?: MindmapEntity
   title: string
   tone: string
   color?: string
+  size?: Size
+  overflow?: boolean
   count: number
   total: number
   collapsed: boolean
   toggle: () => void
   dim: boolean
   focused: boolean
+  resize?: ResizeHandler
   actions?: { add: (where: 'child' | 'above' | 'below') => void; reparent: (parent?: string) => void }
 }, 'card'>
 
@@ -223,7 +237,24 @@ function fontFamilyCss(family: 'sans' | 'serif' | 'mono') {
   return 'Inter, system-ui, sans-serif'
 }
 
-type Corner = 'nw' | 'ne' | 'sw' | 'se'
+type Corner = 'nw' | 'ne' | 'sw' | 'se' | 'e' | 'w'
+
+function shouldShowBody(
+  zoom: number,
+  fontSize: number,
+  presentation: PresentationMode,
+  selected: boolean,
+  focused: boolean,
+): boolean {
+  if (presentation === 'compact') return false
+  if (selected || focused || presentation === 'expanded') return true
+  return fontSize * zoom >= 5.5
+}
+
+const RichContent = memo(function RichContent({ source, className }: { source: string; className?: string }) {
+  const html = useMemo(() => renderNotes(source), [source])
+  return <div className={`node-rich-content ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />
+})
 
 function ResizeGrips({
   kind,
@@ -232,7 +263,7 @@ function ResizeGrips({
   aspectLocked,
   resize,
 }: {
-  kind: 'shape' | 'text' | 'sticky' | 'icon' | 'container'
+  kind: 'mindmap' | 'shape' | 'text' | 'sticky' | 'icon' | 'container'
   position: Point
   size: Size
   aspectLocked?: boolean
@@ -266,21 +297,26 @@ function ResizeGrips({
   const compute = (corner: Corner, delta: Point, originPos: Point, originSize: Size) => {
     let rawW = originSize.width
     let rawH = originSize.height
-    if (corner === 'se' || corner === 'ne') rawW += delta.x
+    if (corner === 'se' || corner === 'ne' || corner === 'e') rawW += delta.x
     else rawW -= delta.x
-    if (corner === 'se' || corner === 'sw') rawH += delta.y
+    if (corner === 'e' || corner === 'w') rawH = originSize.height
+    else if (corner === 'se' || corner === 'sw') rawH += delta.y
     else rawH -= delta.y
 
     const clamped = clampResize(kind, { width: rawW, height: rawH }, aspectLocked)
     const nextPos = {
-      x: corner === 'nw' || corner === 'sw' ? originPos.x + (originSize.width - clamped.width) : originPos.x,
+      x: corner === 'nw' || corner === 'sw' || corner === 'w' ? originPos.x + (originSize.width - clamped.width) : originPos.x,
       y: corner === 'nw' || corner === 'ne' ? originPos.y + (originSize.height - clamped.height) : originPos.y,
     }
     return { nextPos, clamped }
   }
 
+  const handles: Corner[] = !aspectLocked && (kind === 'mindmap' || kind === 'shape' || kind === 'text' || kind === 'sticky')
+    ? ['nw', 'ne', 'sw', 'se', 'e', 'w']
+    : ['nw', 'ne', 'sw', 'se']
+
   return <>
-    {(['nw', 'ne', 'sw', 'se'] as const).map(corner => (
+    {handles.map(corner => (
       <button
         key={corner}
         type="button"
@@ -311,13 +347,15 @@ function ResizeGrips({
           const { nextPos, clamped } = compute(active.corner, delta, active.originPos, active.originSize)
           active.lastPos = nextPos
           active.lastSize = clamped
-          resize(nextPos, clamped, false)
+          const sizingMode = active.corner === 'e' || active.corner === 'w' ? 'fixed-width' : 'manual'
+          resize(nextPos, clamped, false, false, sizingMode)
         }}
         onPointerUp={event => {
           const active = gesture.current
           if (!active || active.pointer !== event.pointerId) return
           gesture.current = null
-          if (active.moved) resize(active.lastPos, active.lastSize, true)
+          const sizingMode = active.corner === 'e' || active.corner === 'w' ? 'fixed-width' : 'manual'
+          if (active.moved) resize(active.lastPos, active.lastSize, true, false, sizingMode)
           else resize(active.originPos, active.originSize, false, true)
         }}
         onPointerCancel={event => {
@@ -390,10 +428,31 @@ function ParentGrip({ title, connect }: { title: string; connect: (id?: string) 
 export function CardNode({ data, selected }: NodeProps<Card>) {
   const [near, setNear] = useState(false)
   const [keyboard, setKeyboard] = useState(false)
+  const zoom = useStore(s => s.transform[2])
+  const entity = data.entity
+  const presentation = entity ? getEffectivePresentation(entity) : 'standard'
+  const typo = entity ? getEntityTypography(entity) : { fontSize: 13, fontFamily: 'sans' as const, fontWeight: 'semibold' as const, lineHeight: 1.38, padding: 12 }
+  const showBody = shouldShowBody(zoom, Math.max(11, typo.fontSize - 1), presentation, Boolean(selected), data.focused)
+  const bodySource = entity && presentation !== 'compact'
+    ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
+    : ''
+  const isRichCard = Boolean(entity?.body || entity?.category || entity?.sizing || entity?.size || data.title.includes('\n'))
+
   return <div onPointerEnter={() => setNear(true)} onPointerLeave={() => setNear(false)}
     onFocus={() => setKeyboard(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setKeyboard(false) }}
-    style={data.color ? { '--accent': data.color } as CSSProperties : undefined} className={`card ${selected || data.focused ? 'active' : ''} ${data.dim ? 'dim' : ''}`}>
-    <span className="card-title">{data.title}</span>
+    style={{
+      ...(data.color ? { '--accent': data.color } as CSSProperties : {}),
+      padding: isRichCard ? `8px ${typo.padding}px` : undefined,
+      textAlign: entity?.textStyle?.textAlign ?? 'left',
+      fontFamily: fontFamilyCss(typo.fontFamily),
+    }}
+    className={`card ${isRichCard ? 'card-rich' : ''} ${selected || data.focused ? 'active' : ''} ${data.dim ? 'dim' : ''}`}>
+    {entity?.category && <span className="node-category">{entity.category}</span>}
+    <span className="card-title" style={{ fontSize: typo.fontSize, fontWeight: typo.fontWeight, lineHeight: typo.lineHeight }}>
+      {data.title}
+    </span>
+    {bodySource && showBody && <RichContent source={bodySource} className="card-body" />}
+    {data.overflow && <span className="node-overflow-badge" title="Content overflows current manual size">Overflow</span>}
     {data.actions && (near || keyboard || selected || data.focused) && <>
       <ParentGrip title={data.title} connect={data.actions.reparent} />
       {(['child', 'above', 'below'] as const).map(where => {
@@ -404,6 +463,9 @@ export function CardNode({ data, selected }: NodeProps<Card>) {
         </button>
       })}
     </>}
+    {selected && data.resize && entity && (
+      <ResizeGrips kind="mindmap" position={entity.position} size={data.size ?? { width: 178, height: 48 }} resize={data.resize} />
+    )}
     {data.count > 0 && <button className="branch nodrag nopan" onClick={event => { event.stopPropagation(); data.toggle() }}
       title={`${data.count} direct children / ${data.total} total descendants`}
       aria-expanded={!data.collapsed} aria-label={`${data.collapsed ? 'Expand' : 'Collapse'} ${data.title}, ${data.count}/${data.total}`}>
@@ -487,21 +549,8 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
         />
       </>}
     </svg>
-    {entity.text && (
-      <div
-        className="entity-text shape-text"
-        style={{
-          color: style.textColor,
-          fontSize: style.fontSize,
-          fontFamily: fontFamilyCss(style.fontFamily),
-          fontWeight: style.fontWeight,
-          textAlign: style.textAlign,
-          justifyContent: style.textAlign === 'left' ? 'flex-start' : style.textAlign === 'right' ? 'flex-end' : 'center',
-          paddingTop: entity.shape === 'cylinder' ? capRy + 6 : undefined,
-        }}
-      >
-        <span>{entity.text}</span>
-      </div>
+    {(entity.text || entity.body || entity.category || (getEffectivePresentation(entity) === 'expanded' && entity.notes)) && (
+      <ShapeTextContent entity={entity} width={width} height={height} capRy={capRy} selected={Boolean(selected)} focused={focused} />
     )}
     {selected && resize && (
       <ResizeGrips kind="shape" position={entity.position} size={size} resize={resize} />
@@ -509,9 +558,63 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
   </div>
 }
 
+function ShapeTextContent({
+  entity,
+  width,
+  height,
+  capRy,
+  selected,
+  focused,
+}: {
+  entity: ShapeEntity
+  width: number
+  height: number
+  capRy: number
+  selected: boolean
+  focused: boolean
+}) {
+  const zoom = useStore(s => s.transform[2])
+  const { style } = entity
+  const presentation = getEffectivePresentation(entity)
+  const showBody = shouldShowBody(zoom, Math.max(11, style.fontSize - 1), presentation, selected, focused)
+  const bodySource = presentation !== 'compact'
+    ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
+    : ''
+  const factors = getShapeInteriorFactors(entity.shape)
+  const horizInset = factors.widthFactor < 1 ? Math.round((width * (1 - factors.widthFactor)) / 2) : (style.padding ?? 12)
+  const vertInset = factors.heightFactor < 1 ? Math.round((height * (1 - factors.heightFactor)) / 2) : (style.padding ?? 8)
+
+  return (
+    <div
+      className="entity-text shape-text"
+      style={{
+        color: style.textColor,
+        fontSize: style.fontSize,
+        fontFamily: fontFamilyCss(style.fontFamily),
+        fontWeight: style.fontWeight,
+        textAlign: style.textAlign,
+        lineHeight: style.lineHeight ?? 1.38,
+        alignItems: bodySource ? 'flex-start' : 'center',
+        justifyContent: style.textAlign === 'left' ? 'flex-start' : style.textAlign === 'right' ? 'flex-end' : 'center',
+        paddingLeft: horizInset,
+        paddingRight: horizInset,
+        paddingTop: entity.shape === 'cylinder' ? capRy + 6 : vertInset,
+        paddingBottom: vertInset,
+      }}
+    >
+      <div className="shape-text-inner">
+        {entity.category && <span className="node-category">{entity.category}</span>}
+        {entity.text && <div className="entity-multiline shape-title">{entity.text}</div>}
+        {bodySource && showBody && <RichContent source={bodySource} className="shape-body" />}
+      </div>
+    </div>
+  )
+}
+
 export function TextNode({ data, selected }: NodeProps<TextNodeData>) {
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
+  const isMarkdown = entity.contentFormat === 'markdown'
   return <div
     className={`entity-box text-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
     style={{
@@ -522,9 +625,11 @@ export function TextNode({ data, selected }: NodeProps<TextNodeData>) {
       fontFamily: fontFamilyCss(style.fontFamily),
       fontWeight: style.fontWeight,
       textAlign: style.textAlign,
+      lineHeight: style.lineHeight ?? 1.4,
+      padding: style.padding ?? 6,
     }}
   >
-    <span className="entity-multiline">{entity.content}</span>
+    {isMarkdown ? <RichContent source={entity.content} /> : <span className="entity-multiline">{entity.content}</span>}
     {selected && resize && (
       <ResizeGrips kind="text" position={entity.position} size={size} resize={resize} />
     )}
@@ -534,6 +639,14 @@ export function TextNode({ data, selected }: NodeProps<TextNodeData>) {
 export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
+  const zoom = useStore(s => s.transform[2])
+  const presentation = getEffectivePresentation(entity)
+  const showBody = shouldShowBody(zoom, Math.max(11, style.fontSize - 1), presentation, Boolean(selected), focused)
+  const bodySource = presentation !== 'compact'
+    ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
+    : ''
+  const isMarkdown = entity.contentFormat === 'markdown'
+
   return <div
     className={`entity-box sticky-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
     style={{
@@ -545,9 +658,15 @@ export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
       fontFamily: fontFamilyCss(style.fontFamily),
       fontWeight: style.fontWeight,
       textAlign: style.textAlign,
+      lineHeight: style.lineHeight ?? 1.42,
+      padding: style.padding ?? 12,
     }}
   >
-    <span className="entity-multiline">{entity.content}</span>
+    <div className="sticky-inner">
+      {entity.category && <span className="node-category">{entity.category}</span>}
+      {isMarkdown ? <RichContent source={entity.content} /> : <span className="entity-multiline">{entity.content}</span>}
+      {bodySource && showBody && <RichContent source={bodySource} className="sticky-body" />}
+    </div>
     {selected && resize && (
       <ResizeGrips kind="sticky" position={entity.position} size={size} resize={resize} />
     )}
@@ -596,7 +715,11 @@ export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) 
       />
     </svg>
     <div className="container-header" style={{ color: style.titleColor }}>
-      {entity.title}
+      {entity.category && <span className="node-category">{entity.category}</span>}
+      <div className="container-title">{entity.title}</div>
+      {entity.body && (entity.presentation ?? 'standard') !== 'compact' && (
+        <RichContent source={entity.body} className="container-body" />
+      )}
     </div>
     {selected && resize && (
       <ResizeGrips kind="container" position={entity.position} size={size} resize={resize} />
@@ -953,7 +1076,7 @@ const notesMarkdown = new Marked({
 })
 
 export function renderNotes(source: string) {
-  return notesMarkdown.parse(escapeHtml(source), { async: false }) as string
+  return notesMarkdown.parse(source, { async: false }) as string
 }
 
 export const nodeTypes = {

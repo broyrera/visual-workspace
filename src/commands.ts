@@ -483,23 +483,43 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
   switch (changes.kind) {
     case 'mindmap': {
       if (existing.kind !== 'mindmap') return existing
+      const nextBody = changes.body === null ? undefined : changes.body !== undefined ? changes.body : existing.body
+      const nextCategory = changes.category === null ? undefined : changes.category !== undefined ? changes.category : existing.category
       const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
       const nextColor = changes.color === null ? undefined : changes.color !== undefined ? changes.color : existing.color
+      const nextSize = changes.size === null ? undefined : changes.size !== undefined ? changes.size : existing.size
+      const nextSizing = changes.sizing === null ? undefined : changes.sizing !== undefined ? changes.sizing : existing.sizing
+      const nextPresentation = changes.presentation === null ? undefined : changes.presentation !== undefined ? changes.presentation : existing.presentation
+      const nextTextStyle = changes.textStyle === null
+        ? undefined
+        : changes.textStyle !== undefined
+          ? { ...existing.textStyle, ...changes.textStyle }
+          : existing.textStyle
       return {
         id: existing.id,
         kind: 'mindmap',
         position: existing.position,
+        ...(nextSize !== undefined ? { size: nextSize } : {}),
         title: changes.title ?? existing.title,
-        tone: changes.tone ?? existing.tone,
+        ...(nextBody !== undefined ? { body: nextBody } : {}),
+        ...(nextCategory !== undefined ? { category: nextCategory } : {}),
         ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        tone: changes.tone ?? existing.tone,
         ...(nextColor !== undefined ? { color: nextColor } : {}),
+        ...(nextSizing !== undefined ? { sizing: nextSizing } : {}),
+        ...(nextPresentation !== undefined ? { presentation: nextPresentation } : {}),
+        ...(nextTextStyle !== undefined ? { textStyle: nextTextStyle } : {}),
         ...meta,
       }
     }
     case 'shape': {
       if (existing.kind !== 'shape') return existing
       const nextText = changes.text === null ? undefined : changes.text !== undefined ? changes.text : existing.text
+      const nextBody = changes.body === null ? undefined : changes.body !== undefined ? changes.body : existing.body
+      const nextCategory = changes.category === null ? undefined : changes.category !== undefined ? changes.category : existing.category
       const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      const nextSizing = changes.sizing === null ? undefined : changes.sizing !== undefined ? changes.sizing : existing.sizing
+      const nextPresentation = changes.presentation === null ? undefined : changes.presentation !== undefined ? changes.presentation : existing.presentation
       const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
       return {
         id: existing.id,
@@ -508,24 +528,39 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
         position: existing.position,
         size: existing.size,
         ...(nextText !== undefined ? { text: nextText } : {}),
+        ...(nextBody !== undefined ? { body: nextBody } : {}),
+        ...(nextCategory !== undefined ? { category: nextCategory } : {}),
         ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        ...(nextSizing !== undefined ? { sizing: nextSizing } : {}),
+        ...(nextPresentation !== undefined ? { presentation: nextPresentation } : {}),
         style: nextStyle,
         ...meta,
       }
     }
     case 'text': {
       if (existing.kind !== 'text') return existing
+      const nextFormat = changes.contentFormat === null ? undefined : changes.contentFormat !== undefined ? changes.contentFormat : existing.contentFormat
+      const nextSizing = changes.sizing === null ? undefined : changes.sizing !== undefined ? changes.sizing : existing.sizing
+      const nextPresentation = changes.presentation === null ? undefined : changes.presentation !== undefined ? changes.presentation : existing.presentation
       const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
       return {
         ...existing,
         content: changes.content ?? existing.content,
+        ...(nextFormat !== undefined ? { contentFormat: nextFormat } : {}),
+        ...(nextSizing !== undefined ? { sizing: nextSizing } : {}),
+        ...(nextPresentation !== undefined ? { presentation: nextPresentation } : {}),
         style: nextStyle,
         ...meta,
       }
     }
     case 'sticky': {
       if (existing.kind !== 'sticky') return existing
+      const nextBody = changes.body === null ? undefined : changes.body !== undefined ? changes.body : existing.body
+      const nextCategory = changes.category === null ? undefined : changes.category !== undefined ? changes.category : existing.category
+      const nextFormat = changes.contentFormat === null ? undefined : changes.contentFormat !== undefined ? changes.contentFormat : existing.contentFormat
       const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
+      const nextSizing = changes.sizing === null ? undefined : changes.sizing !== undefined ? changes.sizing : existing.sizing
+      const nextPresentation = changes.presentation === null ? undefined : changes.presentation !== undefined ? changes.presentation : existing.presentation
       const nextStyle = changes.style ? { ...existing.style, ...changes.style } : existing.style
       return {
         id: existing.id,
@@ -533,7 +568,12 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
         position: existing.position,
         size: existing.size,
         content: changes.content ?? existing.content,
+        ...(nextBody !== undefined ? { body: nextBody } : {}),
+        ...(nextCategory !== undefined ? { category: nextCategory } : {}),
+        ...(nextFormat !== undefined ? { contentFormat: nextFormat } : {}),
         ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        ...(nextSizing !== undefined ? { sizing: nextSizing } : {}),
+        ...(nextPresentation !== undefined ? { presentation: nextPresentation } : {}),
         style: nextStyle,
         ...meta,
       }
@@ -606,6 +646,9 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
     }
     case 'container': {
       if (existing.kind !== 'container') return existing
+      const nextBody = changes.body === null ? undefined : changes.body !== undefined ? changes.body : existing.body
+      const nextCategory = changes.category === null ? undefined : changes.category !== undefined ? changes.category : existing.category
+      const nextPresentation = changes.presentation === null ? undefined : changes.presentation !== undefined ? changes.presentation : existing.presentation
       const nextNotes = changes.notes === null ? undefined : changes.notes !== undefined ? changes.notes : existing.notes
       const nextPadding = changes.padding === null ? undefined : changes.padding !== undefined ? changes.padding : existing.padding
       const nextLayout = changes.layout === null ? undefined : changes.layout !== undefined ? changes.layout : existing.layout
@@ -616,6 +659,9 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
         position: existing.position,
         size: existing.size,
         title: changes.title ?? existing.title,
+        ...(nextBody !== undefined ? { body: nextBody } : {}),
+        ...(nextCategory !== undefined ? { category: nextCategory } : {}),
+        ...(nextPresentation !== undefined ? { presentation: nextPresentation } : {}),
         ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
         ...(nextPadding !== undefined ? { padding: nextPadding } : {}),
         ...(nextLayout !== undefined ? { layout: nextLayout } : {}),
@@ -732,7 +778,8 @@ export function executeCommand(
       }
       const entities = [...board.entities]
       entities[index] = checked.data
-      return commitState(state, { ...board, entities }, undefined, context, [existing.id])
+      const reconciled = reconcileGroupBounds({ ...board, entities })
+      return commitState(state, reconciled, undefined, context, [existing.id])
     }
 
     case 'moveEntities': {
@@ -827,8 +874,8 @@ export function executeCommand(
           issues: [issue('invalid_precondition', 'id', `Entity kind "${existing.kind}" does not support resizing`, command.id)],
         }
       }
-      if (existing.kind !== 'shape' && existing.kind !== 'text' && existing.kind !== 'sticky' &&
-          existing.kind !== 'icon' && existing.kind !== 'container') {
+      if (existing.kind !== 'mindmap' && existing.kind !== 'shape' && existing.kind !== 'text' &&
+          existing.kind !== 'sticky' && existing.kind !== 'icon' && existing.kind !== 'container') {
         return {
           ok: false,
           issues: [issue('invalid_precondition', 'id', `Entity kind "${existing.kind}" does not support resizing`, command.id)],
@@ -836,13 +883,37 @@ export function executeCommand(
       }
       const clampedSize = clampResize(existing.kind, command.size, getEntityCapabilities(existing).aspectLocked)
       const nextPos = command.position ?? existing.position
+      const nextSizingMode = command.sizingMode
+      if (existing.kind === 'mindmap') {
+        const nextSizing = nextSizingMode
+          ? { ...existing.sizing, mode: nextSizingMode }
+          : { ...existing.sizing, mode: 'manual' as const }
+        const sameSize = existing.size?.width === clampedSize.width && existing.size?.height === clampedSize.height
+        if (sameSize && samePoint(existing.position, nextPos) && existing.sizing?.mode === nextSizing.mode) {
+          return commitState(state, board, undefined, context, [])
+        }
+        const entities = [...board.entities]
+        entities[index] = { ...existing, position: nextPos, size: clampedSize, sizing: nextSizing }
+        const reconciled = reconcileGroupBounds({ ...board, entities })
+        return commitState(state, reconciled, undefined, context, [existing.id])
+      }
+      const nextSizing = (existing.kind === 'shape' || existing.kind === 'text' || existing.kind === 'sticky')
+        ? (nextSizingMode
+            ? { ...existing.sizing, mode: nextSizingMode }
+            : (existing.sizing?.mode === 'auto' ? { ...existing.sizing, mode: 'manual' as const } : existing.sizing))
+        : undefined
       if (existing.size.width === clampedSize.width &&
           existing.size.height === clampedSize.height &&
-          samePoint(existing.position, nextPos)) {
+          samePoint(existing.position, nextPos) &&
+          (!nextSizing || ('sizing' in existing ? existing.sizing?.mode : undefined) === nextSizing.mode)) {
         return commitState(state, board, undefined, context, [])
       }
       const entities = [...board.entities]
-      entities[index] = { ...existing, position: nextPos, size: clampedSize }
+      entities[index] = (existing.kind === 'shape' || existing.kind === 'text' || existing.kind === 'sticky') && nextSizing
+        ? { ...existing, position: nextPos, size: clampedSize, sizing: nextSizing }
+        : { ...existing, position: nextPos, size: clampedSize }
+      const reconciled = reconcileGroupBounds({ ...board, entities })
+      return commitState(state, reconciled, undefined, context, [existing.id])
       return commitState(state, reconcileGroupBounds({ ...board, entities }), undefined, context, [existing.id])
     }
 

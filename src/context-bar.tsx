@@ -501,6 +501,16 @@ export function ContextBar({
 
           {popover === 'more' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Node actions">
+              {(single.body || single.notes) && (
+                <button type="button" role="menuitem" onClick={() => {
+                  const cur = single.presentation ?? 'standard'
+                  const next = cur === 'compact' ? 'standard' : cur === 'standard' ? 'expanded' : 'compact'
+                  onUpdateEntity(single.id, { kind: 'mindmap', presentation: next })
+                  setPopover(null)
+                }}>
+                  <SlidersHorizontal size={13} /> View: {single.presentation ?? 'standard'}
+                </button>
+              )}
               <button type="button" role="menuitem" onClick={() => { onStartConnect(single.id); setPopover(null) }}>
                 <Link2 size={13} /> Connect
               </button>
@@ -777,6 +787,16 @@ export function ContextBar({
 
           {popover === 'more' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Selection secondary actions">
+              {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'container') && (single.body || single.notes) && (
+                <button type="button" role="menuitem" onClick={() => {
+                  const cur = single.presentation ?? 'standard'
+                  const next = cur === 'compact' ? 'standard' : cur === 'standard' ? 'expanded' : 'compact'
+                  onUpdateEntity(single.id, { kind: single.kind, presentation: next })
+                  setPopover(null)
+                }}>
+                  <SlidersHorizontal size={13} /> View: {single.presentation ?? 'standard'}
+                </button>
+              )}
               {(single.kind === 'shape' || single.kind === 'sticky' || single.kind === 'icon' || single.kind === 'container' || single.kind === 'group' || single.kind === 'line') && (
                 <button type="button" role="menuitem" onClick={() => { onOpenNotes('node', single.id); setPopover(null) }}>
                   <StickyNote size={13} /> Notes

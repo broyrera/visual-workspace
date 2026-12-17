@@ -21,6 +21,7 @@ import {
 import type { DocumentCommand } from './command-types.ts'
 import { getEntityBounds, type Box } from './geometry.ts'
 import { BoxIndex } from './spatial.ts'
+import { estimateEdgeLabelSize } from './viewport.ts'
 
 export type CompositionLayoutScope = 'all' | 'selection' | 'container'
 
@@ -238,7 +239,6 @@ export async function computeCompositionLayout(
     box: getEntityBounds(unit, request.sizes?.get(unit.id), boxResolver),
   }))
   const spacing = request.spacing ?? 36
-  const levels = request.levels ?? 96
   const direction = request.direction ?? 'RIGHT'
 
   // Map every entity ID inside a composite unit to its top-level unit so cross-container/internal edges guide ELK.
@@ -250,6 +250,25 @@ export async function computeCompositionLayout(
     }
   }
 
+  let maxLabelGap = 0
+  for (const link of board.connections) {
+    if (link.hidden) continue
+    const uSrc = memberToUnit.get(link.source)
+    const uDst = memberToUnit.get(link.target)
+    if (!uSrc || !uDst || uSrc === uDst) continue
+    if (link.title.trim()) {
+      const sz = estimateEdgeLabelSize(link.title, 'primary')
+      maxLabelGap = Math.max(maxLabelGap, sz.width + 44)
+    }
+    for (const extra of link.labels ?? []) {
+      if (extra.text.trim()) {
+        const sz = estimateEdgeLabelSize(extra.text, 'extra')
+        maxLabelGap = Math.max(maxLabelGap, sz.width + 36)
+      }
+    }
+  }
+  const levels = Math.max(request.levels ?? 96, Math.min(320, Math.ceil(maxLabelGap)))
+
   let layoutMap = new Map<string, Point>()
   let fallbackUsed = false
 
@@ -257,7 +276,8 @@ export async function computeCompositionLayout(
     const ordered = [...unitBoxes].sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)
     layoutMap = deterministicGridPositions(ordered, origin, spacing, request.columns)
   } else if (request.mode === 'linear-horizontal' || request.mode === 'linear-vertical') {
-    layoutMap = linearPositions(unitBoxes, origin, spacing, request.mode === 'linear-horizontal')
+    const linearSpacing = request.mode === 'linear-horizontal' ? Math.max(spacing, Math.min(280, Math.ceil(maxLabelGap))) : spacing
+    layoutMap = linearPositions(unitBoxes, origin, linearSpacing, request.mode === 'linear-horizontal')
   } else {
     const semanticEdges = directedSemanticEdges(board, id => memberToUnit.get(id))
     const edges = request.mode === 'hierarchy'

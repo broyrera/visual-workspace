@@ -15,6 +15,7 @@ import {
   connectionSemanticsSchema,
   connectorEndpointSchema,
   containerStyleSchema,
+  contentFormatSchema,
   createDefaultEntity,
   createMetadata,
   defaultHierarchySemantics,
@@ -38,10 +39,13 @@ import {
   mapZodIssues,
   metadataSchema,
   neighborhood,
+  nodeTypographySchema,
   pointSchema,
+  presentationModeSchema,
   shapeKindSchema,
   shapeStyleSchema,
   sizeSchema,
+  sizingSpecSchema,
   stickyStyleSchema,
   textStyleSchema,
   toneSchema,
@@ -63,6 +67,7 @@ import {
 import { partialLinkStyleSchema, type InteractionKind, type PreparedTransaction } from './command-types.ts'
 import type { DocumentState } from './editor-state.ts'
 import { getEntityBounds, type Box } from './geometry.ts'
+import { measureEntityContent, resolveEntitySize } from './text-layout.ts'
 import type { Direction, LayoutPlan, LayoutProvider, LayoutRequest } from './layout.ts'
 import { BoxIndex } from './spatial.ts'
 import { commitTransaction, prepareTransaction } from './transactions.ts'
@@ -78,10 +83,16 @@ export const compactNodeSchema = z.object({
   title: z.string().min(1),
   parent: z.string().min(1).optional(),
   notes: z.string().optional(),
+  body: z.string().optional(),
+  category: z.string().optional(),
   tone: toneSchema.optional(),
   color: hexColorSchema.optional(),
   collapsed: z.boolean().optional(),
   position: pointSchema.optional(),
+  size: sizeSchema.optional(),
+  sizing: sizingSpecSchema.optional(),
+  presentation: presentationModeSchema.optional(),
+  textStyle: nodeTypographySchema.optional(),
 }).strict()
 
 export const compactEntitySchema = z.discriminatedUnion('kind', [
@@ -204,9 +215,13 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     id: z.string().min(1),
     shape: shapeKindSchema,
     text: z.string().optional(),
+    body: z.string().optional(),
+    category: z.string().optional(),
     notes: z.string().optional(),
     position: pointSchema.optional(),
     size: sizeSchema.optional(),
+    sizing: sizingSpecSchema.optional(),
+    presentation: presentationModeSchema.optional(),
     style: shapeStyleSchema.partial().strict().optional(),
     ...compositionMemberFields,
   }).strict(),
@@ -214,8 +229,11 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     kind: z.literal('text'),
     id: z.string().min(1),
     content: z.string(),
+    contentFormat: contentFormatSchema.optional(),
     position: pointSchema.optional(),
     size: sizeSchema.optional(),
+    sizing: sizingSpecSchema.optional(),
+    presentation: presentationModeSchema.optional(),
     style: textStyleSchema.partial().strict().optional(),
     ...compositionMemberFields,
   }).strict(),
@@ -223,9 +241,14 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     kind: z.literal('sticky'),
     id: z.string().min(1),
     content: z.string(),
+    body: z.string().optional(),
+    category: z.string().optional(),
+    contentFormat: contentFormatSchema.optional(),
     notes: z.string().optional(),
     position: pointSchema.optional(),
     size: sizeSchema.optional(),
+    sizing: sizingSpecSchema.optional(),
+    presentation: presentationModeSchema.optional(),
     style: stickyStyleSchema.partial().strict().optional(),
     ...compositionMemberFields,
   }).strict(),
@@ -259,6 +282,9 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     kind: z.literal('container'),
     id: z.string().min(1),
     title: z.string(),
+    body: z.string().optional(),
+    category: z.string().optional(),
+    presentation: presentationModeSchema.optional(),
     notes: z.string().optional(),
     position: pointSchema.optional(),
     size: sizeSchema.optional(),
@@ -360,10 +386,16 @@ export const contextEntitySchema = z.object({
   shape: shapeKindSchema.optional(),
   icon: iconNameSchema.optional(),
   text: z.string().optional(),
+  body: z.string().optional(),
   content: z.string().optional(),
+  contentFormat: contentFormatSchema.optional(),
   label: z.string().optional(),
   notes: z.string().optional(),
   category: z.string().optional(),
+  sizing: sizingSpecSchema.optional(),
+  presentation: presentationModeSchema.optional(),
+  overflow: z.boolean().optional(),
+  textStyle: nodeTypographySchema.optional(),
   semantics: connectionSemanticsSchema.optional(),
   labels: z.array(connectionLabelSchema).optional(),
   tone: toneSchema.optional(),
@@ -706,41 +738,71 @@ export async function exportContext(
       }
       if (entity.kind === 'mindmap') {
         const parent = graph.parents.get(entity.id)
+        const resolved = resolveEntitySize(entity)
+        const overflow = measureEntityContent(entity).overflow
         return {
           ...base,
           ...(parent && included.has(parent) ? { parent } : {}),
+          ...(entity.body !== undefined ? { body: entity.body } : {}),
+          ...(entity.category !== undefined ? { category: entity.category } : {}),
           ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
           tone: entity.tone,
           ...(entity.color !== undefined ? { color: entity.color } : {}),
+          ...(includeGeometry ? { size: resolved } : {}),
+          ...(entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+          ...(entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
+          ...(entity.textStyle !== undefined ? { textStyle: entity.textStyle } : {}),
+          ...(overflow ? { overflow: true } : {}),
           collapsed: collapsed.has(entity.id),
           childCount: graph.children.get(entity.id)?.length ?? 0,
           descendantCount: graph.totals.get(entity.id) ?? 0,
         }
       }
       if (entity.kind === 'shape') {
+        const resolved = resolveEntitySize(entity)
+        const overflow = measureEntityContent(entity).overflow
         return {
           ...base,
           shape: entity.shape,
           ...(entity.text !== undefined ? { text: entity.text } : {}),
+          ...(entity.body !== undefined ? { body: entity.body } : {}),
+          ...(entity.category !== undefined ? { category: entity.category } : {}),
           ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
-          ...(includeGeometry ? { size: entity.size } : {}),
+          ...(includeGeometry ? { size: resolved } : {}),
+          ...(entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+          ...(entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
+          ...(overflow ? { overflow: true } : {}),
           style: entity.style,
         }
       }
       if (entity.kind === 'text') {
+        const resolved = resolveEntitySize(entity)
+        const overflow = measureEntityContent(entity).overflow
         return {
           ...base,
           content: entity.content,
-          ...(includeGeometry ? { size: entity.size } : {}),
+          ...(entity.contentFormat !== undefined ? { contentFormat: entity.contentFormat } : {}),
+          ...(includeGeometry ? { size: resolved } : {}),
+          ...(entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+          ...(entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
+          ...(overflow ? { overflow: true } : {}),
           style: entity.style,
         }
       }
       if (entity.kind === 'sticky') {
+        const resolved = resolveEntitySize(entity)
+        const overflow = measureEntityContent(entity).overflow
         return {
           ...base,
           content: entity.content,
+          ...(entity.body !== undefined ? { body: entity.body } : {}),
+          ...(entity.category !== undefined ? { category: entity.category } : {}),
+          ...(entity.contentFormat !== undefined ? { contentFormat: entity.contentFormat } : {}),
           ...(includeNotes && entity.notes !== undefined ? { notes: entity.notes } : {}),
-          ...(includeGeometry ? { size: entity.size } : {}),
+          ...(includeGeometry ? { size: resolved } : {}),
+          ...(entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+          ...(entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
+          ...(overflow ? { overflow: true } : {}),
           style: entity.style,
         }
       }
@@ -1049,8 +1111,14 @@ function materializeCompactEntity(
         position,
         title: entity.title,
         tone: entity.tone ?? 'blue',
+        ...('body' in entity && entity.body !== undefined ? { body: entity.body } : {}),
+        ...('category' in entity && entity.category !== undefined ? { category: entity.category } : {}),
         ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
         ...(entity.color !== undefined ? { color: entity.color } : {}),
+        ...('size' in entity && entity.size !== undefined ? { size: entity.size } : {}),
+        ...('sizing' in entity && entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+        ...('presentation' in entity && entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
+        ...('textStyle' in entity && entity.textStyle !== undefined ? { textStyle: entity.textStyle } : {}),
         ...memberMeta,
       }
     case 'shape': {
@@ -1058,7 +1126,11 @@ function materializeCompactEntity(
       return {
         ...defaults,
         ...(entity.text !== undefined ? { text: entity.text } : {}),
+        ...('body' in entity && entity.body !== undefined ? { body: entity.body } : {}),
+        ...('category' in entity && entity.category !== undefined ? { category: entity.category } : {}),
         ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...('sizing' in entity && entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+        ...('presentation' in entity && entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
         size: entity.size ?? defaults.size,
         style: { ...defaults.style, ...entity.style },
         ...memberMeta,
@@ -1069,6 +1141,9 @@ function materializeCompactEntity(
       return {
         ...defaults,
         content: entity.content,
+        ...('contentFormat' in entity && entity.contentFormat !== undefined ? { contentFormat: entity.contentFormat } : {}),
+        ...('sizing' in entity && entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+        ...('presentation' in entity && entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
         size: entity.size ?? defaults.size,
         style: { ...defaults.style, ...entity.style },
         ...memberMeta,
@@ -1079,7 +1154,12 @@ function materializeCompactEntity(
       return {
         ...defaults,
         content: entity.content,
+        ...('body' in entity && entity.body !== undefined ? { body: entity.body } : {}),
+        ...('category' in entity && entity.category !== undefined ? { category: entity.category } : {}),
+        ...('contentFormat' in entity && entity.contentFormat !== undefined ? { contentFormat: entity.contentFormat } : {}),
         ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
+        ...('sizing' in entity && entity.sizing !== undefined ? { sizing: entity.sizing } : {}),
+        ...('presentation' in entity && entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
         size: entity.size ?? defaults.size,
         style: { ...defaults.style, ...entity.style },
         ...memberMeta,
@@ -1129,6 +1209,9 @@ function materializeCompactEntity(
       return {
         ...defaults,
         title: entity.title,
+        ...('body' in entity && entity.body !== undefined ? { body: entity.body } : {}),
+        ...('category' in entity && entity.category !== undefined ? { category: entity.category } : {}),
+        ...('presentation' in entity && entity.presentation !== undefined ? { presentation: entity.presentation } : {}),
         ...(entity.notes !== undefined ? { notes: entity.notes } : {}),
         ...(entity.padding !== undefined ? { padding: entity.padding } : {}),
         ...(entity.layout !== undefined ? { layout: entity.layout } : {}),

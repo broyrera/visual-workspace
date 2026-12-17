@@ -1,0 +1,84 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "JWT Authentication Lifecycle",
+  "direction": "RIGHT",
+  "entities": [
+    {
+      "id": "client",
+      "kind": "shape",
+      "shape": "rounded-rectangle",
+      "text": "Browser / Mobile Client",
+      "category": "Actor",
+      "body": "Submits credentials over TLS and attaches `Authorization: Bearer <token>` on subsequent API calls.",
+      "sizing": { "mode": "auto", "minWidth": 220, "maxWidth": 300 },
+      "position": { "x": 40, "y": 140 }
+    },
+    {
+      "id": "auth-gateway",
+      "kind": "container",
+      "title": "Authentication & Token Service",
+      "category": "Trust Boundary",
+      "body": "Issues short-lived asymmetric JWTs (RS256/EdDSA) and rotates opaque refresh tokens stored server-side.",
+      "position": { "x": 480, "y": 40 },
+      "size": { "width": 740, "height": 420 }
+    },
+    {
+      "id": "verify-creds",
+      "kind": "shape",
+      "shape": "diamond",
+      "text": "Credentials\nValid?",
+      "position": { "x": 520, "y": 145 },
+      "size": { "width": 156, "height": 108 },
+      "parentId": "auth-gateway"
+    },
+    {
+      "id": "issue-jwt",
+      "kind": "mindmap",
+      "title": "Issue Access + Refresh Token Pair",
+      "category": "JWT Minting",
+      "body": "- **Access token**: `exp` = 15m, stateless verification via JWKS\n- **Refresh token**: 14d, single-use rotation with family revocation\n\n```json\n{\n  \"sub\": \"usr_94a2\",\n  \"scope\": [\"read:board\", \"write:board\"],\n  \"exp\": 1734365700\n}\n```",
+      "tone": "green",
+      "sizing": { "mode": "auto", "minWidth": 320, "maxWidth": 420 },
+      "position": { "x": 770, "y": 115 },
+      "parentId": "auth-gateway"
+    },
+    {
+      "id": "reject-401",
+      "kind": "shape",
+      "shape": "rectangle",
+      "text": "401 Unauthorized",
+      "body": "Log attempt, apply exponential backoff, and return generic error without leaking account existence.",
+      "sizing": { "mode": "auto", "minWidth": 210, "maxWidth": 270 },
+      "position": { "x": 500, "y": 325 },
+      "parentId": "auth-gateway",
+      "style": { "borderColor": "#c97b7b" }
+    }
+  ],
+  "relations": [
+    {
+      "id": "login-req",
+      "source": "client",
+      "target": "verify-creds",
+      "title": "POST /oauth/token",
+      "semantics": { "type": "request", "direction": "forward" },
+      "style": { "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "creds-ok",
+      "source": "verify-creds",
+      "target": "issue-jwt",
+      "title": "Yes",
+      "semantics": { "type": "branch", "direction": "forward" },
+      "style": { "endMarker": "filled-arrow" }
+    },
+    {
+      "id": "creds-fail",
+      "source": "verify-creds",
+      "target": "reject-401",
+      "title": "No",
+      "semantics": { "type": "branch", "direction": "forward" },
+      "style": { "pattern": "dashed", "color": "#c97b7b", "endMarker": "filled-arrow" }
+    }
+  ]
+}

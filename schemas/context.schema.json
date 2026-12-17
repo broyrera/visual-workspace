@@ -134,8 +134,18 @@
           "text": {
             "type": "string"
           },
+          "body": {
+            "type": "string"
+          },
           "content": {
             "type": "string"
+          },
+          "contentFormat": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "markdown"
+            ]
           },
           "label": {
             "type": "string"
@@ -145,6 +155,90 @@
           },
           "category": {
             "type": "string"
+          },
+          "sizing": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "fixed-width",
+                  "manual"
+                ]
+              },
+              "minWidth": {
+                "type": "number",
+                "minimum": 48,
+                "maximum": 2000
+              },
+              "maxWidth": {
+                "type": "number",
+                "minimum": 80,
+                "maximum": 2400
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          },
+          "presentation": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "standard",
+              "expanded"
+            ]
+          },
+          "overflow": {
+            "type": "boolean"
+          },
+          "textStyle": {
+            "type": "object",
+            "properties": {
+              "fontSize": {
+                "type": "number",
+                "minimum": 10,
+                "maximum": 48
+              },
+              "fontFamily": {
+                "type": "string",
+                "enum": [
+                  "sans",
+                  "serif",
+                  "mono"
+                ]
+              },
+              "fontWeight": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "medium",
+                  "semibold",
+                  "bold"
+                ]
+              },
+              "textAlign": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              },
+              "lineHeight": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 2.4
+              },
+              "padding": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 48
+              }
+            },
+            "additionalProperties": false
           },
           "semantics": {
             "type": "object",

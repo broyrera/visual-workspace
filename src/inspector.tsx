@@ -20,15 +20,25 @@ import {
   type ConnectionPreset,
   type Directionality,
   type EndpointMarker,
+  type FontFamily,
   type IconName,
   type Link,
+  type PresentationMode,
   type RoutingKind,
   type ShapeKind,
   type Size,
+  type SizingMode,
   type StrokePattern,
+  type TextAlign,
   type Tone,
   type VisualEntity,
 } from './domain'
+import {
+  getEffectivePresentation,
+  getEffectiveSizing,
+  getEntityTypography,
+  resolveEntitySize,
+} from './text-layout'
 import type { EntityPatch } from './command-types'
 import { MarkerSvgDef, strokeDashArray } from './renderers'
 
@@ -500,14 +510,68 @@ export function EntityInspector({
         <>
           <label>
             Title
-            <input
+            <textarea
+              rows={2}
               aria-label="Mindmap title"
               value={entity.title}
               onChange={event => text({ kind: 'mindmap', title: event.target.value })}
               onBlur={() => text({ kind: 'mindmap' }, true)}
             />
           </label>
+          <label>
+            Body (Markdown)
+            <textarea
+              rows={3}
+              aria-label="Mindmap body"
+              placeholder="Visible explanatory content…"
+              value={entity.body ?? ''}
+              onChange={event => text({ kind: 'mindmap', body: event.target.value || null })}
+              onBlur={() => text({ kind: 'mindmap' }, true)}
+            />
+          </label>
           <div className="fields">
+            <label>
+              Category
+              <input
+                aria-label="Category"
+                placeholder="e.g. Concept, API"
+                value={entity.category ?? ''}
+                onChange={event => text({ kind: 'mindmap', category: event.target.value || null })}
+                onBlur={() => text({ kind: 'mindmap' }, true)}
+              />
+            </label>
+            <label>
+              Presentation
+              <select
+                aria-label="Presentation mode"
+                value={getEffectivePresentation(entity)}
+                onChange={event => update({ kind: 'mindmap', presentation: event.target.value as PresentationMode })}
+              >
+                <option value="compact">Compact (title only)</option>
+                <option value="standard">Standard (title + body)</option>
+                <option value="expanded">Expanded (+ notes)</option>
+              </select>
+            </label>
+            <label>
+              Sizing mode
+              <select
+                aria-label="Sizing mode"
+                value={getEffectiveSizing(entity).mode}
+                onChange={event => {
+                  const mode = event.target.value as SizingMode
+                  const resolved = resolveEntitySize(entity)
+                  update({
+                    kind: 'mindmap',
+                    sizing: { ...entity.sizing, mode },
+                    ...(mode !== 'auto' ? { size: entity.size ?? resolved } : {}),
+                  })
+                }}
+              >
+                <option value="auto">Auto</option>
+                <option value="fixed-width">Fixed width</option>
+                <option value="manual">Manual</option>
+              </select>
+            </label>
             <label>
               Tone
               <select
@@ -529,6 +593,26 @@ export function EntityInspector({
               />
             </label>
           </div>
+          <details><summary>Typography &amp; sizing <ChevronDown size={14} /></summary>
+            <div className="fields">
+              <label>Font size<input type="number" min="10" max="48" value={getEntityTypography(entity).fontSize}
+                onChange={event => update({ kind: 'mindmap', textStyle: { ...entity.textStyle, fontSize: Math.max(10, Math.min(48, Number(event.target.value) || 13)) } })} /></label>
+              <label>Family
+                <select value={getEntityTypography(entity).fontFamily}
+                  onChange={event => update({ kind: 'mindmap', textStyle: { ...entity.textStyle, fontFamily: event.target.value as FontFamily } })}>
+                  <option value="sans">Sans</option><option value="serif">Serif</option><option value="mono">Mono</option>
+                </select>
+              </label>
+              <label>Align
+                <select value={entity.textStyle?.textAlign ?? 'left'}
+                  onChange={event => update({ kind: 'mindmap', textStyle: { ...entity.textStyle, textAlign: event.target.value as TextAlign } })}>
+                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                </select>
+              </label>
+              <label>Line height<input type="number" min="1" max="2.4" step="0.05" value={getEntityTypography(entity).lineHeight}
+                onChange={event => update({ kind: 'mindmap', textStyle: { ...entity.textStyle, lineHeight: Math.max(1, Math.min(2.4, Number(event.target.value) || 1.38)) } })} /></label>
+            </div>
+          </details>
         </>
       )}
 
@@ -550,13 +634,60 @@ export function EntityInspector({
           </label>
           <label>
             Text
-            <input
+            <textarea
+              rows={2}
               aria-label="Shape text"
               value={entity.text ?? ''}
               onChange={event => text({ kind: 'shape', text: event.target.value || null })}
               onBlur={() => text({ kind: 'shape' }, true)}
             />
           </label>
+          <label>
+            Body (Markdown)
+            <textarea
+              rows={3}
+              aria-label="Shape body"
+              placeholder="Visible explanatory content…"
+              value={entity.body ?? ''}
+              onChange={event => text({ kind: 'shape', body: event.target.value || null })}
+              onBlur={() => text({ kind: 'shape' }, true)}
+            />
+          </label>
+          <div className="fields">
+            <label>
+              Category
+              <input
+                aria-label="Category"
+                value={entity.category ?? ''}
+                onChange={event => text({ kind: 'shape', category: event.target.value || null })}
+                onBlur={() => text({ kind: 'shape' }, true)}
+              />
+            </label>
+            <label>
+              Presentation
+              <select
+                aria-label="Presentation mode"
+                value={getEffectivePresentation(entity)}
+                onChange={event => update({ kind: 'shape', presentation: event.target.value as PresentationMode })}
+              >
+                <option value="compact">Compact</option>
+                <option value="standard">Standard</option>
+                <option value="expanded">Expanded</option>
+              </select>
+            </label>
+            <label>
+              Sizing mode
+              <select
+                aria-label="Sizing mode"
+                value={getEffectiveSizing(entity).mode}
+                onChange={event => update({ kind: 'shape', sizing: { ...entity.sizing, mode: event.target.value as SizingMode } })}
+              >
+                <option value="auto">Auto</option>
+                <option value="fixed-width">Fixed width</option>
+                <option value="manual">Manual</option>
+              </select>
+            </label>
+          </div>
           <details open><summary>Appearance <ChevronDown size={14} /></summary>
             <div className="fields">
               <label>Fill<input type="color" aria-label="Fill color" value={entity.style.fill}
@@ -574,6 +705,16 @@ export function EntityInspector({
                 onChange={event => update({ kind: 'shape', style: { textColor: event.target.value } })} /></label>
               <label>Font size<input type="number" min="10" max="48" value={entity.style.fontSize}
                 onChange={event => update({ kind: 'shape', style: { fontSize: Math.max(10, Math.min(48, Number(event.target.value) || 13)) } })} /></label>
+              <label>Family
+                <select value={entity.style.fontFamily} onChange={event => update({ kind: 'shape', style: { fontFamily: event.target.value as FontFamily } })}>
+                  <option value="sans">Sans</option><option value="serif">Serif</option><option value="mono">Mono</option>
+                </select>
+              </label>
+              <label>Align
+                <select value={entity.style.textAlign} onChange={event => update({ kind: 'shape', style: { textAlign: event.target.value as TextAlign } })}>
+                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                </select>
+              </label>
             </div>
           </details>
         </>
@@ -591,6 +732,22 @@ export function EntityInspector({
               onBlur={() => text({ kind: 'text' }, true)}
             />
           </label>
+          <div className="fields">
+            <label>Format
+              <select value={entity.contentFormat ?? 'plain'} onChange={event => update({ kind: 'text', contentFormat: event.target.value as 'plain' | 'markdown' })}>
+                <option value="plain">Plain text</option>
+                <option value="markdown">Markdown</option>
+              </select>
+            </label>
+            <label>Sizing mode
+              <select aria-label="Sizing mode" value={getEffectiveSizing(entity).mode}
+                onChange={event => update({ kind: 'text', sizing: { ...entity.sizing, mode: event.target.value as SizingMode } })}>
+                <option value="auto">Auto</option>
+                <option value="fixed-width">Fixed width</option>
+                <option value="manual">Manual</option>
+              </select>
+            </label>
+          </div>
           <details open><summary>Typography <ChevronDown size={14} /></summary>
             <div className="fields">
               <label>Color<input type="color" value={entity.style.textColor}
@@ -598,12 +755,12 @@ export function EntityInspector({
               <label>Font size<input type="number" min="10" max="64" value={entity.style.fontSize}
                 onChange={event => update({ kind: 'text', style: { fontSize: Math.max(10, Math.min(64, Number(event.target.value) || 15)) } })} /></label>
               <label>Family
-                <select value={entity.style.fontFamily} onChange={event => update({ kind: 'text', style: { fontFamily: event.target.value as 'sans' | 'serif' | 'mono' } })}>
+                <select value={entity.style.fontFamily} onChange={event => update({ kind: 'text', style: { fontFamily: event.target.value as FontFamily } })}>
                   <option value="sans">Sans</option><option value="serif">Serif</option><option value="mono">Mono</option>
                 </select>
               </label>
               <label>Align
-                <select value={entity.style.textAlign} onChange={event => update({ kind: 'text', style: { textAlign: event.target.value as 'left' | 'center' | 'right' } })}>
+                <select value={entity.style.textAlign} onChange={event => update({ kind: 'text', style: { textAlign: event.target.value as TextAlign } })}>
                   <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
                 </select>
               </label>
@@ -624,12 +781,35 @@ export function EntityInspector({
               onBlur={() => text({ kind: 'sticky' }, true)}
             />
           </label>
+          <div className="fields">
+            <label>Format
+              <select value={entity.contentFormat ?? 'plain'} onChange={event => update({ kind: 'sticky', contentFormat: event.target.value as 'plain' | 'markdown' })}>
+                <option value="plain">Plain text</option>
+                <option value="markdown">Markdown</option>
+              </select>
+            </label>
+            <label>Sizing mode
+              <select aria-label="Sizing mode" value={getEffectiveSizing(entity).mode}
+                onChange={event => update({ kind: 'sticky', sizing: { ...entity.sizing, mode: event.target.value as SizingMode } })}>
+                <option value="auto">Auto</option>
+                <option value="fixed-width">Fixed width</option>
+                <option value="manual">Manual</option>
+              </select>
+            </label>
+          </div>
           <details open><summary>Appearance <ChevronDown size={14} /></summary>
             <div className="fields">
               <label>Background<input type="color" value={entity.style.backgroundColor}
                 onChange={event => update({ kind: 'sticky', style: { backgroundColor: event.target.value } })} /></label>
               <label>Text<input type="color" value={entity.style.textColor}
                 onChange={event => update({ kind: 'sticky', style: { textColor: event.target.value } })} /></label>
+              <label>Font size<input type="number" min="10" max="36" value={entity.style.fontSize}
+                onChange={event => update({ kind: 'sticky', style: { fontSize: Math.max(10, Math.min(36, Number(event.target.value) || 13)) } })} /></label>
+              <label>Align
+                <select value={entity.style.textAlign} onChange={event => update({ kind: 'sticky', style: { textAlign: event.target.value as TextAlign } })}>
+                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                </select>
+              </label>
             </div>
           </details>
         </>
@@ -728,10 +908,22 @@ export function EntityInspector({
         <>
           <label>
             Title
-            <input
+            <textarea
+              rows={2}
               aria-label="Container title"
               value={entity.title}
               onChange={event => text({ kind: 'container', title: event.target.value })}
+              onBlur={() => text({ kind: 'container' }, true)}
+            />
+          </label>
+          <label>
+            Description (Markdown)
+            <textarea
+              rows={2}
+              aria-label="Container description"
+              placeholder="Section summary or scope…"
+              value={entity.body ?? ''}
+              onChange={event => text({ kind: 'container', body: event.target.value || null })}
               onBlur={() => text({ kind: 'container' }, true)}
             />
           </label>
@@ -863,18 +1055,23 @@ export function EntityInspector({
               <input type="number" value={Math.round(entity.position.y)}
                 onChange={event => move?.({ x: entity.position.x, y: Number(event.target.value) || 0 })} />
             </label>
-            {'size' in entity && (
-              <>
-                <label>Width
-                  <input type="number" min="24" value={Math.round(entity.size.width)}
-                    onChange={event => resize?.({ width: Number(event.target.value) || entity.size.width, height: entity.size.height })} />
-                </label>
-                <label>Height
-                  <input type="number" min="24" value={Math.round(entity.size.height)}
-                    onChange={event => resize?.({ width: entity.size.width, height: Number(event.target.value) || entity.size.height })} />
-                </label>
-              </>
-            )}
+            {(() => {
+              const resolved = resolveEntitySize(entity)
+              const resizable = entity.kind === 'mindmap' || 'size' in entity
+              if (!resizable) return null
+              return (
+                <>
+                  <label>Width
+                    <input type="number" min="24" value={Math.round(resolved.width)}
+                      onChange={event => resize?.({ width: Number(event.target.value) || resolved.width, height: resolved.height })} />
+                  </label>
+                  <label>Height
+                    <input type="number" min="24" value={Math.round(resolved.height)}
+                      onChange={event => resize?.({ width: resolved.width, height: Number(event.target.value) || resolved.height })} />
+                  </label>
+                </>
+              )
+            })()}
           </div>
         </details>
       )}
