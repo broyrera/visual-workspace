@@ -52,6 +52,7 @@ type GeometryResult = ReturnType<typeof routeConnector>
 type PlannedRoute = { input: Route; result: GeometryResult }
 type SceneEdge = WorkspaceEdge | HierarchyEdge | LineEdge
 type Events = {
+  editSemantic?: (id: string) => void
   collapse: (id: string) => void
   select: (id: string, additive?: boolean) => void
   geometry: (id: string, value: Geometry) => void
@@ -106,6 +107,46 @@ function indexBoard(board: Board) {
     }
     return true
   })
+  const foreignKeyPorts = new Map<string, Set<string>>()
+  for (const link of board.connections) {
+    if (link.semantics.databaseKind !== 'foreign-key') continue
+    const reverse = link.semantics.direction === 'reverse'
+    const table = reverse ? link.target : link.source
+    const anchor = reverse ? link.targetAnchor : link.sourceAnchor
+    if (anchor?.mode !== 'port') continue
+    const ports = foreignKeyPorts.get(table) ?? new Set<string>()
+    ports.add(anchor.portId)
+    foreignKeyPorts.set(table, ports)
+  }
+  const epicStories = new Map<string, Set<string>>()
+  for (const link of board.connections) {
+    if (link.kind !== 'relation' || link.semantics?.type !== 'contains') continue
+    const children = epicStories.get(link.source) ?? new Set<string>()
+    children.add(link.target)
+    epicStories.set(link.source, children)
+  }
+  const epicProgress = new Map<string, { done: number; total: number }>()
+  for (const entity of board.entities) {
+    if (entity.kind !== 'semantic' || entity.semanticType !== 'epic') continue
+    const pending = [...(epicStories.get(entity.id) ?? [])]
+    const seen = new Set([entity.id])
+    let total = 0
+    let done = 0
+    while (pending.length) {
+      const id = pending.pop()!
+      if (seen.has(id)) continue
+      seen.add(id)
+      const node = entityMap.get(id)
+      if (node?.kind !== 'semantic') continue
+      if (node.semanticType === 'user-story') {
+        total++
+        if (typeof node.data.status === 'string' && /^(done|complete|completed)$/i.test(node.data.status.trim())) done++
+      } else if (node.semanticType === 'feature') {
+        for (const child of epicStories.get(id) ?? []) pending.push(child)
+      }
+    }
+    epicProgress.set(entity.id, { done, total })
+  }
   const visibleLines = visible.filter((entity): entity is LineEntity => entity.kind === 'line')
   const visibleNodes = visible.filter(entity => entity.kind !== 'line')
   const links = project(board, graph).filter(link =>
@@ -115,6 +156,8 @@ function indexBoard(board: Board) {
   )
   return {
     graph,
+    epicProgress,
+    foreignKeyPorts,
     compIndex,
     entityMap,
     connMap,
@@ -144,6 +187,8 @@ function sameGeometry(previous: Board, board: Board) {
       if (entity.kind === 'line' || next.kind === 'line') return false
       if (entity.position !== next.position) return false
       if ('size' in entity && 'size' in next && entity.size !== next.size) return false
+      if (entity.kind === 'semantic' && next.kind === 'semantic' &&
+        (entity.data !== next.data || entity.sizing !== next.sizing || entity.presentation !== next.presentation)) return false
       if (entity.kind === 'mindmap' && next.kind === 'mindmap') {
         if (entity.title !== next.title || entity.body !== next.body || entity.category !== next.category ||
             entity.notes !== next.notes || entity.sizing !== next.sizing || entity.presentation !== next.presentation ||
@@ -389,6 +434,22 @@ export function createCanvasProjection() {
       }
 
       const resizeHandler = !locked ? makeResizeHandler(entity.id) : undefined
+
+      if (entity.kind === 'semantic') {
+        return reuse(nodeCache, nextNodes, entity.id, [
+          entity, position, size, dim, focused, isSelected, locked, events.resize, events.editSemantic, index.epicProgress.get(entity.id), index.foreignKeyPorts.get(entity.id),
+        ], () => ({
+          ...common,
+          type: 'semantic',
+          zIndex: 2002,
+          data: {
+            entity, position, size, dim, focused, resize: resizeHandler,
+            progress: index.epicProgress.get(entity.id),
+            foreignKeyPorts: index.foreignKeyPorts.get(entity.id),
+            edit: events.editSemantic ? () => events.editSemantic!(entity.id) : undefined,
+          },
+        }))
+      }
 
       if (entity.kind === 'shape') {
         return reuse(nodeCache, nextNodes, entity.id, [
@@ -709,6 +770,7 @@ export function createCanvasProjection() {
       routes,
       boxes: liveBoxes,
       connectableBoxes: plan.boxes,
+      foreignKeyPorts: index.foreignKeyPorts,
       findSnapTarget,
     }
   }

@@ -1,0 +1,14 @@
+# Phase 5.3 — Structured Semantic Nodes
+
+Open the arrow beside **Shape tool** to search the object palette. Choose a semantic object and edit it in the inspector. Double-click Document or Code to open a larger reading and editing view. Choose **Import / Export → Import** to open [Family Device Management](../examples/semantic/family-device-management.json) or [Library Study](../examples/semantic/library-study.json).
+
+- **Product** includes Epic, Feature, User Story and Task. Use a `contains` relation from an Epic to a story or through a Feature for derived progress. Story criteria and task checklist items have stable IDs and individual controls.
+- **Documentation** includes Markdown Document, Code and API Endpoint. Document references can focus other canvas objects. Code and examples remain readable in context export. API parameters, request bodies and responses are edited as JSON.
+- **Database** includes ERD Table. Use **Connect**, then click a row on each table for column ports, or the headers for table-level endpoints. Choose the relationship kind and endpoint cardinalities in the connection inspector. For a foreign key, start at the referencing column. Remove or move associated links, constraints and indexes before deleting a column. Table constraints and indexes are edited as JSON arrays with `id`, `name` and `columnIds` entries, plus optional `unique`. Flag several columns as PK for a composite primary key.
+- **Custom** embeds a declarative template, its version and values in each instance. Choose **New template**, then **Edit reusable template**. A template already on the board appears in the palette. Updating a template in one instance makes a new version of that instance's embedded definition.
+
+The `semantic` entity extends Board v4 and compact exchange v3. Earlier board and exchange versions still use their existing migration paths. The platform-independent registry validates type-specific payloads and has a migration hook for future versions. Current definitions start at version 1. The renderer and inspector use the same geometry and persistence as the existing primitives.
+
+Live Canvas agents can inspect schemas with `get_canvas_capabilities`, load compact exchange with `import_diagram`, and read complete structured data and port IDs using `get_canvas_context`. For patch v2, `entity.create` takes a full semantic entity and `entity.update` takes `changes.kind: "semantic"` with a partial top-level `data` object. Arrays are replaced as a whole. Preserve the IDs of existing rows and checklist items when supplying replacement arrays. See [the skill reference](../skills/visual-workspace/references/semantic-nodes.md).
+
+Templates are reusable from instances on the active board. There is no workspace-wide template catalog. ERD context exposes SQL types, keys, indexes and relationships. PostgreSQL DDL generation is deferred. Code highlighting covers a small set of common languages.

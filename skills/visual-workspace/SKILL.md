@@ -51,6 +51,14 @@ Do **not** force every topic into a mind map. Compose existing primitives to mat
 | Brainstorming or open exploration | Mixed sticky notes (`kind: "sticky"`), text callouts, and freeform clusters |
 | Complex technical explanation | Mixed composition: containers + detailed explanatory cards + compact labels |
 
+## Visual Feedback
+
+After a substantial edit, use `get_canvas_render` to inspect the board or a focused region. Compare the PNG with `get_canvas_context` and `check_canvas` before deciding what needs to change. Preserve explanatory detail and stable IDs. Apply at most one or two meaningful refinement passes unless the user asks for more. Use the [visual inspection reference](references/visual-inspection.md) for scopes and quality checks.
+
+## Structured Objects
+
+Use semantic definitions for information users and agents need to edit field by field. The supported objects include product work, documents, code, API endpoints, database tables, and reusable custom templates. Read the live schemas through `get_canvas_capabilities` before authoring them. See [Structured semantic nodes](references/semantic-nodes.md) for patch and ERD conventions.
+
 ## Information Density Rules
 
 A node represents a **coherent idea**, not necessarily a single keyword.

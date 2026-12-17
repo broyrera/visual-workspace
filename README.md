@@ -13,6 +13,10 @@ npm run dev
 
 Open the URL printed by Vite. Click a branch counter to collapse or expand it. Ctrl or Command + click an entity to focus its immediate neighbors. Use the left vertical creation rail to select, pan, add categorized shapes and annotations (`Rectangle`, `Rounded rectangle`, `Ellipse`, `Diamond`, `Cylinder`, `Text`, `Sticky`, `Frame`, `Icon`), add mindmap nodes, draw freehand ink (`Draw`), or connect primitives (`Connect`). Selecting an entity or connection opens a compact contextual toolbar for quick actions without auto-opening the full inspector; press `I`, click `Inspect properties`, or double-click text/inspector triggers to open or pin the progressive right inspector (with visual connection preset picker, independent markers/patterns/opacity, geometry, and notes). Use the bottom-left navigation dock for undo/redo, zoom controls, safe-inset fit-to-view, and minimap visibility, or use `Import / Export` in the top bar for JSON document/exchange import, incremental patch review, lossless backup export, and scoped context export.
 
+## Try structured nodes
+
+Open the arrow beside **Shape tool** to search for product, documentation, database, and custom objects. The inspector edits their structured fields. Double-click documents or code to open the expanded view. Import [Family Device Management](examples/semantic/family-device-management.json) for a product-to-ERD walkthrough, or [Library Study](examples/semantic/library-study.json) for reusable research templates. See [Phase 5.3](docs/PHASE-5.3.md) for controls and MCP examples.
+
 ## Connect an AI Agent (MCP Live Canvas)
 
 ### Google Antigravity (Recommended — One-Command Setup)
@@ -42,6 +46,14 @@ Start the web app (`npm run dev`), then configure your MCP-compatible AI client 
 ```
 
 When the MCP server starts, it binds a localhost-only WebSocket bridge (`127.0.0.1:47832`), writes `.visual-workspace-bridge.json`, and prints a pairing token and quick-pair URL to `stderr`. Paste the token into the **Agent offline** pill in the top bar (or open the printed quick-pair URL) to pair the live canvas. You can also load the portable reasoning skill from `skills/visual-workspace/SKILL.md`.
+
+### Inspect the canvas through MCP
+
+After pairing, call `get_canvas_render` with `{"scope":"board"}` for a PNG overview. Use `selection` or `region` to inspect an area in detail. See [Phase 7.5](docs/PHASE-7.5.md).
+
+## Run the local Go foundation
+
+With Go 1.23 or newer installed, run `npm run api` from the repository root after `npm ci`. Check `http://127.0.0.1:8080/readyz` once the Node worker starts. The browser still starts independently with `npm run dev`. See the [worker startup and protocol guide](docs/PHASE-6.1-6.2.md).
 
 ## Validate
 

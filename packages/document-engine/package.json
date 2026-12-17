@@ -1,0 +1,20 @@
+{
+  "name": "@visual-workspace/document-engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./domain/*": "./src/domain/*.ts",
+    "./geometry/*": "./src/geometry/*.ts",
+    "./commands/*": "./src/commands/*.ts",
+    "./transactions/*": "./src/transactions/*.ts",
+    "./exchange/*": "./src/exchange/*.ts",
+    "./layout/*": "./src/layout/*.ts",
+    "./semantic/*": "./src/semantic/*.ts"
+  },
+  "dependencies": {
+    "elkjs": "0.11.0",
+    "zod": "4.1.12"
+  }
+}

@@ -1,3 +1,4 @@
+import './semantic.css'
 import { installCryptoCompat } from './crypto-compat'
 installCryptoCompat()
 

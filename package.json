@@ -8,12 +8,14 @@
     "build": "vite build",
     "mcp": "node --experimental-strip-types server/mcp-server.ts",
     "setup:antigravity": "node scripts/setup-antigravity.mjs",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src server tests playwright.config.ts",
+    "typecheck": "tsc --noEmit && tsc -p packages/document-engine/tsconfig.json",
+    "lint": "eslint src server tests packages/document-engine/src apps/engine-worker/src playwright.config.ts",
     "test": "node --experimental-strip-types --test src/*.test.ts src/integration/*.test.ts server/*.test.ts",
     "test:browser": "playwright test",
     "schemas:generate": "node --experimental-strip-types scripts/generate-schemas.mjs",
-    "schemas:check": "node --experimental-strip-types scripts/generate-schemas.mjs --check"
+    "schemas:check": "node --experimental-strip-types scripts/generate-schemas.mjs --check",
+    "engine:worker": "node --experimental-strip-types apps/engine-worker/src/main.ts",
+    "api": "cd apps/api && go run ./cmd/server"
   },
   "dependencies": {
     "@fontsource/inter": "5.2.6",
@@ -23,14 +25,16 @@
     "@xyflow/react": "12.8.4",
     "dexie": "4.2.1",
     "elkjs": "0.11.0",
+    "html-to-image": "1.11.13",
     "lucide-react": "0.468.0",
     "marked": "16.4.1",
     "perfect-freehand": "1.2.2",
     "react": "19.1.1",
     "react-dom": "19.1.1",
     "ws": "8.23.3",
-    "zod": "4.1.12",
-    "zustand": "5.0.8"
+    "zustand": "5.0.8",
+    "@visual-workspace/document-engine": "0.0.0",
+    "zod": "4.1.12"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",
@@ -42,5 +46,8 @@
     "typescript": "5.9.3",
     "typescript-eslint": "8.46.2",
     "vite": "7.1.12"
-  }
+  },
+  "workspaces": [
+    "packages/*"
+  ]
 }

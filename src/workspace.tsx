@@ -1,3 +1,8 @@
+import { semanticPortIds } from './semantic/ports'
+import { createSemanticEntity, type AnchorSpec } from './entities'
+import { customTemplateSchema, semanticDefinition, type CustomTemplate, type SemanticType } from './semantic/registry'
+import { SemanticDocumentDialog } from './semantic-ui'
+import { CanvasRenderError } from './integration/bridge-protocol'
 import { ContextBar } from './context-bar'
 import { EdgeLayer } from './edge-layer'
 import { BoardMinimap } from './board-minimap'
@@ -387,6 +392,8 @@ function BoardView({ initial }: { initial: Initial }) {
   const pan = tool === 'pan' || temporaryPan
   const [drag, setDrag] = useState<Record<string, Point>>({})
   const [dragging, setDragging] = useState(false)
+  const connectSourcePort = useRef<{ id: string; anchor?: AnchorSpec } | undefined>(undefined)
+  const [semanticDialogId, setSemanticDialogId] = useState<string>()
   const [resizeDraft, setResizeDraft] = useState<{ id: string; position: Point; size: Size } | null>(null)
   const [lineDraft, setLineDraft] = useState<{ ids: string[]; delta: Point } | null>(null)
   const [endpointDraft, setEndpointDraft] = useState<EndpointDraft | null>(null)
@@ -540,6 +547,12 @@ function BoardView({ initial }: { initial: Initial }) {
   }
 
   const handlers = {
+    editSemantic: (id: string) => {
+      const entity = board.entities.find(candidate => candidate.id === id)
+      if (entity?.kind !== 'semantic') return
+      if (entity.semanticType === 'document' || entity.semanticType === 'code') setSemanticDialogId(id)
+      else set({ selected: [id], focus: null, inspector: true })
+    },
     collapse: toggleBranch,
     select: (id: string, additive?: boolean) => selectEdge(id, inspectorPinned, additive),
     geometry: (id: string, geometry: Link['geometry']) => editLink(id, { geometry }),
@@ -620,6 +633,7 @@ function BoardView({ initial }: { initial: Initial }) {
   const latest = useRef(handlers)
   latest.current = handlers
   const [events] = useState<typeof handlers>(() => ({
+    editSemantic: id => latest.current.editSemantic(id),
     collapse: id => latest.current.collapse(id),
     select: (id, additive) => latest.current.select(id, additive),
     geometry: (id, geometry) => latest.current.geometry(id, geometry),
@@ -642,7 +656,7 @@ function BoardView({ initial }: { initial: Initial }) {
   const selectedMindmapIds = selected.filter(id => graph.nodes.has(id))
   const singleMindmap = selected.length === 1 ? graph.nodes.get(selectedMindmapIds[0]) : undefined
   const singleEntity = selected.length === 1 ? graph.entities.get(selected[0]) : undefined
-  const singleTextEditable = singleEntity && singleEntity.kind !== 'freehand' ? singleEntity : undefined
+  const singleTextEditable = singleEntity && singleEntity.kind !== 'freehand' && singleEntity.kind !== 'semantic' ? singleEntity : undefined
   const activePrimitive = singleEntity && singleEntity.kind !== 'freehand' ? singleEntity : undefined
   const notesCapable = singleEntity &&
     (singleEntity.kind === 'mindmap' || singleEntity.kind === 'shape' || singleEntity.kind === 'sticky' ||
@@ -775,6 +789,14 @@ function BoardView({ initial }: { initial: Initial }) {
 
   const bridge = useCanvasBridge({
     editor,
+    renderCanvas: async (request, state) => {
+      const width = section.current?.clientWidth ?? 0
+      const height = section.current?.clientHeight ?? 0
+      if (width < 1 || height < 1) throw new CanvasRenderError('render_unavailable', 'The canvas view is not mounted.')
+      const live = { width, height, viewport: flow.getViewport(), detail: scene.detail }
+      const { renderCanvas } = await import('./canvas-render')
+      return renderCanvas(request, state, live)
+    },
     backupBeforeReplace: async currentSnapshot => {
       await saveRecoveryBackup(currentSnapshot, storageRevision.current)
     },
@@ -793,6 +815,50 @@ function BoardView({ initial }: { initial: Initial }) {
     section.current?.focus()
     latest.current.select(id, additive)
   })
+
+  const customTemplates = useMemo(() => {
+    const templates = new Map<string, CustomTemplate>()
+    for (const entity of board.entities) {
+      if (entity.kind !== 'semantic' || entity.semanticType !== 'custom') continue
+      const template = customTemplateSchema.parse(entity.data.template)
+      templates.set(JSON.stringify(template), template)
+    }
+    return [...templates.values()]
+  }, [board.entities])
+  const semanticDialog = semanticDialogId ? graph.entities.get(semanticDialogId) : undefined
+  const semanticReferences = (id: string) => board.entities.filter(entity => entity.id !== id)
+    .map(entity => ({ id: entity.id, label: getEntityText(entity) || entity.id }))
+  const semanticUpdate = (id: string, changes: EntityPatch) => dispatchCommand({ type: 'updateEntity', id, changes }).ok
+
+  function newSemantic(type: SemanticType, template?: CustomTemplate) {
+    const id = crypto.randomUUID()
+    const position = flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    const data = type === 'custom' ? template
+      ? { title: template.name, template, values: {} }
+      : {
+          title: 'Custom object',
+          template: { ...customTemplateSchema.parse(semanticDefinition('custom').defaults().template), id: crypto.randomUUID() },
+          values: {},
+        }
+      : undefined
+    const entity = createSemanticEntity(type, id, position, data)
+    const bounds = { ...position, ...entity.size }
+    for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+      const candidate = { ...bounds, y: position.y + offset * (entity.size.height + 36) }
+      if (!scene.nodes.some(node => {
+        const x = node.position.x
+        const y = node.position.y
+        return candidate.x < x + (node.width ?? 0) + 16 && candidate.x + candidate.width + 16 > x &&
+          candidate.y < y + (node.height ?? 0) + 16 && candidate.y + candidate.height + 16 > y
+      })) {
+        entity.position = { x: candidate.x, y: candidate.y }
+        break
+      }
+    }
+    if (dispatchCommand({ type: 'createEntity', entity }).ok) {
+      set({ selected: [id], focus: null, tool: 'select', inspector: true })
+    }
+  }
 
   function newNode(at?: Point, relative?: string, sibling = false) {
     const reference = relative ? graph.nodes.get(relative) : undefined
@@ -1411,6 +1477,11 @@ function BoardView({ initial }: { initial: Initial }) {
         { label: 'Focus neighbors', dividerBefore: true, shortcut: 'focus' as const, run: () => focusNode(id) },
         { label: 'Fit selection', run: fitSelection },
         { label: 'Auto layout subtree', shortcut: 'layout' as const, run: () => openLayout('subtree', [id]) },
+      ] : entity?.kind === 'semantic' ? [
+        { label: 'Edit object', shortcut: 'rename' as const, run: () => handlers.editSemantic(id) },
+        { label: 'Inspect properties', shortcut: 'inspect' as const, run: () => set({ selected: [id], focus: null, inspector: true }) },
+        { label: 'Focus neighbors', shortcut: 'focus' as const, run: () => focusNode(id) },
+        { label: 'Fit selection', run: fitSelection },
       ] : entity && entity.kind !== 'freehand' ? [
         { label: 'Inspect properties', shortcut: 'inspect' as const, run: () => set({ selected: [id], focus: null, inspector: true }) },
         { label: 'Edit text', shortcut: 'rename' as const, run: () => setDialog({ kind: 'name', id }) },
@@ -1430,7 +1501,7 @@ function BoardView({ initial }: { initial: Initial }) {
   }
 
   function shortcut(action: Shortcut) {
-    if (dialog) return false
+    if (dialog || semanticDialogId) return false
     switch (action) {
       case 'select': case 'pan': case 'connect': case 'draw':
       case 'shape': case 'text': case 'sticky': case 'line': case 'container':
@@ -1461,7 +1532,11 @@ function BoardView({ initial }: { initial: Initial }) {
       case 'child': case 'sibling':
         if (!singleMindmap) return false
         newNode(undefined, singleMindmap.id, action === 'sibling'); return true
-      case 'rename': if (!singleTextEditable) return false; setDialog({ kind: 'name', id: singleTextEditable.id }); return true
+      case 'rename':
+        if (singleEntity?.kind === 'semantic') { handlers.editSemantic(singleEntity.id); return true }
+        if (!singleTextEditable) return false
+        setDialog({ kind: 'name', id: singleTextEditable.id })
+        return true
       case 'delete': if (active || selected.length) { requestDelete(active ? [active.id] : selected); return true }; return false
       case 'duplicate': if (!selected.length) return false; duplicate(selected, !!singleMindmap); return true
       case 'copy': if (!selected.length) return false; clipboard.current = fragment(board, selected); return true
@@ -1567,6 +1642,10 @@ function BoardView({ initial }: { initial: Initial }) {
           clear()
         }}
         onNodeDoubleClick={(_event, node) => {
+          if (!pan && graph.entities.get(node.id)?.kind === 'semantic' && tool === 'select') {
+            handlers.editSemantic(node.id)
+            return
+          }
           section.current?.focus()
           if (pan || tool !== 'select') return
           const entity = graph.entities.get(node.id)
@@ -1606,11 +1685,21 @@ function BoardView({ initial }: { initial: Initial }) {
             return
           }
           if (tool === 'connect' && clickedEntity && isConnectableEntity(clickedEntity)) {
+            const portId = event.target instanceof Element ? event.target.closest('[data-port-id]')?.getAttribute('data-port-id') : null
+            const anchor = portId && semanticPortIds(clickedEntity).includes(portId) ? { mode: 'port' as const, portId } : undefined
             if (source) {
               const linkId = crypto.randomUUID()
-              dispatchCommand({ type: 'createConnection', id: linkId, kind: 'relation', source, target: node.id })
-              set({ source: null }); selectEdge(linkId, true)
-            } else set({ source: node.id })
+              const sourceAnchor = connectSourcePort.current?.id === source ? connectSourcePort.current.anchor : undefined
+              const result = dispatchCommand({
+                type: 'createConnection', id: linkId, kind: 'relation', source, target: node.id, sourceAnchor, targetAnchor: anchor,
+              })
+              connectSourcePort.current = undefined
+              set({ source: null })
+              if (result.ok) selectEdge(linkId, true)
+            } else {
+              connectSourcePort.current = { id: node.id, anchor }
+              set({ source: node.id })
+            }
             return
           }
           if (tool !== 'select') return
@@ -1644,6 +1733,8 @@ function BoardView({ initial }: { initial: Initial }) {
           choose={choose}
           chooseShape={nextShape => set({ shapeKind: nextShape })}
           create={() => newNode()}
+          createSemantic={newSemantic}
+          customTemplates={customTemplates}
           layout={() => openLayout()}
         />
         <Panel position="bottom-left" className="nav-dock" aria-label="History and viewport controls">
@@ -1725,6 +1816,7 @@ function BoardView({ initial }: { initial: Initial }) {
           dispatchCommand({ type: 'reverseConnection', id, ...(representationOnly ? { representationOnly: true } : {}) })
         }}
         onStartConnect={id => {
+          connectSourcePort.current = undefined
           set({ tool: 'connect', source: id, selected: [], focus: null, inspector: false })
         }}
         onFocusEntity={id => focusNode(id)}
@@ -1789,6 +1881,10 @@ function BoardView({ initial }: { initial: Initial }) {
         <Inspector
           key={activeLink.id}
           link={activeLink}
+          databaseEndpoints={[activeLink.source, activeLink.target].every(id => {
+            const entity = graph.entities.get(id)
+            return entity?.kind === 'semantic' && entity.semanticType === 'erd-table'
+          })}
           update={patch => editLink(activeLink.id, patch)}
           text={(patch, finish) => editLinkText(activeLink.id, patch, finish)}
           close={() => set({ inspector: false, inspectorPinned: false })}
@@ -1804,10 +1900,22 @@ function BoardView({ initial }: { initial: Initial }) {
           }}
         />
       )}
+      {semanticDialog?.kind === 'semantic' && (
+        <SemanticDocumentDialog key={semanticDialog.id}
+          entity={semanticDialog} close={() => setSemanticDialogId(undefined)}
+          openReference={id => { setSemanticDialogId(undefined); focusNode(id) }}
+          locked={isEffectiveLocked(semanticDialog.id, graph.entities)}
+          references={semanticReferences(semanticDialog.id)} update={changes => semanticUpdate(semanticDialog.id, changes)} />
+      )}
       {!activeLink && activePrimitive && inspector && (
         <EntityInspector
           key={activePrimitive.id}
           entity={activePrimitive}
+          semanticUpdate={changes => semanticUpdate(activePrimitive.id, changes)}
+          semanticLocked={activePrimitive.kind === 'semantic' && isEffectiveLocked(activePrimitive.id, graph.entities)}
+          semanticForeignKeyPorts={activePrimitive.kind === 'semantic' && activePrimitive.semanticType === 'erd-table'
+            ? [...(model.foreignKeyPorts.get(activePrimitive.id) ?? [])] : undefined}
+          semanticReferences={activePrimitive.kind === 'semantic' ? semanticReferences(activePrimitive.id) : undefined}
           update={changes => editEntity(activePrimitive.id, changes)}
           text={(changes, finish) => editEntityText(activePrimitive.id, changes, finish)}
           close={() => set({ inspector: false, inspectorPinned: false })}

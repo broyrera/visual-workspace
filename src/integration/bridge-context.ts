@@ -5,6 +5,7 @@ import { browserElkLayoutProvider, layoutBoard } from '../layout.ts'
 import {
   CanvasActionAdapter,
   type EditorStore,
+  type CanvasRenderAction,
   type ViewportController,
 } from './canvas-actions.ts'
 import {
@@ -17,6 +18,7 @@ export function useCanvasBridge(deps: {
   editor: EditorStore
   backupBeforeReplace: (snapshot: DocumentSnapshot) => Promise<void>
   viewportController: ViewportController
+  renderCanvas: CanvasRenderAction
   onNotice?: (message: string) => void
 }) {
   const depsRef = useRef(deps)
@@ -38,6 +40,7 @@ export function useCanvasBridge(deps: {
         focusEntity: id => depsRef.current.viewportController.focusEntity(id),
         selectEntities: ids => depsRef.current.viewportController.selectEntities(ids),
       },
+      renderCanvas: (request, state) => depsRef.current.renderCanvas(request, state),
       onNotice: message => depsRef.current.onNotice?.(message),
     })
     clientRef.current = new CanvasBridgeClient(adapter, deps.editor, {

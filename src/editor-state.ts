@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import {
   isConnectableEntity, record, undo, redo, validateBoard,
-  type Board, type DocumentMetadata, type EntityKind, type History, type ShapeKind, type Viewport,
+  type Board, type DocumentMetadata, type DocumentState, type EntityKind, type History, type ShapeKind, type Viewport,
 } from './domain.ts'
 import { executeCommand } from './commands.ts'
 import {
@@ -23,10 +23,10 @@ export type Tool =
   | 'line'
   | 'icon'
   | 'container'
-export type CreateKind = Exclude<EntityKind, 'mindmap' | 'freehand' | 'group'>
+export type CreateKind = Exclude<EntityKind, 'mindmap' | 'freehand' | 'group' | 'semantic'>
 export type Focus = { kind: 'node' | 'edge'; id: string }
 export type Target = { kind: 'reparent' | 'source' | 'target'; id: string }
-export type DocumentState = { board: Board; metadata: DocumentMetadata }
+export type { DocumentState } from './domain.ts'
 
 type Editor = {
   history: History<DocumentState>

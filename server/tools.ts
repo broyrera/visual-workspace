@@ -3,7 +3,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { semanticCapabilities } from '../src/semantic/registry.ts'
 import { BridgeRequestError, type CanvasBridge } from './canvas-bridge.ts'
+
+import {
+  canvasRenderCapabilities,
+  canvasRenderRequestSchema,
+  canvasRenderResponseSchema,
+} from '../src/integration/bridge-protocol.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SCHEMAS_DIR = path.resolve(__dirname, '../schemas')
@@ -18,7 +25,7 @@ const SCHEMA_RESOURCES = [
   {
     name: 'compact-exchange-schema',
     uri: 'visual-workspace://schemas/compact-exchange',
-    file: 'compact-exchange.schema.json',
+    file: 'exchange.schema.json',
     description: 'Compact AI exchange schema for creating or importing diagrams (v1–v3).',
   },
   {
@@ -290,6 +297,37 @@ export function registerVisualWorkspaceTools(server: McpServer, bridge: CanvasBr
   )
 
   server.registerTool(
+    'get_canvas_render',
+    {
+      title: 'Render Canvas as PNG',
+      description:
+        'Capture a read-only PNG of the viewport, board, selection, or region. Region coordinates are in canvas world units.',
+      inputSchema: canvasRenderRequestSchema.extend({
+        scope: z.string().optional().describe('viewport (default), board, selection, or region'),
+        sessionId: z.string().optional(),
+      }),
+    },
+    async ({ sessionId, ...params }) => {
+      try {
+        const reply = await bridge.request('get_canvas_render', params, { sessionId })
+        const result = canvasRenderResponseSchema.safeParse(reply)
+        if (!result.success) {
+          return errJson(new BridgeRequestError({ code: 'capture_failed', message: 'The browser returned an invalid PNG response.' }))
+        }
+        const { png, metadata } = result.data
+        return {
+          content: [
+            { type: 'text' as const, text: JSON.stringify(metadata) },
+            { type: 'image' as const, mimeType: 'image/png', data: png },
+          ],
+        }
+      } catch (error) {
+        return errJson(error)
+      }
+    },
+  )
+
+  server.registerTool(
     'get_canvas_capabilities',
     {
       title: 'Get Canvas Capabilities',
@@ -308,6 +346,8 @@ export function registerVisualWorkspaceTools(server: McpServer, bridge: CanvasBr
           : {
               connected: false,
               documentSchemaVersion: 4,
+              semanticTypes: semanticCapabilities(),
+              visualInspection: canvasRenderCapabilities,
               exchangeFormats: {
                 fullDocument: { format: 'visual-workspace-document', versions: [1, 2, 3, 4] },
                 compactExchange: { format: 'visual-workspace-compact', versions: [1, 2, 3] },
@@ -318,7 +358,7 @@ export function registerVisualWorkspaceTools(server: McpServer, bridge: CanvasBr
             }
         if (includeSchemas) {
           const [compactSchema, patchSchema] = await Promise.all([
-            fs.readFile(path.join(SCHEMAS_DIR, 'compact-exchange.schema.json'), 'utf8').then(s => JSON.parse(s)),
+            fs.readFile(path.join(SCHEMAS_DIR, 'exchange.schema.json'), 'utf8').then(s => JSON.parse(s)),
             fs.readFile(path.join(SCHEMAS_DIR, 'patch.schema.json'), 'utf8').then(s => JSON.parse(s)),
           ])
           return okJson({ ...base, schemas: { compactExchange: compactSchema, patch: patchSchema } })
