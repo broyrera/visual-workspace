@@ -8,7 +8,7 @@ import {
   ApiError, api, documentPath, downloadJson, workspacePath,
   type Account, type DocumentSummary, type HostedDocument, type HostedWorkspace, type MutationResult,
 } from './api'
-import { cacheDocument, documentScope, getCachedDocument, getDrafts, type Draft } from './cache'
+import { cacheDocument, documentScope, getCachedDocument, getDocumentDrafts, getDrafts, type Draft } from './cache'
 import { AcceptInvite, ShareDialog } from './sharing'
 import './style.css'
 
@@ -96,6 +96,7 @@ function AccountSettings({ account }: { account: Account }) {
 function HostedBoard({ account, id }: { account: Account; id: string }) {
   const [loaded, setLoaded] = useState<{ doc: HostedDocument; drafts: Draft[]; offline?: boolean }>()
   const [error, setError] = useState('')
+  const [recovery, setRecovery] = useState<Draft[]>([])
   useEffect(() => {
     let active = true
     async function load() {
@@ -114,11 +115,20 @@ function HostedBoard({ account, id }: { account: Account; id: string }) {
       const drafts = await getDrafts(documentScope(account.id, doc)).catch(() => [])
       if (active) setLoaded({ doc, drafts, offline })
     }
-    void load().catch(error => { if (active) setError(message(error)) })
+    void load().catch(async error => {
+      const drafts = await getDocumentDrafts(account.id, id).catch(() => [])
+      if (active) { setRecovery(drafts); setError(message(error)) }
+    })
     return () => { active = false }
   }, [account.id, id])
   if (error) return <main className="hosted-auth"><section><a href="/hosted">← Workspaces</a>
-    <h1>Document unavailable</h1><p role="alert">{error}</p></section></main>
+    <h1>Document unavailable</h1><p role="alert">{error}</p>
+    {recovery.map(draft => <div key={draft.id} className="dialog-actions">
+      <span>{displayDate(new Date(draft.updatedAt).toISOString())}</span>
+      <button type="button" onClick={() => void exportDocument(draft.snapshot).then(value =>
+        downloadJson(draft.snapshot.metadata.title + '-draft', value))}>Download draft</button>
+    </div>)}
+  </section></main>
   if (!loaded) return <main className="loading">Opening hosted document…</main>
   return <Workspace key={id} storageMode="hosted" hosted={{ ...loaded, accountId: account.id }} />
 }

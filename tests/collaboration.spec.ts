@@ -151,6 +151,9 @@ test('two authenticated editors share live changes and presence, recover drafts,
     await expect(peer.getByRole('heading', { name: 'Document access ended' })).toBeVisible()
     await expect(peer.getByRole('button', { name: 'Download draft' })).toBeVisible()
     expect((await contextB.request.get(apiUrl)).status()).toBe(404)
+    await peer.reload()
+    await expect(peer.getByRole('heading', { name: 'Document unavailable' })).toBeVisible()
+    await expect(peer.getByRole('button', { name: 'Download draft' })).toBeVisible()
     await peer.goto(app() + '/')
     expect((await savedBoard(peer)).board.entities.length).toBeGreaterThan(0)
   } finally {

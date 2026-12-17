@@ -21,6 +21,9 @@ export const documentScope = (accountId: string, doc: HostedDocument) => [accoun
 export const saveDraft = (draft: Draft) => drafts.put(draft)
 export const clearDraft = (id: string) => drafts.delete(id)
 export const getDrafts = (scope: string) => drafts.where('scope').equals(scope).reverse().sortBy('updatedAt')
+export const getDocumentDrafts = (accountId: string, documentId: string) =>
+  drafts.where('scope').startsWith(accountId + '/')
+    .filter(draft => draft.scope.endsWith('/' + documentId)).reverse().sortBy('updatedAt')
 
 export async function cacheDocument(accountId: string, document: HostedDocument) {
   const scope = documentScope(accountId, document)

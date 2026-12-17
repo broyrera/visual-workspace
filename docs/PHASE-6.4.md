@@ -28,7 +28,7 @@ PostgreSQL commits through the existing REST mutation service. The hub emits a r
 
 Collaborator names, cursors, selection, and editing indicators are ephemeral. Cursor updates are coalesced in the client and throttled on the server. The hub clears stale cursor and selection state and removes presence when a connection leaves. Separate sessions for the same user appear as separate connections.
 
-Revision checks apply to the entire document. Simultaneous edits to different objects can conflict. A conflict retains the local draft, which can be downloaded and imported as a separate document. Hosted undo and live text merging are deferred. The hub runs in one process. Remote MCP is the next milestone.
+Revision checks apply to the entire document. Simultaneous edits to different objects can conflict. A conflict retains the local draft, which can be downloaded and imported as a separate document. If access ends, the affected account can still download its local drafts from the direct document URL. Hosted undo and live text merging are deferred. The hub runs in one process. Remote MCP is the next milestone.
 
 ## Focused acceptance checks
 
