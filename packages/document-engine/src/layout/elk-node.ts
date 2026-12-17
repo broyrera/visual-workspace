@@ -2,6 +2,13 @@ import ELK from 'elkjs'
 import { hierarchy, isHierarchyParticipant, type Board, type Point } from '../domain/domain.ts'
 import type { Direction, LayoutPlan, LayoutProvider, LayoutRequest } from './contracts.ts'
 
+import type { ElkGraphRunner } from './composition-layout.ts'
+
+export function createNodeElkRunner(): ElkGraphRunner {
+  // ELK's default Node runner executes in process.
+  return new ELK()
+}
+
 const cardSize = { width: 178, height: 48 }
 
 function orderNodes(board: Board, inLayout: Set<string>) {
@@ -40,7 +47,7 @@ export function createNodeElkLayoutProvider(): LayoutProvider {
       const ordered = orderNodes(board, inLayout)
       if (!ordered.length) return { positions: new Map(), warnings: [], fallbackUsed: false }
 
-      const elk = new ELK()
+      const elk = createNodeElkRunner()
       const direction: Direction = request.direction
       const running = elk.layout({
         id: 'canvas',

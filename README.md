@@ -51,6 +51,10 @@ When the MCP server starts, it binds a localhost-only WebSocket bridge (`127.0.0
 
 After pairing, call `get_canvas_render` with `{"scope":"board"}` for a PNG overview. Use `selection` or `region` to inspect an area in detail. See [Phase 7.5](docs/PHASE-7.5.md).
 
+## Run the local Go foundation
+
+With Go 1.23 or newer installed, run `npm run api` from the repository root after `npm ci`. Check `http://127.0.0.1:8080/readyz` once the Node worker starts. The browser still starts independently with `npm run dev`. See the [worker startup and protocol guide](docs/PHASE-6.1-6.2.md).
+
 ## Validate
 
 ```sh
