@@ -216,3 +216,37 @@ test('importing a 1,000-entity mixed primitive document preserves viewport culli
   expect(mountedNodes).toBeGreaterThan(0)
   expect(mountedNodes).toBeLessThan(150)
 })
+
+test('drag-to-draw previews exact shape, constrains 1:1 with Shift, and opens text edit on Enter', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Choose shape kind' }).click()
+  await page.getByRole('menuitem', { name: 'Ellipse' }).click()
+
+  const overlay = page.getByLabel('Create shape area')
+  const box = (await overlay.boundingBox())!
+  await page.keyboard.down('Shift')
+  await page.mouse.move(box.x + 180, box.y + 140)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 300, box.y + 200, { steps: 4 })
+
+  await expect(page.locator('.draft-primitive ellipse')).toHaveCount(1)
+  await expect(page.locator('.draft-primitive text')).toContainText('×')
+
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+
+  const circle = (await savedBoard(page)).board.entities.find(e => e.kind === 'shape' && e.shape === 'ellipse')
+  expect(circle).toBeTruthy()
+  if (!circle || circle.kind !== 'shape') return
+  expect(Math.abs(circle.size.width - circle.size.height)).toBeLessThan(2)
+
+  await page.keyboard.press('Enter')
+  const input = page.getByRole('dialog').getByRole('textbox')
+  await input.fill('Circle node')
+  await page.getByRole('button', { name: 'Save' }).click()
+
+  const updated = (await savedBoard(page)).board.entities.find(e => e.id === circle.id)
+  expect(updated && 'text' in updated ? updated.text : undefined).toBe('Circle node')
+})

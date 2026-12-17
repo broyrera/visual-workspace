@@ -169,6 +169,24 @@ function PrimitiveCreator({
     endSnap: AttachmentCandidate | null
   } | null>(null)
 
+  const constrainPoint = (start: Point, end: Point, shift: boolean): Point => {
+    if (!shift) return end
+    const dx = end.x - start.x
+    const dy = end.y - start.y
+    if (kind === 'line') {
+      const length = Math.hypot(dx, dy)
+      if (length < 1) return end
+      const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+      return { x: start.x + Math.cos(angle) * length, y: start.y + Math.sin(angle) * length }
+    }
+    if (kind === 'text') return end
+    const side = Math.max(Math.abs(dx), Math.abs(dy))
+    return {
+      x: start.x + (dx < 0 ? -side : side),
+      y: start.y + (dy < 0 ? -side : side),
+    }
+  }
+
   useEffect(() => {
     const abort = () => {
       gesture.current = null
@@ -260,34 +278,98 @@ function PrimitiveCreator({
   }
 
   const activeSnap = draft?.snap ?? hoverSnap
+  const previewX = draft ? Math.min(draft.start.x, draft.end.x) : 0
+  const previewY = draft ? Math.min(draft.start.y, draft.end.y) : 0
+  const previewW = draft ? Math.max(4, Math.abs(draft.end.x - draft.start.x)) : 0
+  const previewH = draft ? Math.max(4, Math.abs(draft.end.y - draft.start.y)) : 0
+  const previewStroke = kind === 'sticky' ? '#d0b078' : kind === 'line' ? '#8ab8be' : '#7da5d4'
+  const previewFill = kind === 'sticky' ? '#2d281f66' : kind === 'container' ? '#171b234d' : '#7da5d41a'
+  const showDimensions = draft && Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) >= 12
+
+  const renderShapePreview = () => {
+    if (kind === 'line' && draft) {
+      return (
+        <line
+          x1={draft.start.x}
+          y1={draft.start.y}
+          x2={draft.end.x}
+          y2={draft.end.y}
+          stroke={previewStroke}
+          strokeWidth={2}
+          strokeDasharray="6 4"
+        />
+      )
+    }
+    if (kind === 'shape') {
+      if (shapeKind === 'ellipse') {
+        return (
+          <ellipse
+            cx={previewX + previewW / 2}
+            cy={previewY + previewH / 2}
+            rx={previewW / 2}
+            ry={previewH / 2}
+            fill={previewFill}
+            stroke={previewStroke}
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+          />
+        )
+      }
+      if (shapeKind === 'diamond') {
+        const cx = previewX + previewW / 2
+        const cy = previewY + previewH / 2
+        return (
+          <polygon
+            points={`${cx},${previewY} ${previewX + previewW},${cy} ${cx},${previewY + previewH} ${previewX},${cy}`}
+            fill={previewFill}
+            stroke={previewStroke}
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+          />
+        )
+      }
+      if (shapeKind === 'cylinder') {
+        const ry = Math.min(14, Math.max(4, previewH * 0.14))
+        const rx = previewW / 2
+        const cx = previewX + rx
+        return (
+          <g fill={previewFill} stroke={previewStroke} strokeWidth={1.5} strokeDasharray="6 4">
+            <path d={`M ${previewX} ${previewY + ry} V ${previewY + previewH - ry} A ${rx} ${ry} 0 0 0 ${previewX + previewW} ${previewY + previewH - ry} V ${previewY + ry} Z`} />
+            <ellipse cx={cx} cy={previewY + ry} rx={rx} ry={ry} />
+          </g>
+        )
+      }
+    }
+    return (
+      <rect
+        x={previewX}
+        y={previewY}
+        width={previewW}
+        height={previewH}
+        rx={kind === 'shape' && shapeKind === 'rounded-rectangle' ? 14 : kind === 'container' ? 8 : 4}
+        fill={kind === 'text' ? 'transparent' : previewFill}
+        stroke={previewStroke}
+        strokeWidth={1.5}
+        strokeDasharray="6 4"
+      />
+    )
+  }
 
   return <>
     <ViewportPortal>
       <SnapIndicatorSvg candidate={kind === 'line' ? activeSnap : null} />
       {draft && (
         <svg className="draft-primitive" width="1" height="1" aria-hidden="true">
-          {kind === 'line' ? (
-            <line
-              x1={draft.start.x}
-              y1={draft.start.y}
-              x2={draft.end.x}
-              y2={draft.end.y}
-              stroke="#8ab8be"
-              strokeWidth={2}
-              strokeDasharray="6 4"
-            />
-          ) : (
-            <rect
-              x={Math.min(draft.start.x, draft.end.x)}
-              y={Math.min(draft.start.y, draft.end.y)}
-              width={Math.max(4, Math.abs(draft.end.x - draft.start.x))}
-              height={Math.max(4, Math.abs(draft.end.y - draft.start.y))}
-              rx={4}
-              fill="#7da5d41a"
-              stroke="#7da5d4"
-              strokeWidth={1.5}
-              strokeDasharray="6 4"
-            />
+          {renderShapePreview()}
+          {showDimensions && (
+            <g transform={`translate(${kind === 'line' ? (draft.start.x + draft.end.x) / 2 : previewX + previewW / 2}, ${(kind === 'line' ? Math.max(draft.start.y, draft.end.y) : previewY + previewH) + 18})`}>
+              <rect x={-36} y={-10} width={72} height={18} rx={4} fill="#141820e6" stroke="#3b4557" strokeWidth={1} />
+              <text x={0} y={2} textAnchor="middle" fontSize={10} fill="#ccd7e4" fontFamily="Inter, system-ui, sans-serif">
+                {kind === 'line'
+                  ? `${Math.round(Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y))} px`
+                  : `${Math.round(previewW)} × ${Math.round(previewH)}`}
+              </text>
+            </g>
           )}
         </svg>
       )}
@@ -313,15 +395,16 @@ function PrimitiveCreator({
         setDraft({ start: startSnap.point, end: startSnap.point, snap: startSnap.candidate })
       }}
       onPointerMove={event => {
-        const p = position(event)
+        const raw = position(event)
         if (!gesture.current) {
           if (kind === 'line') {
-            const hover = snapAt(p, event.altKey)
+            const hover = snapAt(raw, event.altKey)
             setHoverSnap(hover.candidate)
           }
           return
         }
         if (gesture.current.pointer !== event.pointerId) return
+        const p = constrainPoint(gesture.current.start, raw, event.shiftKey)
         gesture.current.end = p
         const endSnap = snapAt(p, event.altKey, gesture.current.startPoint)
         gesture.current.endEndpoint = endSnap.endpoint
@@ -1562,9 +1645,14 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       case 'undo': if (!history.past.length) return false; back(); return true
       case 'redo': if (!history.future.length) return false; forward(); return true
       case 'focus': if (!singleEntity) return false; focusNode(singleEntity.id); return true
-      case 'child': case 'sibling':
+      case 'child':
         if (!singleMindmap) return false
-        newNode(undefined, singleMindmap.id, action === 'sibling'); return true
+        newNode(undefined, singleMindmap.id, false); return true
+      case 'sibling':
+        if (singleMindmap) { newNode(undefined, singleMindmap.id, true); return true }
+        if (singleEntity?.kind === 'semantic') { handlers.editSemantic(singleEntity.id); return true }
+        if (singleTextEditable) { setDialog({ kind: 'name', id: singleTextEditable.id }); return true }
+        return false
       case 'rename':
         if (singleEntity?.kind === 'semantic') { handlers.editSemantic(singleEntity.id); return true }
         if (!singleTextEditable) return false
