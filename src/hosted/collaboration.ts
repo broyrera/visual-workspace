@@ -6,7 +6,7 @@ export type Peer = Presence & { connectionId: string; userId: string; displayNam
 type Access = { revision: string; role: Role; shared?: boolean; archived?: boolean }
 type ServerEvent = { documentId?: string } & (
   | ({ type: 'subscribed'; connectionId: string } & Access)
-  | { type: 'document.committed'; revision: string; actorId: string; mutationId: string; agentId?: string; agentName?: string }
+  | { type: 'document.committed'; revision: string; actorId: string; mutationId: string; agentId?: string; agentName?: string; affectedIds?: string[] }
   | { type: 'presence.snapshot'; peers?: Peer[] }
   | { type: 'presence.updated'; peer: Peer }
   | { type: 'presence.removed'; connectionId: string }
@@ -15,7 +15,13 @@ type ServerEvent = { documentId?: string } & (
   | { type: 'pong' }
 )
 
-type Snapshot = { status: 'Connecting' | 'Live' | 'Reconnecting' | 'Access revoked'; shared: boolean; peers: Peer[]; lastAgentName?: string }
+type Snapshot = {
+  status: 'Connecting' | 'Live' | 'Reconnecting' | 'Access revoked'
+  shared: boolean
+  peers: Peer[]
+  lastAgentName?: string
+  agentActivity?: { agentName: string; targetIds: string[] }
+}
 
 export function createCollaboration(documentId: string, callbacks: {
   access: (access: Access) => void
@@ -28,6 +34,7 @@ export function createCollaboration(documentId: string, callbacks: {
   let socket: WebSocket | undefined
   let enabled = false
   let attempt = 0
+  let agentTimer: ReturnType<typeof setTimeout> | undefined
   let lastMessage = 0
   let retry: ReturnType<typeof setTimeout> | undefined
   let presenceTimer: ReturnType<typeof setTimeout> | undefined
@@ -74,7 +81,13 @@ export function createCollaboration(documentId: string, callbacks: {
           sendPresence()
           break
         case 'document.committed':
-          update({ lastAgentName: message.agentName })
+          if (message.agentName && message.affectedIds?.length) {
+            clearTimeout(agentTimer)
+            update({ lastAgentName: message.agentName, agentActivity: { agentName: message.agentName, targetIds: message.affectedIds } })
+            agentTimer = setTimeout(() => update({ agentActivity: undefined }), 2800)
+          } else {
+            update({ lastAgentName: message.agentName })
+          }
           callbacks.commit(message.revision, message.actorId, message.mutationId, message.agentId)
           break
         case 'presence.snapshot':
@@ -138,6 +151,7 @@ export function createCollaboration(documentId: string, callbacks: {
         enabled = false
         clearTimeout(retry)
         clearTimeout(presenceTimer)
+        clearTimeout(agentTimer)
         clearInterval(heartbeat)
         window.removeEventListener('online', online)
         send('unsubscribe')

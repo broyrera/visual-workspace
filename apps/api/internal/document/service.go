@@ -33,12 +33,13 @@ type Service struct {
 }
 
 type Commit struct {
-	DocumentID pgtype.UUID
-	ActorID    pgtype.UUID
-	Revision   int64
-	MutationID string
-	AgentID    pgtype.UUID
-	AgentName  string
+	DocumentID  pgtype.UUID
+	ActorID     pgtype.UUID
+	Revision    int64
+	MutationID  string
+	AgentID     pgtype.UUID
+	AgentName   string
+	AffectedIDs []string
 }
 
 var (
@@ -472,6 +473,7 @@ func (s Service) mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 	}
 
 	var committedRevision int64
+	var affectedIDs []string
 	err = database.Transaction(ctx, s.Pool, func(q *queries.Queries) error {
 		access, err := workspace.LockWrite(ctx, q, base.WorkspaceID, actor)
 		if err != nil {
@@ -514,6 +516,14 @@ func (s Service) mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 		}
 		if !next.IsNoOp {
 			committedRevision = row.Revision
+			if len(next.CreatedIDs) > 0 {
+				affectedIDs = next.CreatedIDs
+			} else {
+				affectedIDs = next.AffectedIDs
+			}
+			if len(affectedIDs) > 32 {
+				affectedIDs = affectedIDs[:32]
+			}
 		}
 		result, err = json.Marshal(MutationResult{Document: present(row, access.Role), IsNoOp: next.IsNoOp, Warnings: next.Warnings,
 			AffectedIDs: next.AffectedIDs, CreatedIDs: next.CreatedIDs})
@@ -526,7 +536,7 @@ func (s Service) mutate(ctx context.Context, id, actor pgtype.UUID, kind string,
 		})
 	})
 	if err == nil && committedRevision > 0 && s.Committed != nil {
-		event := Commit{DocumentID: id, ActorID: actor, Revision: committedRevision, MutationID: m.ClientMutationID}
+		event := Commit{DocumentID: id, ActorID: actor, Revision: committedRevision, MutationID: m.ClientMutationID, AffectedIDs: affectedIDs}
 		if credential != nil {
 			event.AgentID, event.AgentName = credential.ID, credential.DisplayName
 		}

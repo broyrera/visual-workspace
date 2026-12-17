@@ -103,6 +103,16 @@
   border: 1px solid currentColor; border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-elevated); padding: 2px 5px; font-size: 11px;
 }
+.agent-cursor {
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.agent-highlight {
+  position: absolute;
+  border: 1.5px solid #8ab8be;
+  border-radius: 8px;
+  pointer-events: none;
+  z-index: 2790;
+}
 .hosted-sharing { max-height: 65vh; overflow-y: auto; padding-inline-end: 4px; }
 .hosted-sharing h3 { font-size: 13px; margin: 16px 0 8px; }
 .hosted-sharing p { color: var(--ui-text-secondary); }

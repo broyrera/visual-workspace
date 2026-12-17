@@ -2083,7 +2083,10 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           }}
           cancel={() => set({ tool: 'select' })}
         />
-        {hostedEditor && <RemoteCursors collaboration={hostedEditor.collaboration} />}
+        {hostedEditor && <RemoteCursors
+          collaboration={hostedEditor.collaboration}
+          resolveTarget={id => model.boxes.get(id) ?? model.connectableBoxes.get(id)}
+        />}
       </ReactFlow>
       </CanvasMenu>
       <ContextBar
