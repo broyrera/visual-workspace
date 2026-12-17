@@ -23,6 +23,7 @@
     "@xyflow/react": "12.8.4",
     "dexie": "4.2.1",
     "elkjs": "0.11.0",
+    "html-to-image": "1.11.13",
     "lucide-react": "0.468.0",
     "marked": "16.4.1",
     "perfect-freehand": "1.2.2",

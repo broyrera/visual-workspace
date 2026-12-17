@@ -8,6 +8,7 @@ export const HEAVY_BRIDGE_TIMEOUT_MS = 30_000
 export const bridgeActionNameSchema = z.enum([
   'get_canvas_state',
   'get_canvas_context',
+  'get_canvas_render',
   'import_diagram',
   'apply_canvas_patch',
   'layout_canvas',
@@ -17,6 +18,61 @@ export const bridgeActionNameSchema = z.enum([
 ])
 
 export type BridgeActionName = z.infer<typeof bridgeActionNameSchema>
+
+export const MAX_RENDER_DIMENSION = 2048
+export const MAX_RENDER_PNG_BASE64 = 6 * 1024 * 1024
+export const RENDER_TIMEOUT_MS = 12_000
+
+export class CanvasRenderError extends Error {
+  readonly code: string
+
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+export const canvasRenderScope = z.enum(['viewport', 'board', 'selection', 'region'])
+const renderBoundsSchema = z.object({
+  x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive(),
+})
+
+export const canvasRenderRequestSchema = z.strictObject({
+  scope: canvasRenderScope.default('viewport'),
+  entityIds: z.array(z.string().min(1)).min(1).max(500).optional(),
+  region: z.strictObject({
+    x: z.number().min(-1e8).max(1e8), y: z.number().min(-1e8).max(1e8),
+    width: z.number().positive().max(1e8), height: z.number().positive().max(1e8),
+  }).optional(),
+  maxWidth: z.number().int().min(1).max(MAX_RENDER_DIMENSION).optional(),
+  maxHeight: z.number().int().min(1).max(MAX_RENDER_DIMENSION).optional(),
+  background: z.boolean().optional(),
+})
+
+export const canvasRenderResponseSchema = z.object({
+  png: z.string().min(8).max(MAX_RENDER_PNG_BASE64).startsWith('iVBORw0KGgo'),
+  metadata: z.object({
+    documentId: z.string().min(1),
+    editorRevision: z.string().min(1),
+    scope: canvasRenderScope,
+    bounds: renderBoundsSchema,
+    width: z.number().int().min(1).max(MAX_RENDER_DIMENSION),
+    height: z.number().int().min(1).max(MAX_RENDER_DIMENSION),
+    partial: z.boolean(),
+    downscaled: z.boolean(),
+  }),
+})
+
+export type CanvasRenderRequest = z.infer<typeof canvasRenderRequestSchema>
+export type CanvasRenderResponse = z.infer<typeof canvasRenderResponseSchema>
+export const canvasRenderCapabilities = {
+  tool: 'get_canvas_render',
+  mimeType: 'image/png',
+  scopes: canvasRenderScope.options,
+  maxWidth: MAX_RENDER_DIMENSION,
+  maxHeight: MAX_RENDER_DIMENSION,
+  readOnly: true,
+}
 
 export const canvasSessionSummarySchema = z.object({
   documentId: z.string().min(1),

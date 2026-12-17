@@ -20,10 +20,16 @@ import { preparePatchTransaction } from '../patch.ts'
 import { commitTransaction, prepareTransaction } from '../transactions.ts'
 import type { DocumentCommand } from '../command-types.ts'
 import { analyzeBoardVisualQuality } from '../diagnostics.ts'
-import type {
-  BridgeActionName,
-  BridgeError,
-  CanvasSessionSummary,
+import {
+  CanvasRenderError,
+  canvasRenderCapabilities,
+  canvasRenderRequestSchema,
+  canvasRenderScope,
+  type BridgeActionName,
+  type BridgeError,
+  type CanvasRenderRequest,
+  type CanvasRenderResponse,
+  type CanvasSessionSummary,
 } from './bridge-protocol.ts'
 
 export type EditorStore = ReturnType<typeof createEditor>
@@ -65,10 +71,19 @@ export interface CanvasLayoutRunners {
   }>
 }
 
+export type CanvasRenderAction = (request: CanvasRenderRequest, state: {
+  board: Board
+  documentId: string
+  editorRevision: string
+  selected: string[]
+  focus: ReturnType<EditorStore['getState']>['focus']
+}) => Promise<CanvasRenderResponse>
+
 export interface CanvasActionAdapterDeps extends CanvasLayoutRunners {
   editor: EditorStore
   backupBeforeReplace: (snapshot: DocumentSnapshot) => Promise<void>
   viewportController?: ViewportController
+  renderCanvas?: CanvasRenderAction
   onNotice?: (message: string) => void
 }
 
@@ -128,6 +143,8 @@ export class CanvasActionAdapter {
   private readonly runHierarchyLayout?: CanvasLayoutRunners['runHierarchyLayout']
   private readonly runCompositionLayout?: CanvasLayoutRunners['runCompositionLayout']
   private readonly viewportController?: ViewportController
+  private readonly renderCanvas?: CanvasRenderAction
+  private rendering = false
   private readonly onNotice?: (message: string) => void
 
   constructor(deps: CanvasActionAdapterDeps) {
@@ -137,6 +154,7 @@ export class CanvasActionAdapter {
     this.runHierarchyLayout = deps.runHierarchyLayout
     this.runCompositionLayout = deps.runCompositionLayout
     this.viewportController = deps.viewportController
+    this.renderCanvas = deps.renderCanvas
     this.onNotice = deps.onNotice
   }
 
@@ -165,6 +183,8 @@ export class CanvasActionAdapter {
         return this.getCanvasState()
       case 'get_canvas_context':
         return this.getCanvasContext(params)
+      case 'get_canvas_render':
+        return this.getCanvasRender(params)
       case 'import_diagram':
         return this.importDiagram(params)
       case 'apply_canvas_patch':
@@ -177,6 +197,36 @@ export class CanvasActionAdapter {
         return this.checkCanvas(params)
       case 'get_canvas_capabilities':
         return this.getCanvasCapabilities()
+    }
+  }
+
+  private async getCanvasRender(params: Record<string, unknown>): Promise<CanvasActionResult> {
+    if (params.scope !== undefined && !canvasRenderScope.safeParse(params.scope).success) {
+      return makeError('unsupported_scope', 'Use viewport, board, selection, or region.')
+    }
+    const parsed = canvasRenderRequestSchema.safeParse(params)
+    if (!parsed.success) {
+      return makeError('invalid_render_request', 'Invalid canvas render options.', { issues: parsed.error.issues })
+    }
+    const request = parsed.data
+    if ((request.scope === 'region') !== !!request.region || (request.entityIds && request.scope !== 'selection')) {
+      return makeError('invalid_render_request', 'Provide region bounds only for region scope and entity IDs only for selection scope.')
+    }
+    if (!this.renderCanvas) return makeError('render_unavailable', 'This browser session cannot render images.')
+    if (this.rendering) return makeError('render_busy', 'A canvas capture is already running. Try again after it finishes.')
+    const { selected, focus, history, editorRevision } = this.editor.getState()
+    const { board, metadata } = history.present
+    this.rendering = true
+    try {
+      return { ok: true, result: await this.renderCanvas(request, {
+        board, documentId: metadata.id, editorRevision, selected, focus,
+      }) }
+    } catch (error) {
+      return error instanceof CanvasRenderError
+        ? makeError(error.code, error.message)
+        : makeError('capture_failed', 'The browser could not rasterize the canvas.')
+    } finally {
+      this.rendering = false
     }
   }
 
@@ -660,6 +710,7 @@ export class CanvasActionAdapter {
         },
         entityTypes: AVAILABLE_ENTITY_TYPES,
         semanticTypes: semanticCapabilities(),
+        ...(this.renderCanvas ? { visualInspection: canvasRenderCapabilities } : {}),
         shapeKinds: ['rectangle', 'rounded-rectangle', 'ellipse', 'diamond', 'cylinder'],
         layoutAlgorithms: ['hierarchy', 'layered', 'grid', 'linear-horizontal', 'linear-vertical'],
         layoutScopes: ['board', 'selection', 'container', 'subtree'],

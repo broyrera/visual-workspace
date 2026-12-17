@@ -1,5 +1,5 @@
 import { SemanticCard } from './semantic-ui'
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react'
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -39,6 +39,13 @@ import {
   type Box,
   type RouteChoice,
 } from './routing'
+
+export const CanvasDetailZoom = createContext<number | undefined>(undefined)
+
+function useDetailZoom() {
+  const override = useContext(CanvasDetailZoom)
+  return useStore(state => override ?? state.transform[2])
+}
 
 export type ResizeHandler = (
   pos: Point,
@@ -451,7 +458,7 @@ function ParentGrip({ title, connect }: { title: string; connect: (id?: string) 
 export function CardNode({ data, selected }: NodeProps<Card>) {
   const [near, setNear] = useState(false)
   const [keyboard, setKeyboard] = useState(false)
-  const zoom = useStore(s => s.transform[2])
+  const zoom = useDetailZoom()
   const entity = data.entity
   const presentation = entity ? getEffectivePresentation(entity) : 'standard'
   const typo = entity ? getEntityTypography(entity) : { fontSize: 13, fontFamily: 'sans' as const, fontWeight: 'semibold' as const, lineHeight: 1.38, padding: 12 }
@@ -596,7 +603,7 @@ function ShapeTextContent({
   selected: boolean
   focused: boolean
 }) {
-  const zoom = useStore(s => s.transform[2])
+  const zoom = useDetailZoom()
   const { style } = entity
   const presentation = getEffectivePresentation(entity)
   const showBody = shouldShowBody(zoom, Math.max(11, style.fontSize - 1), presentation, selected, focused)
@@ -662,7 +669,7 @@ export function TextNode({ data, selected }: NodeProps<TextNodeData>) {
 export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
-  const zoom = useStore(s => s.transform[2])
+  const zoom = useDetailZoom()
   const presentation = getEffectivePresentation(entity)
   const showBody = shouldShowBody(zoom, Math.max(11, style.fontSize - 1), presentation, Boolean(selected), focused)
   const bodySource = presentation !== 'compact'
@@ -1103,7 +1110,7 @@ export function renderNotes(source: string) {
 }
 
 function SemanticNode({ data, selected }: NodeProps<SemanticNodeData>) {
-  const overview = useStore(state => state.transform[2] < 0.45)
+  const overview = useDetailZoom() < 0.45
   return (
     <div className={`semantic-node ${selected || data.focused ? 'is-selected' : ''} ${data.dim ? 'is-dim' : ''}`}>
       <SemanticCard entity={data.entity} overview={overview && !selected && !data.focused} edit={data.edit} progress={data.progress} foreignKeyPorts={data.foreignKeyPorts} />

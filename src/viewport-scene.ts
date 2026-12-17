@@ -6,7 +6,7 @@ import type { Viewport } from './domain'
 import type { Box } from './routing'
 import {
   contains, detailAt, enclosing, estimateEdgeLabelSize, estimateMarkerOverhang,
-  padBox, pathBounds, pathEndpoints, visibilityPolicy, worldView, VisibilityGrid, type Detail,
+  overlaps, padBox, pathBounds, pathEndpoints, visibilityPolicy, worldView, VisibilityGrid, type Detail,
 } from './viewport'
 
 type NodeBounds = { position: WorkspaceNode['position']; width: number; height: number; box: Box }
@@ -14,7 +14,25 @@ type EdgeBounds = { path: string; points: Box[]; label?: Box; note?: Box; extras
 const sameBox = (a?: Box, b?: Box) => a === b ||
   (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
 
-class SceneIndex {
+export class SceneIndex {
+  bounds() {
+    return enclosing([
+      ...Array.from(this.nodes.values(), node => node.box),
+      ...Array.from(this.edges.values(), edge => edge.boxes).flat(),
+    ])
+  }
+
+  nodesIn(rect: Box) {
+    return new Set([...this.nodeGrid.query(rect)].filter(id => {
+      const box = this.nodes.get(id)?.box
+      return box && overlaps(padBox(box, 64), rect)
+    }))
+  }
+
+  edgesIn(rect: Box) {
+    return new Set([...this.edgeGrid.query(rect)].filter(id => this.edges.get(id)?.boxes.some(box => overlaps(box, rect))))
+  }
+
   readonly nodeGrid = new VisibilityGrid()
   readonly edgeGrid = new VisibilityGrid()
   private nodes = new Map<string, NodeBounds>()

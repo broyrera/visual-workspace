@@ -2,6 +2,7 @@ import { semanticPortIds } from './semantic/ports'
 import { createSemanticEntity, type AnchorSpec } from './entities'
 import { customTemplateSchema, semanticDefinition, type CustomTemplate, type SemanticType } from './semantic/registry'
 import { SemanticDocumentDialog } from './semantic-ui'
+import { CanvasRenderError } from './integration/bridge-protocol'
 import { ContextBar } from './context-bar'
 import { EdgeLayer } from './edge-layer'
 import { BoardMinimap } from './board-minimap'
@@ -788,6 +789,14 @@ function BoardView({ initial }: { initial: Initial }) {
 
   const bridge = useCanvasBridge({
     editor,
+    renderCanvas: async (request, state) => {
+      const width = section.current?.clientWidth ?? 0
+      const height = section.current?.clientHeight ?? 0
+      if (width < 1 || height < 1) throw new CanvasRenderError('render_unavailable', 'The canvas view is not mounted.')
+      const live = { width, height, viewport: flow.getViewport(), detail: scene.detail }
+      const { renderCanvas } = await import('./canvas-render')
+      return renderCanvas(request, state, live)
+    },
     backupBeforeReplace: async currentSnapshot => {
       await saveRecoveryBackup(currentSnapshot, storageRevision.current)
     },
