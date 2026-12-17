@@ -10,13 +10,23 @@ import (
 	"syscall"
 	"time"
 
+	schema "github.com/broyrera/visual-workspace/apps/api/database"
+	"github.com/broyrera/visual-workspace/apps/api/internal/auth"
 	"github.com/broyrera/visual-workspace/apps/api/internal/config"
+	"github.com/broyrera/visual-workspace/apps/api/internal/database"
+	"github.com/broyrera/visual-workspace/apps/api/internal/document"
 	"github.com/broyrera/visual-workspace/apps/api/internal/engine"
 	httpapi "github.com/broyrera/visual-workspace/apps/api/internal/http"
+	"github.com/broyrera/visual-workspace/apps/api/internal/workspace"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func run() error {
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	client := engine.Start(ctx, engine.Config{
@@ -24,9 +34,42 @@ func run() error {
 		Args:    []string{"--experimental-strip-types", cfg.WorkerEntry},
 	})
 	defer client.Close()
+	options := httpapi.Options{Origin: cfg.Origin, SecureCookies: !cfg.Development}
+	ready := client.Ready
+	if cfg.WebDirectory != "" {
+		options.Web = httpapi.Static(cfg.WebDirectory)
+	}
+	if cfg.DatabaseURL != "" {
+		pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+		if err != nil {
+			return errors.New("invalid PostgreSQL configuration")
+		}
+		defer pool.Close()
+		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		db := stdlib.OpenDBFromPool(pool)
+		err = schema.Migrate(migrationCtx, db)
+		_ = db.Close()
+		cancel()
+		if err != nil {
+			log.Printf("database migration failed (%T)", err)
+			return errors.New("could not apply hosted workspace migrations")
+		}
+		options.Auth, err = auth.New(pool)
+		if err != nil {
+			return err
+		}
+		options.Workspaces = workspace.Service{Pool: pool}
+		options.Documents = document.Service{Pool: pool, Engine: client}
+		ready = func() bool {
+			check, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			return client.Ready() && database.Ready(check, pool)
+		}
+	}
 	server := &http.Server{
-		Addr: cfg.Address, Handler: httpapi.Router(client.Ready),
-		ReadHeaderTimeout: 3 * time.Second,
+		Addr: cfg.Address, Handler: httpapi.Router(ready, options),
+		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 20 * time.Second,
+		WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.ListenAndServe() }()
