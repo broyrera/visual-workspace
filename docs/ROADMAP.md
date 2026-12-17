@@ -11,11 +11,22 @@ Visual Workspace is a general-purpose, AI-editable visual thinking canvas. Devel
 | 3.5 | Phase 5.1-R — UI refinement & interaction design | Complete | Left vertical creation rail (`src/toolbar.tsx`), SVG visual primitive palette, contextual selection toolbar (`src/context-bar.tsx`), progressive right inspector with visual connection preset picker & pinning (`src/inspector.tsx`), dark design tokens (`src/tokens.css`), decoupled nav dock & safe-inset `fit()`, hidden default hierarchy pills, explicit `reverseConnection` contract, multi-label collision resolution, and marker/label culling bounds |
 | 4 | Phase 5.2 — Visual composition engine | Complete | Unified line/connector endpoints (`Board` v4), first-class groups & nested containers, effective locks/visibility, band-scoped layer ordering (`LayersPanel`), alignment/distribution/size matching, multi-algorithm layout (`layered`, `grid`, `linear`, `hierarchy`), bounded visual quality diagnostics |
 | 4.5 | Phase 5.2-R — Content-aware nodes & density | Complete | Visible Markdown `body`, `category`, `sizing` (`auto`/`fixed-width`/`manual`), `presentation` (`compact`/`standard`/`expanded`), typography controls, deterministic `src/text-layout.ts` with shape-aware bounds, resizable mindmap cards, readability-aware semantic zoom, mixed-density examples |
-| 5 | Phase 7.3 — MCP and live canvas interaction | Next | Companion MCP server, authenticated local WebSocket bridge, paired browser sessions, permissions |
-| 6 | Phase 7.4 — Visual reasoning agent skill | Planned | `visual-workspace` agent skill, representation selection & composition guides, validated examples |
+| 5 | Phase 7.3 — MCP and live canvas interaction | Local MVP complete | Stdio companion, authenticated WebSocket pairing, local revision and confirmation guards. Remote MCP follows hosted workspace authentication and persistence. |
+| 6 | Phase 7.4 — Visual reasoning agent skill | MVP complete | `visual-workspace` agent skill, representation selection & composition guides, validated examples |
 | 7 | Phase 7.5 — Visual inspection and feedback | Planned | Scoped SVG/PNG render inspection (`get_canvas_render`) and bounded visual feedback loop |
-| 8 | Phase 6 — Workspace management | Planned | Multiple boards, search, organization, board-level permissions, backup/restore |
+| 8 | Phase 6 — Workspace management | Planned | Multiple boards, search, organization, backup/restore, and the staged Go backend for hosted workspaces and permissions |
 | 9 | Phase 8 — Personal release | Planned | PWA packaging, offline shell, companion server distribution, accessibility & cross-browser release checks |
+
+## Hosted workspace rollout
+
+Keep Phase 7.5 on the current Live Canvas MVP. Phase 6 introduces hosted workspaces incrementally under the [backend architecture decision](ARCHITECTURE.md#backend-decision-for-hosted-workspaces). Each milestone keeps the local editor and stdio companion usable on their current path.
+
+1. **Extract the shared engine.** Package the TypeScript domain, command, validation and transaction logic. Keep browser state, rendering and persistence in the editor. Gate the move on browser/Node fixture parity and the existing editor, IndexedDB and Live Canvas tests.
+2. **Prove the worker contract.** Build the supervised Node.js adapter with a versioned request/reply protocol. Exercise schema mismatches, timeouts, worker exit and restart, malformed replies, and large-board latency. Validate commands, patch/import compilation, no-ops and destructive diffs against existing fixtures.
+3. **Ship hosted persistence and access control.** Add the Go modular monolith with Chi, pgx, sqlc and Goose. Implement authenticated workspaces and board permissions, PostgreSQL snapshots and revisions, transactional recovery and idempotent writes through the worker. Introduce explicit local-board import and the IndexedDB hosted cache. Require PostgreSQL integration coverage for competing writers, permission revocation during validation, repeated requests, and failed commit or backup. Verify local boards and drafts survive failed imports and conflicts.
+4. **Add hosted collaboration sessions.** Add authenticated WebSocket subscriptions, revision notifications and reconnect/resync. Test two browser clients editing from the same revision, optimistic rollback and draft recovery, missed notifications, and revoked access. Keep presence ephemeral and use the same PostgreSQL commit path for every edit.
+
+Remote MCP is a later Phase 7.3 follow-up that depends on the hosted access-control and mutation path. Add it as a Go adapter after that path is verified. Cover scoped agent access, preview and apply, stale revisions, destructive confirmations, and disconnects without changing the local stdio workflow.
 
 ## Phase 7.4 Visual Reasoning Principles (Recorded in Phase 5.2-R)
 
