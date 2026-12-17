@@ -606,14 +606,28 @@ export function resolveEntitySize(entity: VisualEntity, measured?: Size): Size {
     if (semanticType === 'erd-table') {
       return { width: size.width, height: TABLE_HEADER_HEIGHT + (Array.isArray(data.columns) ? data.columns.length : 0) * TABLE_ROW_HEIGHT }
     }
-    const compact = presentation === 'compact'
-    const text = [data.title, data.description, data.content, data.source, data.action, data.benefit]
-      .filter(value => typeof value === 'string').join('\n')
+    if (presentation === 'compact') return { width: size.width, height: 106 }
     const wrapWidth = Math.max(12, Math.floor((size.width - 24) / 7))
-    const lines = text.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / wrapWidth)), 0)
-    const criteria = Array.isArray(data.acceptanceCriteria) ? data.acceptanceCriteria.length : Array.isArray(data.checklist) ? data.checklist.length : 0
-    const maxHeight = presentation === 'expanded' ? 500 : 300
-    return { width: size.width, height: compact ? 100 : Math.min(maxHeight, Math.max(104, 72 + lines * 17 + criteria * 24)) }
+    const lines = (value: unknown) => typeof value === 'string' && value.length
+      ? value.slice(0, 12_000).split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / wrapWidth)), 0)
+      : 0
+    let height = 64 + lines(data.description) * 17
+    if (semanticType === 'user-story' && (data.persona || data.action || data.benefit)) {
+      height += lines(`As a ${data.persona}, I want ${data.action}, so that ${data.benefit}.`) * 17 + 10
+    }
+    const criteria = Array.isArray(data.acceptanceCriteria) ? data.acceptanceCriteria : Array.isArray(data.checklist) ? data.checklist : []
+    for (const item of criteria as Array<{ content: string }>) height += Math.max(20, lines(item.content) * 17)
+    if (data.status || data.priority) height += 26
+    if (semanticType === 'epic') height += 34
+    if (semanticType === 'document') height += lines(data.content) * 18 + 12
+    if (semanticType === 'code') height += lines(data.source) * 18 + 12
+    if (semanticType === 'custom' && data.values && typeof data.values === 'object') {
+      for (const value of Object.values(data.values)) {
+        height += 22 + Math.max(1, lines(typeof value === 'string' ? value : JSON.stringify(value))) * 17
+      }
+    }
+    const maxHeight = presentation === 'expanded' ? 500 : 320
+    return { width: size.width, height: Math.min(maxHeight, Math.max(104, height)) }
   }
   if (entity.kind === 'mindmap') {
     if (entity.sizing?.mode === 'manual' && entity.size) return entity.size

@@ -13,6 +13,7 @@ Visual Workspace is a general-purpose, AI-editable visual thinking canvas. Devel
 | 4.5 | Phase 5.2-R — Content-aware nodes & density | Complete | Visible Markdown `body`, `category`, `sizing` (`auto`/`fixed-width`/`manual`), `presentation` (`compact`/`standard`/`expanded`), typography controls, deterministic `src/text-layout.ts` with shape-aware bounds, resizable mindmap cards, readability-aware semantic zoom, mixed-density examples |
 | 5 | Phase 7.3 — MCP and live canvas interaction | Local MVP complete | Stdio companion, authenticated WebSocket pairing, local revision and confirmation guards. Remote MCP follows hosted workspace authentication and persistence. |
 | 6 | Phase 7.4 — Visual reasoning agent skill | MVP complete | `visual-workspace` agent skill, representation selection & composition guides, validated examples |
+| 6.5 | [Phase 5.3 — Structured semantic nodes](PHASE-5.3.md) | Implemented | Product and technical objects, Markdown documents, ERD column ports and cardinalities, reusable custom templates, and Live Canvas schemas |
 | 7 | Phase 7.5 — Visual inspection and feedback | Planned | Scoped SVG/PNG render inspection (`get_canvas_render`) and bounded visual feedback loop |
 | 8 | Phase 6 — Workspace management | Planned | Multiple boards, search, organization, backup/restore, and the staged Go backend for hosted workspaces and permissions |
 | 9 | Phase 8 — Personal release | Planned | PWA packaging, offline shell, companion server distribution, accessibility & cross-browser release checks |

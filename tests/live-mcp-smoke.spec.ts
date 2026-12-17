@@ -156,6 +156,54 @@ test('Phase 7.3-7.4 Live Canvas MCP end-to-end smoke test', async ({ page }) => 
     await expect(page.locator('.save[role="status"]')).toContainText('Saved locally', { timeout: 5_000 })
     await page.reload()
     await expect(page.getByText('Updated live by incremental MCP patch.')).toBeVisible({ timeout: 10_000 })
+
+    const capabilities = parseToolJson(await mcp.callTool({ name: 'get_canvas_capabilities', arguments: { includeSchemas: true } }))
+    expect(capabilities.semanticTypes).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'user-story', dataSchema: expect.any(Object) })]))
+    const snapshot = parseToolJson(await mcp.callTool({ name: 'get_canvas_state', arguments: {} }))
+    const created = parseToolJson(await mcp.callTool({
+      name: 'apply_canvas_patch',
+      arguments: {
+        expectedRevision: snapshot.editorRevision,
+        patch: {
+          format: 'visual-workspace-patch', version: 2, documentId: snapshot.documentId,
+          baseFingerprint: snapshot.contentFingerprint,
+          operations: [{
+            op: 'entity.create',
+            entity: {
+              id: 'mcp-story', kind: 'semantic', semanticType: 'user-story', schemaVersion: 1,
+              position: { x: 80, y: 260 }, size: { width: 310, height: 140 },
+              data: {
+                title: 'View policy status', persona: 'caregiver', action: 'see delivery status', benefit: 'know the policy is active',
+                acceptanceCriteria: [{ id: 'status-visible', content: 'Show the policy revision', completed: false }],
+              },
+            },
+          }],
+        },
+      },
+    }))
+    expect(created.editorRevision).not.toBe(snapshot.editorRevision)
+    await expect(page.getByTestId('rf__node-mcp-story').getByText('View policy status')).toBeVisible()
+    const updated = parseToolJson(await mcp.callTool({
+      name: 'apply_canvas_patch',
+      arguments: {
+        expectedRevision: created.editorRevision,
+        patch: {
+          format: 'visual-workspace-patch', version: 2, documentId: snapshot.documentId,
+          baseFingerprint: created.contentFingerprint,
+          operations: [{ op: 'entity.update', id: 'mcp-story', changes: {
+            kind: 'semantic', data: { acceptanceCriteria: [{ id: 'status-visible', content: 'Show the policy revision', completed: true }] },
+          } }],
+        },
+      },
+    }))
+    expect(updated.editorRevision).not.toBe(created.editorRevision)
+    const read = parseToolJson(await mcp.callTool({ name: 'get_canvas_context', arguments: { scope: 'board' } }))
+    expect(read.context).toMatchObject({ entities: expect.arrayContaining([expect.objectContaining({
+      id: 'mcp-story', data: expect.objectContaining({
+        acceptanceCriteria: [{ id: 'status-visible', content: 'Show the policy revision', completed: true }],
+      }),
+    })]) })
+
   } finally {
     await mcp.close()
   }

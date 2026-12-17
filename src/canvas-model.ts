@@ -770,6 +770,7 @@ export function createCanvasProjection() {
       routes,
       boxes: liveBoxes,
       connectableBoxes: plan.boxes,
+      foreignKeyPorts: index.foreignKeyPorts,
       findSnapTarget,
     }
   }

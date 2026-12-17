@@ -51,6 +51,10 @@ Do **not** force every topic into a mind map. Compose existing primitives to mat
 | Brainstorming or open exploration | Mixed sticky notes (`kind: "sticky"`), text callouts, and freeform clusters |
 | Complex technical explanation | Mixed composition: containers + detailed explanatory cards + compact labels |
 
+## Structured Objects
+
+Use semantic definitions for information users and agents need to edit field by field. The supported objects include product work, documents, code, API endpoints, database tables, and reusable custom templates. Read the live schemas through `get_canvas_capabilities` before authoring them. See [Structured semantic nodes](references/semantic-nodes.md) for patch and ERD conventions.
+
 ## Information Density Rules
 
 A node represents a **coherent idea**, not necessarily a single keyword.

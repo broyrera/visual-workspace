@@ -13,6 +13,7 @@ import {
   type CustomTemplate,
   type SemanticData,
   type SemanticFieldType,
+  type SemanticType,
 } from './semantic/registry'
 
 const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -43,6 +44,18 @@ function RenderMarkdown({ source }: { source: string }) {
   return !!source && <div className="semantic-markdown" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
+type PreviewProps = { data: SemanticData; limit: number; compact: boolean }
+
+const semanticPreviewRenderers: Partial<Record<SemanticType, React.ComponentType<PreviewProps>>> = {
+  'user-story': ({ data, compact }) => !compact && (data.persona || data.action || data.benefit)
+    ? <p>As a {asText(data.persona)}, I want {asText(data.action)}, so that {asText(data.benefit)}.</p>
+    : null,
+  document: ({ data, limit }) => <RenderMarkdown source={asText(data.content).slice(0, limit)} />,
+  code: ({ data, limit, compact }) => compact ? null : <pre aria-label={asText(data.language)}>
+    <CodeContent source={asText(data.source).slice(0, limit)} language={asText(data.language)} />
+  </pre>,
+}
+
 export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview }: {
   entity: SemanticEntity; overview?: boolean; edit?: () => void; progress?: { done: number; total: number }; foreignKeyPorts?: ReadonlySet<string>
 }) {
@@ -50,8 +63,9 @@ export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview
   const definition = semanticDefinition(semanticType)
   const template = semanticType === 'custom' ? customTemplateSchema.parse(data.template) : undefined
   const title = getEntityText(entity)
-  const compact = presentation === 'compact' || overview
+  const compact = presentation === 'compact' || Boolean(overview)
   const previewLimit = overview ? 0 : compact ? 180 : presentation === 'expanded' ? 12_000 : 4_000
+  const Preview = semanticPreviewRenderers[semanticType]
   const table = semanticType === 'erd-table' ? erdTableDataSchema.parse(data) : undefined
   const Icon = table ? Database : semanticType === 'code' ? Braces : semanticType === 'document' ? FileText : SquareStack
   const items = semanticType === 'task' ? asChecklist(data.checklist) : semanticType === 'user-story' ? asChecklist(data.acceptanceCriteria) : []
@@ -78,12 +92,8 @@ export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview
         </div>
       ) : (
         <div className="semantic-card-content">
-          {semanticType === 'user-story' && !compact && (data.persona || data.action || data.benefit)
-            ? <p>As a {asText(data.persona)}, I want {asText(data.action)}, so that {asText(data.benefit)}.</p>
-            : null}
           <RenderMarkdown source={asText(data.description).slice(0, previewLimit)} />
-          {semanticType === 'document' && <RenderMarkdown source={asText(data.content).slice(0, previewLimit)} />}
-          {semanticType === 'code' && !compact && <pre aria-label={asText(data.language)}><CodeContent source={asText(data.source).slice(0, previewLimit)} language={asText(data.language)} /></pre>}
+          {Preview && <Preview data={data} limit={previewLimit} compact={compact} />}
           {!compact && items.length > 0 && (
             <ul className="semantic-checklist-preview">
               {items.map(item => <li key={item.id}><span aria-label={item.completed ? 'Complete' : 'Incomplete'}>{item.completed ? '✓' : '○'}</span> {item.content}</li>)}
@@ -317,10 +327,18 @@ function CustomEditor({ entity, edit, references }: { entity: SemanticEntity; ed
   )
 }
 
+const semanticInspectorExtensions = {
+  'erd-table': ColumnEditor,
+  custom: CustomEditor,
+}
+
 export function SemanticInspector({ entity, update, references = [], foreignKeyPorts = [] }: {
   entity: SemanticEntity; update: (changes: EntityPatch) => boolean; references?: References; foreignKeyPorts?: string[]
 }) {
   const definition = semanticDefinition(entity.semanticType)
+  const Extension = entity.semanticType === 'erd-table' || entity.semanticType === 'custom'
+    ? semanticInspectorExtensions[entity.semanticType]
+    : undefined
   const edit: Edit = data => update({ kind: 'semantic', data })
   const field = (key: string, value: unknown) => edit({ [key]: value })
   return (
@@ -329,6 +347,12 @@ export function SemanticInspector({ entity, update, references = [], foreignKeyP
         onChange={event => update({ kind: 'semantic', presentation: event.target.value as 'compact' | 'standard' | 'expanded' })}>
         <option value="compact">Compact</option><option value="standard">Standard</option><option value="expanded">Expanded</option>
       </select></label>
+      <label>Sizing<select value={entity.sizing?.mode ?? 'auto'}
+        onChange={event => update({ kind: 'semantic', sizing: { mode: event.target.value as 'auto' | 'fixed-width' | 'manual' } })}>
+        <option value="auto">Auto</option><option value="fixed-width">Fixed width</option><option value="manual">Manual</option>
+      </select></label>
+      <DraftField key={entity.color} label="Accent color" value={entity.color} type="text"
+        save={value => update({ kind: 'semantic', color: asText(value) || null })} />
       {definition.fields.map(([key, label, type]) => {
         const value = entity.data[key]
         const save = (next: unknown) => next === null
@@ -350,8 +374,7 @@ export function SemanticInspector({ entity, update, references = [], foreignKeyP
         }
         return <DraftField key={`${key}:${JSON.stringify(value)}`} type={type} label={label} value={value} save={save} />
       })}
-      {entity.semanticType === 'erd-table' && <ColumnEditor entity={entity} edit={edit} foreignKeyPorts={foreignKeyPorts} />}
-      {entity.semanticType === 'custom' && <CustomEditor entity={entity} edit={edit} references={references} />}
+      {Extension && <Extension entity={entity} edit={edit} foreignKeyPorts={foreignKeyPorts} references={references} />}
     </div>
   )
 }

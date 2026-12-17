@@ -833,6 +833,19 @@ function BoardView({ initial }: { initial: Initial }) {
         }
       : undefined
     const entity = createSemanticEntity(type, id, position, data)
+    const bounds = { ...position, ...entity.size }
+    for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+      const candidate = { ...bounds, y: position.y + offset * (entity.size.height + 36) }
+      if (!scene.nodes.some(node => {
+        const x = node.position.x
+        const y = node.position.y
+        return candidate.x < x + (node.width ?? 0) + 16 && candidate.x + candidate.width + 16 > x &&
+          candidate.y < y + (node.height ?? 0) + 16 && candidate.y + candidate.height + 16 > y
+      })) {
+        entity.position = { x: candidate.x, y: candidate.y }
+        break
+      }
+    }
     if (dispatchCommand({ type: 'createEntity', entity }).ok) {
       set({ selected: [id], focus: null, tool: 'select', inspector: true })
     }
@@ -1455,6 +1468,11 @@ function BoardView({ initial }: { initial: Initial }) {
         { label: 'Focus neighbors', dividerBefore: true, shortcut: 'focus' as const, run: () => focusNode(id) },
         { label: 'Fit selection', run: fitSelection },
         { label: 'Auto layout subtree', shortcut: 'layout' as const, run: () => openLayout('subtree', [id]) },
+      ] : entity?.kind === 'semantic' ? [
+        { label: 'Edit object', shortcut: 'rename' as const, run: () => handlers.editSemantic(id) },
+        { label: 'Inspect properties', shortcut: 'inspect' as const, run: () => set({ selected: [id], focus: null, inspector: true }) },
+        { label: 'Focus neighbors', shortcut: 'focus' as const, run: () => focusNode(id) },
+        { label: 'Fit selection', run: fitSelection },
       ] : entity && entity.kind !== 'freehand' ? [
         { label: 'Inspect properties', shortcut: 'inspect' as const, run: () => set({ selected: [id], focus: null, inspector: true }) },
         { label: 'Edit text', shortcut: 'rename' as const, run: () => setDialog({ kind: 'name', id }) },
@@ -1474,7 +1492,7 @@ function BoardView({ initial }: { initial: Initial }) {
   }
 
   function shortcut(action: Shortcut) {
-    if (dialog) return false
+    if (dialog || semanticDialogId) return false
     switch (action) {
       case 'select': case 'pan': case 'connect': case 'draw':
       case 'shape': case 'text': case 'sticky': case 'line': case 'container':
@@ -1505,7 +1523,11 @@ function BoardView({ initial }: { initial: Initial }) {
       case 'child': case 'sibling':
         if (!singleMindmap) return false
         newNode(undefined, singleMindmap.id, action === 'sibling'); return true
-      case 'rename': if (!singleTextEditable) return false; setDialog({ kind: 'name', id: singleTextEditable.id }); return true
+      case 'rename':
+        if (singleEntity?.kind === 'semantic') { handlers.editSemantic(singleEntity.id); return true }
+        if (!singleTextEditable) return false
+        setDialog({ kind: 'name', id: singleTextEditable.id })
+        return true
       case 'delete': if (active || selected.length) { requestDelete(active ? [active.id] : selected); return true }; return false
       case 'duplicate': if (!selected.length) return false; duplicate(selected, !!singleMindmap); return true
       case 'copy': if (!selected.length) return false; clipboard.current = fragment(board, selected); return true
@@ -1611,6 +1633,10 @@ function BoardView({ initial }: { initial: Initial }) {
           clear()
         }}
         onNodeDoubleClick={(_event, node) => {
+          if (!pan && graph.entities.get(node.id)?.kind === 'semantic' && tool === 'select') {
+            handlers.editSemantic(node.id)
+            return
+          }
           section.current?.focus()
           if (pan || tool !== 'select') return
           const entity = graph.entities.get(node.id)
@@ -1781,6 +1807,7 @@ function BoardView({ initial }: { initial: Initial }) {
           dispatchCommand({ type: 'reverseConnection', id, ...(representationOnly ? { representationOnly: true } : {}) })
         }}
         onStartConnect={id => {
+          connectSourcePort.current = undefined
           set({ tool: 'connect', source: id, selected: [], focus: null, inspector: false })
         }}
         onFocusEntity={id => focusNode(id)}
@@ -1878,12 +1905,7 @@ function BoardView({ initial }: { initial: Initial }) {
           semanticUpdate={changes => semanticUpdate(activePrimitive.id, changes)}
           semanticLocked={activePrimitive.kind === 'semantic' && isEffectiveLocked(activePrimitive.id, graph.entities)}
           semanticForeignKeyPorts={activePrimitive.kind === 'semantic' && activePrimitive.semanticType === 'erd-table'
-            ? board.connections.flatMap(link => {
-              if (link.semantics.databaseKind !== 'foreign-key') return []
-              const reverse = link.semantics.direction === 'reverse'
-              const anchor = reverse ? link.targetAnchor : link.sourceAnchor
-              return (reverse ? link.target : link.source) === activePrimitive.id && anchor?.mode === 'port' ? [anchor.portId] : []
-            }) : undefined}
+            ? [...(model.foreignKeyPorts.get(activePrimitive.id) ?? [])] : undefined}
           semanticReferences={activePrimitive.kind === 'semantic' ? semanticReferences(activePrimitive.id) : undefined}
           update={changes => editEntity(activePrimitive.id, changes)}
           text={(changes, finish) => editEntityText(activePrimitive.id, changes, finish)}

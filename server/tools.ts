@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { semanticCapabilities } from '../src/semantic/registry.ts'
 import { BridgeRequestError, type CanvasBridge } from './canvas-bridge.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -308,6 +309,7 @@ export function registerVisualWorkspaceTools(server: McpServer, bridge: CanvasBr
           : {
               connected: false,
               documentSchemaVersion: 4,
+              semanticTypes: semanticCapabilities(),
               exchangeFormats: {
                 fullDocument: { format: 'visual-workspace-document', versions: [1, 2, 3, 4] },
                 compactExchange: { format: 'visual-workspace-compact', versions: [1, 2, 3] },

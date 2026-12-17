@@ -1,0 +1,499 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "Family Device Management",
+  "entities": [
+    {
+      "id": "remote-controls",
+      "kind": "semantic",
+      "semanticType": "epic",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Family Device Management",
+        "description": "Give caregivers a clear, reversible way to manage device activity from a family workspace.",
+        "objective": "Apply a device policy consistently and make its state visible.",
+        "scope": [
+          "App blocking",
+          "Daily screen time"
+        ],
+        "successCriteria": [
+          "Caregivers can verify policy delivery"
+        ],
+        "status": "In progress",
+        "priority": "High"
+      },
+      "position": {
+        "x": 40,
+        "y": 285
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "app-controls",
+      "kind": "semantic",
+      "semanticType": "feature",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Remote controls",
+        "description": "Configure and monitor a child device policy.",
+        "expectedValue": "Parents can adapt rules while away from the device.",
+        "scope": [
+          "App restrictions",
+          "Daily limits"
+        ],
+        "status": "In progress"
+      },
+      "position": {
+        "x": 430,
+        "y": 105
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "block-app",
+      "kind": "semantic",
+      "semanticType": "user-story",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Block an app remotely",
+        "persona": "caregiver",
+        "action": "block a selected app from my dashboard",
+        "benefit": "the rule takes effect even when I am away",
+        "acceptanceCriteria": [
+          {
+            "id": "criteria-app",
+            "content": "Choose an app installed on the device.",
+            "completed": true
+          },
+          {
+            "id": "criteria-sync",
+            "content": "See when the device applies the rule.",
+            "completed": true
+          }
+        ],
+        "status": "Done",
+        "storyPoints": 3
+      },
+      "position": {
+        "x": 825,
+        "y": 25
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "limits",
+      "kind": "semantic",
+      "semanticType": "user-story",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Set a daily screen-time limit",
+        "persona": "caregiver",
+        "action": "set a limit for a school day",
+        "benefit": "the device follows the family routine",
+        "acceptanceCriteria": [
+          {
+            "id": "criteria-limit",
+            "content": "Enter a limit in minutes.",
+            "completed": true
+          },
+          {
+            "id": "criteria-zone",
+            "content": "Apply the limit in the device time zone.",
+            "completed": false
+          }
+        ],
+        "status": "In progress",
+        "storyPoints": 5
+      },
+      "position": {
+        "x": 825,
+        "y": 360
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "policy-doc",
+      "kind": "semantic",
+      "semanticType": "document",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Policy delivery contract",
+        "description": "Technical specification for policy changes and acknowledgements.",
+        "content": "## Overview\nEach authorized update creates a new policy revision. The device reports which revision it has applied.\n\n### Delivery states\n\n| State | Meaning |\n| --- | --- |\n| Pending | Request saved |\n| Applied | Device acknowledged the revision |\n\n> A device may be offline when a policy changes.\n\n- [x] Preserve the prior revision.\n- [ ] Show the last acknowledgement on the dashboard.\n\n```json\n{\"revision\":12,\"state\":\"pending\"}\n```",
+        "references": [
+          "policy-endpoint",
+          "policies",
+          "members"
+        ]
+      },
+      "position": {
+        "x": 1240,
+        "y": 160
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "policy-endpoint",
+      "kind": "semantic",
+      "semanticType": "api-endpoint",
+      "schemaVersion": 1,
+      "data": {
+        "method": "PUT",
+        "path": "/families/{familyId}/policies/{policyId}",
+        "description": "Replace a policy and return its new delivery revision.",
+        "authentication": "Authenticated family caregiver",
+        "pathParameters": [
+          {
+            "name": "familyId",
+            "type": "uuid",
+            "required": true
+          },
+          {
+            "name": "policyId",
+            "type": "uuid",
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "blockedApps": [
+            "example.reader"
+          ],
+          "dailyMinutes": 45
+        },
+        "responses": [
+          {
+            "status": "200",
+            "description": "Policy saved and pending delivery",
+            "example": {
+              "revision": 12,
+              "state": "pending"
+            }
+          },
+          {
+            "status": "409",
+            "description": "Revision conflict"
+          }
+        ]
+      },
+      "position": {
+        "x": 1660,
+        "y": 60
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "delivery-code",
+      "kind": "semantic",
+      "semanticType": "code",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Revision acknowledgement",
+        "language": "typescript",
+        "description": "Match the acknowledgement to the current revision.",
+        "source": "export function isApplied(revision: number, acknowledgedRevision: number) {\n  return acknowledgedRevision === revision\n}"
+      },
+      "position": {
+        "x": 1660,
+        "y": 380
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "members",
+      "kind": "semantic",
+      "semanticType": "erd-table",
+      "schemaVersion": 1,
+      "data": {
+        "name": "family_members",
+        "schema": "public",
+        "description": "Caregivers who can change rules.",
+        "columns": [
+          {
+            "id": "id",
+            "name": "id",
+            "dataType": "uuid",
+            "nullable": false,
+            "primaryKey": true
+          },
+          {
+            "id": "family_id",
+            "name": "family_id",
+            "dataType": "uuid",
+            "nullable": false
+          },
+          {
+            "id": "role",
+            "name": "role",
+            "dataType": "text",
+            "nullable": false
+          }
+        ]
+      },
+      "position": {
+        "x": 2100,
+        "y": 42
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "policies",
+      "kind": "semantic",
+      "semanticType": "erd-table",
+      "schemaVersion": 1,
+      "data": {
+        "name": "device_policies",
+        "schema": "public",
+        "description": "The rules and revision applied to a device.",
+        "columns": [
+          {
+            "id": "id",
+            "name": "id",
+            "dataType": "uuid",
+            "nullable": false,
+            "primaryKey": true
+          },
+          {
+            "id": "updated_by",
+            "name": "updated_by",
+            "dataType": "uuid",
+            "nullable": false
+          },
+          {
+            "id": "revision",
+            "name": "revision",
+            "dataType": "bigint",
+            "nullable": false
+          },
+          {
+            "id": "blocked_apps",
+            "name": "blocked_apps",
+            "dataType": "jsonb",
+            "nullable": false,
+            "defaultValue": "'[]'::jsonb"
+          }
+        ],
+        "indexes": [
+          {
+            "id": "policy-author-index",
+            "name": "device_policies_updated_by_idx",
+            "columnIds": [
+              "updated_by"
+            ]
+          }
+        ]
+      },
+      "position": {
+        "x": 2100,
+        "y": 390
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "test-delivery",
+      "kind": "semantic",
+      "semanticType": "task",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Exercise offline delivery",
+        "description": "Reconnect a test device after changing an app rule.",
+        "checklist": [
+          {
+            "id": "test-offline",
+            "content": "Save a new revision while the device is offline.",
+            "completed": true
+          },
+          {
+            "id": "test-report",
+            "content": "Verify the device acknowledges after reconnect.",
+            "completed": false
+          }
+        ],
+        "priority": "High",
+        "estimate": "1 hour"
+      },
+      "position": {
+        "x": 1240,
+        "y": 535
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    }
+  ],
+  "relations": [
+    {
+      "id": "epic-feature",
+      "source": "remote-controls",
+      "target": "app-controls",
+      "title": "Includes",
+      "semantics": {
+        "type": "contains",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "feature-block",
+      "source": "app-controls",
+      "target": "block-app",
+      "title": "Includes",
+      "semantics": {
+        "type": "contains",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "feature-limit",
+      "source": "app-controls",
+      "target": "limits",
+      "title": "Includes",
+      "semantics": {
+        "type": "contains",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "block-spec",
+      "source": "block-app",
+      "target": "policy-doc",
+      "title": "Specified in",
+      "semantics": {
+        "type": "documents",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "limit-spec",
+      "source": "limits",
+      "target": "policy-doc",
+      "title": "Specified in",
+      "semantics": {
+        "type": "documents",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "contract-endpoint",
+      "source": "policy-doc",
+      "target": "policy-endpoint",
+      "title": "Implemented by",
+      "semantics": {
+        "type": "implements",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "endpoint-policy",
+      "source": "policy-endpoint",
+      "target": "policies",
+      "title": "Persists policy",
+      "semantics": {
+        "type": "writes",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "contract-code",
+      "source": "policy-doc",
+      "target": "delivery-code",
+      "title": "Revision check",
+      "semantics": {
+        "type": "references",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "contract-task",
+      "source": "policy-doc",
+      "target": "test-delivery",
+      "title": "Verified by",
+      "semantics": {
+        "type": "satisfies",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "fk-policy-author",
+      "source": "policies",
+      "target": "members",
+      "title": "Changed by",
+      "semantics": {
+        "type": "foreign_key",
+        "direction": "forward",
+        "databaseKind": "foreign-key",
+        "cardinality": {
+          "source": "zero-or-many",
+          "target": "one"
+        }
+      },
+      "sourceAnchor": {
+        "mode": "port",
+        "portId": "updated_by"
+      },
+      "targetAnchor": {
+        "mode": "port",
+        "portId": "id"
+      },
+      "style": {
+        "routing": "elbow"
+      }
+    }
+  ]
+}

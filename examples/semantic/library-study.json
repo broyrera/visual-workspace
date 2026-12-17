@@ -1,0 +1,210 @@
+{
+  "format": "visual-workspace",
+  "version": 3,
+  "title": "Library Study",
+  "entities": [
+    {
+      "id": "quiet-zone",
+      "kind": "semantic",
+      "semanticType": "custom",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Quiet seating helps late arrivals",
+        "template": {
+          "id": "research-hypothesis",
+          "version": 1,
+          "name": "Research hypothesis",
+          "category": "Research",
+          "appearance": {
+            "layout": "card",
+            "accentColor": "#b69adf"
+          },
+          "fields": [
+            {
+              "id": "claim",
+              "label": "Claim",
+              "type": "markdown"
+            },
+            {
+              "id": "confidence",
+              "label": "Confidence",
+              "type": "select",
+              "options": [
+                "Low",
+                "Medium",
+                "High"
+              ]
+            },
+            {
+              "id": "reading",
+              "label": "Related evidence",
+              "type": "entity-reference"
+            }
+          ]
+        },
+        "values": {
+          "claim": "Students arriving after 5 pm finish more reading when they can find a **quiet seat** within five minutes.",
+          "confidence": "Medium",
+          "reading": "pilot-observation"
+        }
+      },
+      "position": {
+        "x": 50,
+        "y": 155
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "pilot-observation",
+      "kind": "semantic",
+      "semanticType": "custom",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Observation from the evening pilot",
+        "template": {
+          "id": "research-evidence",
+          "version": 1,
+          "name": "Research evidence",
+          "category": "Research",
+          "appearance": {
+            "layout": "table",
+            "accentColor": "#8fc9b0"
+          },
+          "fields": [
+            {
+              "id": "summary",
+              "label": "Observation",
+              "type": "markdown"
+            },
+            {
+              "id": "participants",
+              "label": "Participants",
+              "type": "number"
+            },
+            {
+              "id": "collection",
+              "label": "Collection date",
+              "type": "date"
+            },
+            {
+              "id": "replicable",
+              "label": "Can replicate",
+              "type": "boolean"
+            }
+          ]
+        },
+        "values": {
+          "summary": "The east balcony had open seats, but students rarely discovered it before walking through the active group area.",
+          "participants": 14,
+          "collection": "2026-11-12",
+          "replicable": true
+        }
+      },
+      "position": {
+        "x": 485,
+        "y": 42
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    },
+    {
+      "id": "signage-experiment",
+      "kind": "semantic",
+      "semanticType": "custom",
+      "schemaVersion": 1,
+      "data": {
+        "title": "Test wayfinding at the entrance",
+        "template": {
+          "id": "research-experiment",
+          "version": 1,
+          "name": "Experiment",
+          "category": "Research",
+          "appearance": {
+            "layout": "document",
+            "accentColor": "#8cbbe3"
+          },
+          "fields": [
+            {
+              "id": "method",
+              "label": "Method",
+              "type": "markdown"
+            },
+            {
+              "id": "steps",
+              "label": "Steps",
+              "type": "checklist"
+            },
+            {
+              "id": "measures",
+              "label": "Measures",
+              "type": "list"
+            }
+          ]
+        },
+        "values": {
+          "method": "Alternate nights with and without a sign pointing to the quiet balcony. Sample arrivals in the first hour.",
+          "steps": [
+            {
+              "id": "baseline",
+              "content": "Collect baseline counts",
+              "completed": true
+            },
+            {
+              "id": "measure",
+              "content": "Observe arrivals with signage",
+              "completed": false
+            }
+          ],
+          "measures": [
+            "Time to find a quiet seat",
+            "Pages read in 30 minutes"
+          ]
+        }
+      },
+      "position": {
+        "x": 485,
+        "y": 365
+      },
+      "size": {
+        "width": 316,
+        "height": 104
+      },
+      "sizing": {
+        "mode": "auto"
+      }
+    }
+  ],
+  "relations": [
+    {
+      "id": "supports-claim",
+      "source": "pilot-observation",
+      "target": "quiet-zone",
+      "title": "Supports",
+      "semantics": {
+        "type": "supports",
+        "direction": "forward"
+      }
+    },
+    {
+      "id": "test-claim",
+      "source": "signage-experiment",
+      "target": "quiet-zone",
+      "title": "Tests",
+      "semantics": {
+        "type": "satisfies",
+        "direction": "forward"
+      }
+    }
+  ]
+}
