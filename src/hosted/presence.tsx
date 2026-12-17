@@ -5,9 +5,9 @@ import type { createCollaboration, Peer } from './collaboration'
 type Collaboration = ReturnType<typeof createCollaboration>
 
 export function CollaborationStatus({ collaboration }: { collaboration: Collaboration }) {
-  const { status, shared } = useSyncExternalStore(collaboration.subscribe, collaboration.getSnapshot)
-  return <span className="collaboration-status" data-live={status === 'Live'} role="status">
-    {status}{shared && ' · Shared'}
+  const { status, shared, lastAgentName } = useSyncExternalStore(collaboration.subscribe, collaboration.getSnapshot)
+  return <span className="collaboration-status" data-live={status === 'Live'} role="status" title={lastAgentName ? `Last edit by AI agent ${lastAgentName}` : undefined}>
+    {status}{shared && ' · Shared'}{lastAgentName && ' · AI edit'}
   </span>
 }
 

@@ -113,8 +113,8 @@ export function createHostedEditor(
       synchronize()
       if (!blocked && !readOnly && pending.length) void flush()
     },
-    commit(revision, actorId, mutationId) {
-      if (actorId === accountId && pending.some(item => item.clientMutationId === mutationId)) return
+    commit(revision, actorId, mutationId, agentId) {
+      if (!agentId && actorId === accountId && pending.some(item => item.clientMutationId === mutationId)) return
       observeRevision(revision)
       synchronize()
     },

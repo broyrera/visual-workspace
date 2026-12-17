@@ -16,7 +16,7 @@ Go applies the embedded Goose migrations at launch using a PostgreSQL advisory l
 
 ### Vite development
 
-Use Node.js 24 and Go 1.24 or newer. The API reads environment variables from the process. Vite proxies `/api` to `http://127.0.0.1:8080` unless `VISUAL_WORKSPACE_PROXY_TARGET` is configured.
+Use Node.js 24 and Go 1.25 or newer on the current branch. The API reads environment variables from the process. Vite proxies `/api` to `http://127.0.0.1:8080` unless `VISUAL_WORKSPACE_PROXY_TARGET` is configured.
 
 ```sh
 cp -n .env.example .env
@@ -57,7 +57,7 @@ API responses use a `data` envelope on success and an `error` object with `code`
 
 The hosted editor submits operations and reconciles against acknowledgements. It keeps acknowledged snapshots and recoverable drafts in a separate IndexedDB database scoped by account, workspace, and document. A revision conflict pauses the queue. **Recover drafts** downloads a complete draft that can be imported as a separate document. An open editor can save a draft while offline and retry the same request on reconnect. Reopening the hosted application requires authentication. Hosted viewports are session-local.
 
-Hosted undo and hosted MCP are deferred. Invitations and live collaboration are documented in [Phase 6.4](PHASE-6.4.md). The local editor keeps its IndexedDB persistence, undo, and MCP connection.
+Hosted undo is deferred. See [Phase 7.6](PHASE-7.6.md) for hosted MCP. Invitations and live collaboration are documented in [Phase 6.4](PHASE-6.4.md). The local editor keeps its IndexedDB persistence, undo, and MCP connection.
 
 ## Acceptance checks
 

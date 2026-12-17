@@ -13,6 +13,7 @@ import { createHostedEditor, type HostedStatus } from './hosted/editor'
 import type { Draft } from './hosted/cache'
 import { CollaborationStatus, Collaborators, RemoteCursors } from './hosted/presence'
 import { ShareDialog } from './hosted/sharing'
+import { AgentIntegrations } from './hosted/agent-integrations'
 import { exportDocument } from './exchange'
 import { NotesDialog } from './notes'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointer } from 'react'
@@ -372,6 +373,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const [notice, setNotice] = useState('')
   const [showDrafts, setShowDrafts] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const [integrations, setIntegrations] = useState(false)
   const [hostedMessage, setHostedMessage] = useState('')
   const [saveStatus, setSaveStatus] = useState<string>(() => hosted ?
     (hosted.doc.role === 'viewer' || hosted.doc.archivedAt ? 'Read only' : hosted.offline ? 'Offline · cached copy' : 'Saved to workspace') :
@@ -1639,7 +1641,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       </div>
       <div className="top-actions">
         {hostedEditor && <><CollaborationStatus collaboration={hostedEditor.collaboration} />
-          <button className="topbar-btn" type="button" onClick={() => setSharing(true)}>Share</button></>}
+          <button className="topbar-btn" type="button" onClick={() => setSharing(true)}>Share</button>
+          <button className="topbar-btn" type="button" onClick={() => setIntegrations(true)}>AI Integrations</button></>}
         <span className="save" role="status" title={hostedMessage || saveStatus}><i /><span>{saveStatus}</span></span>
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
@@ -2070,6 +2073,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       }}
       close={closeDialog}
     />}
+    {integrations && hosted && <AgentIntegrations workspaceId={hosted.doc.workspaceId} documentId={hosted.doc.id}
+      close={() => setIntegrations(false)} />}
     {sharing && hosted && <ShareDialog workspaceId={hosted.doc.workspaceId} accountId={hosted.accountId}
       close={() => setSharing(false)} />}
     {showDrafts && hosted && <Dialog title="Recover hosted drafts" close={() => setShowDrafts(false)}>

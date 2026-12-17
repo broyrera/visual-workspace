@@ -10,6 +10,7 @@ import {
 } from './api'
 import { cacheDocument, documentScope, getCachedDocument, getDocumentDrafts, getDrafts, type Draft } from './cache'
 import { AcceptInvite, ShareDialog } from './sharing'
+import { AgentIntegrations } from './agent-integrations'
 import './style.css'
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed.'
@@ -76,6 +77,7 @@ function Authentication({ onSignedIn, invitation }: { onSignedIn: (account: Acco
 }
 
 function AccountSettings({ account }: { account: Account }) {
+  const [integrations, setIntegrations] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function signOut() {
@@ -89,7 +91,11 @@ function AccountSettings({ account }: { account: Account }) {
     <a href="/hosted">← Workspaces</a><h1>Account settings</h1>
     <dl><dt>Display name</dt><dd>{account.displayName}</dd><dt>Email</dt><dd>{account.email}</dd></dl>
     {error && <p className="hosted-error" role="alert">{error}</p>}
-    <button type="button" disabled={busy} onClick={() => void signOut()}>Sign out</button>
+    <div className="hosted-actions">
+      <button type="button" onClick={() => setIntegrations(true)}>AI Integrations</button>
+      <button type="button" disabled={busy} onClick={() => void signOut()}>Sign out</button>
+    </div>
+    {integrations && <AgentIntegrations close={() => setIntegrations(false)} />}
   </section></main>
 }
 
@@ -139,6 +145,7 @@ type LibraryDialog = { kind: 'workspace'; workspace?: HostedWorkspace } |
 
 function Dashboard({ account }: { account: Account }) {
   const [sharing, setSharing] = useState(false)
+  const [integrations, setIntegrations] = useState(false)
   const [workspaces, setWorkspaces] = useState<HostedWorkspace[]>([])
   const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('workspace') ?? '')
   const [docs, setDocs] = useState<{ workspaceId: string; items: DocumentSummary[] }>()
@@ -261,6 +268,7 @@ function Dashboard({ account }: { account: Account }) {
         <div><h1>{current?.name ?? 'Workspaces'}</h1>{current?.shared && <span className="workspace-shared">Shared workspace</span>}{current?.description && <p>{current.description}</p>}</div>
         {current && <div className="hosted-actions">
           <button type="button" disabled={busy} onClick={() => setSharing(true)}>Share</button>
+          <button type="button" disabled={busy} onClick={() => setIntegrations(true)}>AI Integrations</button>
           {current.role === 'owner' && <>
           <button type="button" disabled={busy} onClick={() => openDialog({ kind: 'workspace', workspace: current })}>Edit workspace</button>
           {!current.personal && <button type="button" disabled={busy}
@@ -324,6 +332,7 @@ function Dashboard({ account }: { account: Account }) {
           </li>)}</ul>}
       </>}
     </section>
+    {integrations && current && <AgentIntegrations workspaceId={current.id} close={() => setIntegrations(false)} />}
     {sharing && current && <ShareDialog workspaceId={current.id} accountId={account.id}
       close={() => setSharing(false)} changed={() => refresh(value => value + 1)} />}
     {dialog && <Dialog close={() => { if (!busy) setDialog(undefined) }} title={

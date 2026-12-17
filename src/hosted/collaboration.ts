@@ -6,7 +6,7 @@ export type Peer = Presence & { connectionId: string; userId: string; displayNam
 type Access = { revision: string; role: Role; shared?: boolean; archived?: boolean }
 type ServerEvent = { documentId?: string } & (
   | ({ type: 'subscribed'; connectionId: string } & Access)
-  | { type: 'document.committed'; revision: string; actorId: string; mutationId: string }
+  | { type: 'document.committed'; revision: string; actorId: string; mutationId: string; agentId?: string; agentName?: string }
   | { type: 'presence.snapshot'; peers?: Peer[] }
   | { type: 'presence.updated'; peer: Peer }
   | { type: 'presence.removed'; connectionId: string }
@@ -15,11 +15,11 @@ type ServerEvent = { documentId?: string } & (
   | { type: 'pong' }
 )
 
-type Snapshot = { status: 'Connecting' | 'Live' | 'Reconnecting' | 'Access revoked'; shared: boolean; peers: Peer[] }
+type Snapshot = { status: 'Connecting' | 'Live' | 'Reconnecting' | 'Access revoked'; shared: boolean; peers: Peer[]; lastAgentName?: string }
 
 export function createCollaboration(documentId: string, callbacks: {
   access: (access: Access) => void
-  commit: (revision: string, actorId: string, mutationId: string) => void
+  commit: (revision: string, actorId: string, mutationId: string, agentId?: string) => void
   resync: (revision?: string) => void
   revoked: (code: string) => void
 }) {
@@ -74,7 +74,8 @@ export function createCollaboration(documentId: string, callbacks: {
           sendPresence()
           break
         case 'document.committed':
-          callbacks.commit(message.revision, message.actorId, message.mutationId)
+          update({ lastAgentName: message.agentName })
+          callbacks.commit(message.revision, message.actorId, message.mutationId, message.agentId)
           break
         case 'presence.snapshot':
           update({ peers: message.peers ?? [] })
