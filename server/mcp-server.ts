@@ -17,12 +17,14 @@ async function main() {
   const port = Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535
     ? parsedPort
     : DEFAULT_BRIDGE_PORT
+  const host = process.env.VISUAL_WORKSPACE_BRIDGE_HOST?.trim() || '127.0.0.1'
   const token = process.env.VISUAL_WORKSPACE_BRIDGE_TOKEN?.trim() || undefined
 
-  const bridge = new CanvasBridge({ port, token, serverVersion: '0.1.0' })
+  const bridge = new CanvasBridge({ host, port, token, serverVersion: '0.1.0' })
   const started = await bridge.start()
 
   const bridgeInfo = {
+    host,
     port: started.port,
     url: started.url,
     token: started.token,

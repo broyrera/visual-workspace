@@ -8,6 +8,7 @@ import { createEditor } from '../editor-state.ts'
 import { CanvasBridge, BridgeRequestError } from '../../server/canvas-bridge.ts'
 import {
   BRIDGE_PROTOCOL_VERSION,
+  isAllowedBridgeOrigin,
   isAllowedLocalOrigin,
   type ServerToClientMessage,
 } from './bridge-protocol.ts'
@@ -27,8 +28,14 @@ test('isAllowedLocalOrigin allows localhost origins and rejects external hosts',
   assert.equal(isAllowedLocalOrigin(undefined), true)
   assert.equal(isAllowedLocalOrigin('http://localhost:5173'), true)
   assert.equal(isAllowedLocalOrigin('http://127.0.0.1:4173'), true)
+  assert.equal(isAllowedLocalOrigin('http://192.168.20.167:5173'), false)
   assert.equal(isAllowedLocalOrigin('https://evil.example.com'), false)
   assert.equal(isAllowedLocalOrigin('http://localhost.evil.com'), false)
+
+  // Opt-in LAN mode allows RFC1918 private IPs but still rejects public hosts
+  assert.equal(isAllowedBridgeOrigin('http://192.168.20.167:5173', true), true)
+  assert.equal(isAllowedBridgeOrigin('http://10.0.0.5:5173', true), true)
+  assert.equal(isAllowedBridgeOrigin('https://evil.example.com', true), false)
 })
 
 test('CanvasBridge rejects unauthorized token, fails gracefully when disconnected, and correlates requests', async () => {

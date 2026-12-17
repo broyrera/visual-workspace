@@ -7,7 +7,7 @@ import {
   DEFAULT_BRIDGE_TIMEOUT_MS,
   HEAVY_BRIDGE_TIMEOUT_MS,
   clientToServerMessageSchema,
-  isAllowedLocalOrigin,
+  isAllowedBridgeOrigin,
   type BridgeActionName,
   type BridgeError,
   type ServerToClientMessage,
@@ -15,6 +15,7 @@ import {
 import { SessionManager, type ConnectedSession } from './session-manager.ts'
 
 export interface CanvasBridgeOptions {
+  host?: string
   port?: number
   token?: string
   serverVersion?: string
@@ -53,6 +54,8 @@ function timingSafeTokenMatch(expected: string, candidate: string): boolean {
 }
 
 export class CanvasBridge {
+  readonly host: string
+  readonly allowPrivateLan: boolean
   readonly token: string
   readonly serverVersion: string
   readonly sessions = new SessionManager()
@@ -64,6 +67,8 @@ export class CanvasBridge {
   private readonly pending = new Map<string, PendingRequest>()
 
   constructor(options: CanvasBridgeOptions = {}) {
+    this.host = options.host?.trim() || '127.0.0.1'
+    this.allowPrivateLan = this.host !== '127.0.0.1' && this.host !== 'localhost' && this.host !== '::1'
     this.requestedPort = options.port ?? DEFAULT_BRIDGE_PORT
     this.token = options.token ?? crypto.randomBytes(24).toString('hex')
     this.serverVersion = options.serverVersion ?? '0.1.0'
@@ -75,7 +80,7 @@ export class CanvasBridge {
   }
 
   get url(): string {
-    return `ws://127.0.0.1:${this.port}`
+    return `ws://${this.host}:${this.port}`
   }
 
   async start(): Promise<{ port: number; token: string; url: string }> {
@@ -99,7 +104,7 @@ export class CanvasBridge {
 
     server.on('upgrade', (req, socket, head) => {
       const origin = req.headers.origin
-      if (!isAllowedLocalOrigin(origin)) {
+      if (!isAllowedBridgeOrigin(origin, this.allowPrivateLan)) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
         socket.destroy()
         return
@@ -115,7 +120,7 @@ export class CanvasBridge {
 
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
-      server.listen(this.requestedPort, '127.0.0.1', () => {
+      server.listen(this.requestedPort, this.host, () => {
         server.off('error', reject)
         resolve()
       })

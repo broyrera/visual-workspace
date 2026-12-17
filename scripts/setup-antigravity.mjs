@@ -214,6 +214,7 @@ export async function syncSkillDirectory(sourceDir, targetDir, { dryRun = false 
 
 export async function runAntigravitySetup(options = {}) {
   const repoRoot = options.repoRoot ?? detectRepoRoot()
+  const host = options.host ?? process.env.VISUAL_WORKSPACE_BRIDGE_HOST ?? undefined
   const port = String(options.port ?? process.env.VISUAL_WORKSPACE_BRIDGE_PORT ?? DEFAULT_BRIDGE_PORT)
   const token = options.token ?? process.env.VISUAL_WORKSPACE_BRIDGE_TOKEN ?? undefined
   const dryRun = Boolean(options.dryRun)
@@ -228,6 +229,7 @@ export async function runAntigravitySetup(options = {}) {
     command: verified.nodeExecPath,
     args: ['--experimental-strip-types', verified.entrypoint],
     env: {
+      ...(host ? { VISUAL_WORKSPACE_BRIDGE_HOST: host } : {}),
       VISUAL_WORKSPACE_BRIDGE_PORT: port,
       ...(token ? { VISUAL_WORKSPACE_BRIDGE_TOKEN: token } : {}),
     },
@@ -258,6 +260,7 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--dry-run') opts.dryRun = true
+    else if (arg === '--host' && argv[i + 1]) opts.host = argv[++i]
     else if (arg === '--port' && argv[i + 1]) opts.port = argv[++i]
     else if (arg === '--token' && argv[i + 1]) opts.token = argv[++i]
     else if (arg === '--dir' && argv[i + 1]) opts.overrideDir = argv[++i]

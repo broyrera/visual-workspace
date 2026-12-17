@@ -119,17 +119,32 @@ export type BridgeConnectionStatus =
   | 'agent_editing'
   | 'error'
 
+export function isPrivateLanHostname(hostname: string): boolean {
+  if (hostname.endsWith('.local')) return true
+  const parts = hostname.split('.')
+  if (parts.length !== 4 || parts.some(p => !/^\d{1,3}$/.test(p))) return false
+  const [a, b, c, d] = parts.map(Number)
+  if ([a, b, c, d].some(n => n < 0 || n > 255)) return false
+  if (a === 10) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  return false
+}
+
 export function isAllowedLocalOrigin(origin: string | undefined): boolean {
+  return isAllowedBridgeOrigin(origin, false)
+}
+
+export function isAllowedBridgeOrigin(origin: string | undefined, allowPrivateLan = false): boolean {
   if (!origin) return true
   try {
     const parsed = new URL(origin)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
-    return (
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname === '[::1]' ||
-      parsed.hostname === '::1'
-    )
+    const host = parsed.hostname
+    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') {
+      return true
+    }
+    return allowPrivateLan && isPrivateLanHostname(host)
   } catch {
     return false
   }

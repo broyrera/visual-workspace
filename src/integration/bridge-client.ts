@@ -194,7 +194,11 @@ export class CanvasBridgeClient {
       return
     }
 
-    const url = `ws://127.0.0.1:${this.state.port}`
+    const host = typeof window !== 'undefined' && window.location.hostname &&
+      window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1'
+      ? window.location.hostname
+      : '127.0.0.1'
+    const url = `ws://${host}:${this.state.port}`
     let ws: WebSocket
     try {
       ws = new WebSocket(url)

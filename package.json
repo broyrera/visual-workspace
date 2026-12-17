@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:lan": "vite --host",
     "build": "vite build",
     "mcp": "node --experimental-strip-types server/mcp-server.ts",
     "setup:antigravity": "node scripts/setup-antigravity.mjs",
