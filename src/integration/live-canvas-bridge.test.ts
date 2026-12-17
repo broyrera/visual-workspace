@@ -4,6 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 import WebSocket from 'ws'
 import { createMetadata, type Board, type DocumentSnapshot } from '../domain.ts'
+import { randomUuidV4, sha256Hex, sha256SyncHex } from '../crypto-compat.ts'
 import { createEditor } from '../editor-state.ts'
 import { CanvasBridge, BridgeRequestError } from '../../server/canvas-bridge.ts'
 import {
@@ -23,6 +24,16 @@ const deterministicLayout = {
     return { positions: new Map(), warnings: [], fallbackUsed: false }
   },
 }
+
+test('sha256SyncHex matches Web Crypto SHA-256 and randomUuidV4 produces valid v4 UUIDs', async () => {
+  for (const sample of ['', 'abc', 'visual-workspace-lan-test-🔥', 'x'.repeat(200)]) {
+    const bytes = new TextEncoder().encode(sample)
+    const nativeHex = await sha256Hex(bytes)
+    assert.equal(sha256SyncHex(bytes), nativeHex)
+  }
+  const uuid = randomUuidV4()
+  assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+})
 
 test('isAllowedLocalOrigin allows localhost origins and rejects external hosts', () => {
   assert.equal(isAllowedLocalOrigin(undefined), true)

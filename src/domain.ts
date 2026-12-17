@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { randomUuidV4, sha256Hex } from './crypto-compat.ts'
 import {
   anchorSpecSchema,
   compositionMemberFields,
@@ -437,7 +438,9 @@ export function boardFreehands(board: Board): FreehandEntity[] {
 
 export function createMetadata(
   title = DEFAULT_BOARD_TITLE,
-  id: string = crypto.randomUUID(),
+  id: string = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : randomUuidV4(),
   now = new Date().toISOString(),
 ): DocumentMetadata {
   return { id, title, createdAt: now, updatedAt: now }
@@ -469,8 +472,7 @@ export function canonicalJson(value: unknown): string {
 
 export async function computeBoardFingerprint(board: Board): Promise<string> {
   const bytes = new TextEncoder().encode(canonicalJson(board))
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+  return sha256Hex(bytes)
 }
 
 export function hierarchy(board: Board) {
