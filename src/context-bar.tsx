@@ -28,6 +28,7 @@ import type {
   EndpointMarker,
   IconName,
   Link,
+  RoutingKind,
   ShapeKind,
   StrokePattern,
   Tone,
@@ -75,7 +76,13 @@ const APPEARANCE_MARKERS: Array<{ id: string; label: string; startMarker: Endpoi
 
 const QUICK_SEMANTIC_PRESETS = ['directed-flow', 'bidirectional', 'composition'] as const
 
-type PopoverKind = 'color' | 'shape' | 'icon' | 'pattern' | 'markers' | 'more' | null
+const ROUTING_OPTIONS: Array<{ routing: Exclude<RoutingKind, 'manual'>; label: string }> = [
+  { routing: 'curve', label: 'Curved' },
+  { routing: 'straight', label: 'Straight' },
+  { routing: 'elbow', label: 'Elbow (90°)' },
+]
+
+type PopoverKind = 'color' | 'shape' | 'icon' | 'pattern' | 'routing' | 'markers' | 'more' | null
 
 function unionBoxes(boxes: Box[]): Box | undefined {
   if (!boxes.length) return undefined
@@ -299,6 +306,16 @@ export function ContextBar({
           </button>
           <button
             type="button"
+            className={`ctx-action ${popover === 'routing' ? 'chosen' : ''}`}
+            aria-label="Line routing"
+            title="Line routing"
+            aria-expanded={popover === 'routing'}
+            onClick={() => toggle('routing')}
+          >
+            <Route size={14} /><span>{activeLink.style.routing === 'elbow' ? 'Elbow' : activeLink.style.routing === 'straight' ? 'Straight' : activeLink.style.routing === 'manual' ? 'Manual' : 'Curve'}</span>
+          </button>
+          <button
+            type="button"
             className={`ctx-action ${popover === 'pattern' ? 'chosen' : ''}`}
             aria-label="Quick stroke pattern"
             title="Stroke pattern"
@@ -345,6 +362,25 @@ export function ContextBar({
           >
             <MoreHorizontal size={14} />
           </button>
+
+          {popover === 'routing' && (
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Line routing options">
+              {ROUTING_OPTIONS.map(opt => (
+                <button
+                  key={opt.routing}
+                  type="button"
+                  role="menuitem"
+                  className={activeLink.style.routing === opt.routing ? 'chosen' : ''}
+                  onClick={() => {
+                    onUpdateLink(activeLink.id, { style: { routing: opt.routing } })
+                    setPopover(null)
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {popover === 'pattern' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Stroke pattern options">
@@ -581,16 +617,28 @@ export function ContextBar({
             </button>
           )}
           {single.kind === 'line' && (
-            <button
-              type="button"
-              className={`ctx-action ${popover === 'pattern' ? 'chosen' : ''}`}
-              aria-label="Line style"
-              title="Line style"
-              aria-expanded={popover === 'pattern'}
-              onClick={() => toggle('pattern')}
-            >
-              <span>{single.style.pattern}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={`ctx-action ${popover === 'routing' ? 'chosen' : ''}`}
+                aria-label="Line routing"
+                title="Line routing"
+                aria-expanded={popover === 'routing'}
+                onClick={() => toggle('routing')}
+              >
+                <Route size={14} /><span>{single.style.routing === 'elbow' ? 'Elbow' : single.style.routing === 'straight' ? 'Straight' : single.style.routing === 'manual' ? 'Manual' : 'Curve'}</span>
+              </button>
+              <button
+                type="button"
+                className={`ctx-action ${popover === 'pattern' ? 'chosen' : ''}`}
+                aria-label="Line style"
+                title="Line style"
+                aria-expanded={popover === 'pattern'}
+                onClick={() => toggle('pattern')}
+              >
+                <span>{single.style.pattern}</span>
+              </button>
+            </>
           )}
           {single.kind === 'group' && onEnterGroup && (
             <button
@@ -763,6 +811,25 @@ export function ContextBar({
                   />
                 ))}
               </div>
+            </div>
+          )}
+
+          {popover === 'routing' && single.kind === 'line' && (
+            <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Line routing options">
+              {ROUTING_OPTIONS.map(opt => (
+                <button
+                  key={opt.routing}
+                  type="button"
+                  role="menuitem"
+                  className={single.style.routing === opt.routing ? 'chosen' : ''}
+                  onClick={() => {
+                    onUpdateEntity(single.id, { kind: 'line', style: { routing: opt.routing } })
+                    setPopover(null)
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           )}
 
