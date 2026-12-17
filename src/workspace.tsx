@@ -984,7 +984,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   function dropLibraryItem(payload: LibraryDragPayload, at: Point) {
     if (hostedEditor?.readOnly) return
     if (payload.kind === 'mindmap') {
-      newNode(at)
+      createNodeDirect(at)
       return
     }
     if (payload.kind === 'semantic') {
@@ -1005,6 +1005,25 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     } as VisualEntity
     if (dispatchCommand({ type: 'createEntity', entity }).ok) {
       set({ selected: [id], focus: null, tool: 'select', inspector: inspectorPinned })
+    }
+  }
+
+  function createNodeDirect(at?: Point) {
+    const id = crypto.randomUUID()
+    const base = at ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    let position = at ? { x: at.x - cardSize.width / 2, y: at.y - cardSize.height / 2 } : base
+    if (!at) {
+      for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+        const y = base.y + offset * (cardSize.height + 28)
+        if (!mindmapNodes.some(node => Math.abs(node.position.x - base.x) < cardSize.width + 16 &&
+          Math.abs(node.position.y - y) < cardSize.height + 16)) {
+          position = { x: base.x, y }
+          break
+        }
+      }
+    }
+    if (dispatchCommand({ type: 'createNode', id, title: 'New node', position }).ok) {
+      set({ selected: [id], focus: null, tool: 'select' })
     }
   }
 
@@ -1660,7 +1679,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       case 'library':
         setLibraryOpen(open => !open); return true
       case 'notes': if (!notesTarget) return false; openNotes(notesTarget.item, notesTarget.id); return true
-      case 'create': newNode(); return true
+      case 'create': createNodeDirect(); return true
       case 'menu': {
         const keyboardNode = document.activeElement?.closest('.react-flow__node')
         const selector = active ? `.scene-edge[data-id="${CSS.escape(active.id)}"]`
@@ -1935,7 +1954,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           onToggleLibrary={open => setLibraryOpen(current => open ?? !current)}
           choose={choose}
           chooseShape={nextShape => set({ shapeKind: nextShape })}
-          create={() => newNode()}
+          create={() => createNodeDirect()}
           createSemantic={newSemantic}
           customTemplates={customTemplates}
           layout={() => openLayout()}
