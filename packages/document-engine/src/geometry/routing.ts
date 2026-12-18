@@ -1,7 +1,7 @@
 import { normalizeRoute, rebaseRoute, repairRouteEndpoints, routeSegments } from './editable-route.ts'
 import { automaticOrthogonalRoute } from './obstacle-route.ts'
 export * from './editable-route.ts'
-import type { EditableRoute } from '../domain/entities.ts'
+import type { CustomConnectionPort, EditableRoute } from '../domain/entities.ts'
 import type { AnchorSpec, ConnectionLabel, Link, LinkStyle, Point, VisualEntity } from '../domain/domain.ts'
 import { boxCenter, getBoxAnchor, getConnectionAnchor, type Box } from './geometry.ts'
 import { estimateEdgeLabelSize, overlaps, padBox } from './viewport.ts'
@@ -19,6 +19,7 @@ const inside = (point: Point, box: Box, pad = 9) =>
 export type AnchorEntityHint = Pick<VisualEntity, 'kind'> & {
   shape?: 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'diamond' | 'cylinder'
   style?: unknown
+  ports?: CustomConnectionPort[]
   semanticType?: string
   data?: Record<string, unknown>
 }

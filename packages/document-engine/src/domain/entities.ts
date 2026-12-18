@@ -145,6 +145,22 @@ export const stickyStyleSchema = z.object({
   padding: z.number().finite().min(0).max(48).optional(),
 }).strict()
 
+const normalizedCoordinate = z.number().min(0).max(1)
+export const customPortPositionSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('perimeter'), edge: z.enum(['top', 'right', 'bottom', 'left']), offset: normalizedCoordinate }),
+  z.strictObject({ mode: z.literal('normalized'), x: normalizedCoordinate, y: normalizedCoordinate }),
+])
+export const customPortSchema = z.strictObject({
+  id: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(120).optional(),
+  position: customPortPositionSchema,
+  direction: z.enum(['input', 'output', 'bidirectional']).optional(),
+  description: z.string().max(1000).optional(),
+})
+export const customPortsSchema = z.array(customPortSchema).max(48)
+export type CustomConnectionPort = z.infer<typeof customPortSchema>
+export type CustomPortPosition = z.infer<typeof customPortPositionSchema>
+
 export const anchorSpecSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('auto') }).strict(),
   z.strictObject({ mode: z.literal('port'), portId: z.string().min(1).max(200) }),
@@ -283,6 +299,7 @@ export const mindmapEntitySchema = z.object({
   sizing: sizingSpecSchema.optional(),
   presentation: presentationModeSchema.optional(),
   textStyle: nodeTypographySchema.optional(),
+  ports: customPortsSchema.optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -299,6 +316,7 @@ export const shapeEntitySchema = z.object({
   sizing: sizingSpecSchema.optional(),
   presentation: presentationModeSchema.optional(),
   style: shapeStyleSchema,
+  ports: customPortsSchema.optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -312,6 +330,7 @@ export const textEntitySchema = z.object({
   sizing: sizingSpecSchema.optional(),
   presentation: presentationModeSchema.optional(),
   style: textStyleSchema,
+  ports: customPortsSchema.optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -328,6 +347,7 @@ export const stickyEntitySchema = z.object({
   sizing: sizingSpecSchema.optional(),
   presentation: presentationModeSchema.optional(),
   style: stickyStyleSchema,
+  ports: customPortsSchema.optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -364,6 +384,7 @@ export const iconEntitySchema = z.object({
   color: hexColorSchema,
   label: z.string().optional(),
   notes: z.string().optional(),
+  ports: customPortsSchema.optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -380,6 +401,7 @@ export const containerEntitySchema = z.object({
   padding: z.number().finite().min(0).max(160).optional(),
   layout: compositionLayoutPreferencesSchema.optional(),
   style: containerStyleSchema,
+  ports: customPortsSchema.optional(),
   ...compositionMemberFields,
 }).strict()
 
@@ -404,6 +426,7 @@ export const semanticEntityShape = {
   sizing: sizingSpecSchema.optional(),
   presentation: presentationModeSchema.optional(),
   color: hexColorSchema.optional(),
+  ports: customPortsSchema.optional(),
   ...compositionMemberFields,
 }
 
@@ -468,6 +491,12 @@ export type GroupEntity = z.infer<typeof groupEntitySchema>
 export type CompositionLayoutMode = z.infer<typeof compositionLayoutModeSchema>
 export type CompositionLayoutPreferences = z.infer<typeof compositionLayoutPreferencesSchema>
 export type VisualEntity = z.infer<typeof visualEntitySchema>
+export type PortEntity = Extract<VisualEntity, { kind: 'mindmap' | 'shape' | 'text' | 'sticky' | 'icon' | 'container' | 'semantic' }>
+
+export function supportsCustomPorts(entity: VisualEntity): entity is PortEntity {
+  return entity.kind !== 'line' && entity.kind !== 'group' && entity.kind !== 'freehand'
+}
+
 export type EntityKind = VisualEntity['kind']
 
 export type LinkStyle = z.infer<typeof linkStyleSchema>

@@ -28,6 +28,9 @@ import {
   MAX_PATCH_OPERATIONS,
   defaultCommandContext,
   connectorRoutingFields,
+  upsertPortFields,
+  deletePortFields,
+  editConnectorRouteFields,
   entityPatchSchema,
   geometryPatchSchema,
   partialConnectionSemanticsSchema,
@@ -469,6 +472,9 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
     geometry: geometrySchema.optional(),
     ...compositionMemberFields,
   }).strict(),
+  z.strictObject({ op: z.literal('port.upsert'), ...upsertPortFields }),
+  z.strictObject({ op: z.literal('port.delete'), ...deletePortFields }),
+  z.strictObject({ op: z.literal('connector.editRoute'), ...editConnectorRouteFields }),
   z.object({
     op: z.literal('connector.routing'),
     ...connectorRoutingFields,
@@ -744,6 +750,12 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         ...(operation.locked !== undefined ? { locked: operation.locked } : {}),
         ...(operation.hidden !== undefined ? { hidden: operation.hidden } : {}),
       }
+    case 'port.upsert':
+      return { type: 'upsertPort', entityId: operation.entityId, port: operation.port }
+    case 'port.delete':
+      return { type: 'deletePort', entityId: operation.entityId, portId: operation.portId, replacement: operation.replacement }
+    case 'connector.editRoute':
+      return { type: 'editConnectorRoute', id: operation.id, edit: operation.edit }
     case 'connector.routing': {
       const { op, ...fields } = operation
       void op

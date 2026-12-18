@@ -1,6 +1,9 @@
 import {
   MIN_ENTITY_SIZES,
   isConnectableEntity,
+  supportsCustomPorts,
+  type CustomConnectionPort,
+  type CustomPortPosition,
   type AnchorSpec,
   type ConnectorEndpoint,
   type Point,
@@ -120,12 +123,37 @@ export function resolveAnchorTarget(box: Box, toward: Point, anchor?: AnchorSpec
   return toward
 }
 
+export function portPositionInBox(box: Box, position: CustomPortPosition): Point {
+  if (position.mode === 'normalized') return { x: box.x + box.width * position.x, y: box.y + box.height * position.y }
+  const { edge, offset } = position
+  const horizontal = edge === 'top' || edge === 'bottom'
+  return {
+    x: box.x + box.width * (horizontal ? offset : edge === 'right' ? 1 : 0),
+    y: box.y + box.height * (horizontal ? edge === 'bottom' ? 1 : 0 : offset),
+  }
+}
+
+export function perimeterPortPosition(box: Box, point: Point): CustomPortPosition {
+  const projected = getBoxAnchor(box, point)
+  const x = Math.max(0, Math.min(1, (projected.x - box.x) / box.width))
+  const y = Math.max(0, Math.min(1, (projected.y - box.y) / box.height))
+  if (x < 1e-6 || x > 1 - 1e-6) return { mode: 'perimeter', edge: x < 0.5 ? 'left' : 'right', offset: y }
+  return { mode: 'perimeter', edge: y < 0.5 ? 'top' : 'bottom', offset: x }
+}
+
 export function getConnectionAnchor(
-  entity: Pick<VisualEntity, 'kind'> & { shape?: ShapeKind; style?: unknown; semanticType?: string; data?: Record<string, unknown> },
+  entity: Pick<VisualEntity, 'kind'> & { shape?: ShapeKind; style?: unknown; semanticType?: string; data?: Record<string, unknown>; ports?: CustomConnectionPort[] },
   box: Box,
   toward: Point,
   anchor?: AnchorSpec,
 ): Point {
+  if (anchor?.mode === 'port') {
+    const port = entity.ports?.find(item => item.id === anchor.portId)
+    if (port) {
+      const point = portPositionInBox(box, port.position)
+      return port.position.mode === 'normalized' ? point : getConnectionAnchor(entity, box, point)
+    }
+  }
   if (anchor?.mode === 'port' && entity.semanticType === 'erd-table' && entity.data) {
     const ports = columnPortIds(entity.data)
     const row = ports.indexOf(anchor.portId)
@@ -295,6 +323,17 @@ export function evaluateAttachmentCandidate(
   const near = inside || hitTestEntity(entity, pointer, box, tolerance)
   if (!near) return undefined
 
+  let custom: AttachmentCandidate | undefined
+  for (const port of supportsCustomPorts(entity) ? entity.ports ?? [] : []) {
+    const anchor: AnchorSpec = { mode: 'port', portId: port.id }
+    const snapPoint = getConnectionAnchor(entity, box, pointer, anchor)
+    const distance = Math.hypot(pointer.x - snapPoint.x, pointer.y - snapPoint.y)
+    if (distance <= 12 / safeZoom && (!custom || distance < custom.perimeterDistance)) {
+      custom = { entity, box, anchor, snapPoint, perimeterDistance: distance, inside, isContainer: entity.kind === 'container', order }
+    }
+  }
+  if (custom) return custom
+
   const center = boxCenter(box)
   const perimeterPt = getConnectionAnchor(entity, box, pointer)
   const perimeterDist = Math.hypot(pointer.x - perimeterPt.x, pointer.y - perimeterPt.y)
@@ -358,6 +397,10 @@ export function evaluateAttachmentCandidate(
 export function pickBestAttachmentCandidate(candidates: AttachmentCandidate[]): AttachmentCandidate | undefined {
   if (!candidates.length) return undefined
   return [...candidates].sort((a, b) => {
+    if (a.anchor.mode === 'port' || b.anchor.mode === 'port') {
+      if (a.anchor.mode !== b.anchor.mode) return a.anchor.mode === 'port' ? -1 : 1
+      if (a.perimeterDistance !== b.perimeterDistance) return a.perimeterDistance - b.perimeterDistance
+    }
     // 1. Foreground primitives take precedence over container borders unless container edge is much closer.
     if (a.isContainer !== b.isContainer) return a.isContainer ? 1 : -1
     // 2. Pointer strictly inside entity beats halo-only hit.

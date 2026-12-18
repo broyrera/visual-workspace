@@ -13,6 +13,7 @@ import {
   directionalitySchema,
   documentSchema,
   editableRouteSchema,
+  customPortSchema,
   geometrySchema,
   hexColorSchema,
   iconNameSchema,
@@ -314,12 +315,43 @@ export const reverseConnectionCommandSchema = z.object({
   representationOnly: z.boolean().optional(),
 }).strict()
 
+export const upsertPortFields = { entityId: z.string().min(1), port: customPortSchema }
+export const deletePortFields = {
+  entityId: z.string().min(1),
+  portId: z.string().min(1).max(200),
+  replacement: z.union([
+    z.strictObject({ mode: z.literal('auto') }),
+    z.strictObject({ mode: z.literal('port'), portId: z.string().min(1).max(200) }),
+  ]).optional(),
+}
+export const editConnectorRouteFields = {
+  id: z.string().min(1),
+  edit: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('remove-bend'), index: z.number().int().min(1).max(254) }),
+    z.strictObject({ kind: z.literal('simplify') }),
+    z.strictObject({ kind: z.literal('clear') }),
+  ]),
+}
+
+const upsertPortCommandSchema = z.strictObject({ type: z.literal('upsertPort'), ...upsertPortFields })
+const deletePortCommandSchema = z.strictObject({ type: z.literal('deletePort'), ...deletePortFields })
+const editConnectorRouteCommandSchema = z.strictObject({ type: z.literal('editConnectorRoute'), ...editConnectorRouteFields })
+
+export const customPortCapabilities = {
+  field: 'ports',
+  anchorMode: 'port',
+  positionModes: ['perimeter', 'normalized'],
+  patchOperations: ['port.upsert', 'port.delete', 'connector.setEndpoint'],
+  directions: ['input', 'output', 'bidirectional'],
+}
+
 export const connectorRoutingModes = ['straight', 'curve', 'orthogonal', 'manual-orthogonal', 'polyline'] as const
 export type ConnectorRoutingMode = typeof connectorRoutingModes[number]
 
 export const connectorRoutingCapabilities = {
   modes: connectorRoutingModes,
   patchOperation: 'connector.routing',
+  editOperation: 'connector.editRoute',
   explicitGeometry: { field: 'geometry.route', maxVertices: 256, coordinateSpace: 'world' },
   cornerRadius: { min: 0, max: 64 },
 }
@@ -490,6 +522,9 @@ export const documentCommandSchema = z.discriminatedUnion('type', [
   reverseConnectionCommandSchema,
   setConnectionGeometryCommandSchema,
   setConnectorRoutingCommandSchema,
+  upsertPortCommandSchema,
+  deletePortCommandSchema,
+  editConnectorRouteCommandSchema,
   deleteConnectionsCommandSchema,
   createStrokeCommandSchema,
   moveStrokesCommandSchema,
