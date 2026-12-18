@@ -146,3 +146,56 @@ test('edit custom ports, attach two lines, resize and reassign with persistence'
   await page.reload()
   expect(new Set(attached(await read())).size).toBe(1)
 })
+
+test('placeholder label and context toolbar avoid overlapping tall orthogonal route handles', async ({ page }) => {
+  const topBox = createDefaultEntity('shape', 'top-box', { x: 420, y: 30 }, { shape: 'rectangle', title: 'Top' })
+  const botBox = createDefaultEntity('shape', 'bot-box', { x: 560, y: 580 }, { shape: 'rectangle', title: 'Bottom' })
+  const route = {
+    sourceCenter: { x: 490, y: 65 },
+    targetCenter: { x: 630, y: 615 },
+    vertices: [
+      { x: 490, y: 100 },
+      { x: 490, y: 340 },
+      { x: 630, y: 340 },
+      { x: 630, y: 580 },
+    ],
+  }
+  await install(page, {
+    version: 4,
+    entities: [topBox, botBox],
+    connections: [{
+      id: 'tall-rel',
+      kind: 'relation',
+      source: 'top-box',
+      target: 'bot-box',
+      title: '',
+      notes: '',
+      category: '',
+      semantics: { type: 'related', direction: 'forward' },
+      style: { routing: 'manual-orthogonal', pattern: 'solid', color: '#8ab8be', width: 2, opacity: 1, startMarker: 'none', endMarker: 'arrow' },
+      labels: [],
+      geometry: { route },
+    }],
+    collapsed: [],
+    openNotes: [],
+  })
+
+  await page.getByTestId('rf__edge-tall-rel').press('Enter')
+  const toolbar = page.locator('.context-bar')
+  await expect(toolbar).toBeVisible()
+  const placeholder = page.locator('.edge-label[data-relation="tall-rel"] .edge-title')
+  await expect(placeholder).toBeVisible()
+
+  const boxesOverlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+
+  const barBox = (await toolbar.boundingBox())!
+  const labelBox = (await placeholder.boundingBox())!
+  const grips = await page.locator('[data-relation="tall-rel"].route-grip').all()
+  expect(grips.length).toBeGreaterThanOrEqual(4)
+  for (const grip of grips) {
+    const gripBox = (await grip.boundingBox())!
+    expect(boxesOverlap(barBox, gripBox)).toBe(false)
+    expect(boxesOverlap(labelBox, gripBox)).toBe(false)
+  }
+})

@@ -814,6 +814,92 @@ type PathGrip = { kind: 'segment' | 'corner'; index: number }
 type Grip = 'control' | 'label' | 'note' | number | PathGrip
 type RouteDraft = { geometry: Geometry; mode?: 'manual-orthogonal' | 'polyline'; point?: Point }
 
+function placeClearPlaceholderLabel(
+  anchor: Point,
+  vertices: readonly Point[],
+  segments: ReadonlyArray<{ start: Point; end: Point; orientation: 'horizontal' | 'vertical' | 'diagonal' }>,
+  startPoint: Point,
+  endPoint: Point,
+  zoom: number,
+): Point {
+  const safeZoom = Math.max(0.25, zoom)
+  const halfW = 38 / safeZoom
+  const halfH = 14 / safeZoom
+  const handleMargin = 18 / safeZoom
+  const segMargin = 12 / safeZoom
+  const stepX = halfW + 18 / safeZoom
+  const stepY = halfH + 18 / safeZoom
+
+  let nearestSeg: (typeof segments)[number] | undefined
+  let nearestDist = Infinity
+  for (const seg of segments) {
+    const d = pointToSegmentDistance(anchor, seg.start, seg.end)
+    if (d < nearestDist) {
+      nearestDist = d
+      nearestSeg = seg
+    }
+  }
+
+  const preferHorizontalOffset = nearestSeg?.orientation === 'vertical'
+  const candidates: Point[] = preferHorizontalOffset
+    ? [
+        { x: anchor.x + stepX, y: anchor.y },
+        { x: anchor.x - stepX, y: anchor.y },
+        { x: anchor.x + stepX, y: anchor.y - stepY * 0.7 },
+        { x: anchor.x - stepX, y: anchor.y - stepY * 0.7 },
+        { x: anchor.x + stepX, y: anchor.y + stepY * 0.7 },
+        { x: anchor.x - stepX, y: anchor.y + stepY * 0.7 },
+        { x: anchor.x, y: anchor.y - stepY },
+        { x: anchor.x, y: anchor.y + stepY },
+      ]
+    : [
+        { x: anchor.x, y: anchor.y - stepY },
+        { x: anchor.x, y: anchor.y + stepY },
+        { x: anchor.x + stepX, y: anchor.y - stepY },
+        { x: anchor.x - stepX, y: anchor.y - stepY },
+        { x: anchor.x + stepX, y: anchor.y + stepY },
+        { x: anchor.x - stepX, y: anchor.y + stepY },
+        { x: anchor.x + stepX, y: anchor.y },
+        { x: anchor.x - stepX, y: anchor.y },
+      ]
+
+  const handles: Point[] = [
+    startPoint,
+    endPoint,
+    ...vertices.slice(1, -1),
+    ...segments.map(s => ({ x: (s.start.x + s.end.x) / 2, y: (s.start.y + s.end.y) / 2 })),
+  ]
+
+  const boxClearsPoint = (c: Point, p: Point, pad: number) =>
+    Math.abs(p.x - c.x) >= halfW + pad || Math.abs(p.y - c.y) >= halfH + pad
+
+  const scoreCandidate = (c: Point) => {
+    let penalty = 0
+    for (const h of handles) {
+      if (!boxClearsPoint(c, h, handleMargin)) penalty += 100
+    }
+    for (const seg of segments) {
+      const dist = pointToSegmentDistance(c, seg.start, seg.end)
+      const clearance = seg.orientation === 'vertical' ? halfW + segMargin : seg.orientation === 'horizontal' ? halfH + segMargin : Math.hypot(halfW, halfH) * 0.6 + segMargin
+      if (dist < clearance) penalty += (clearance - dist) * 10
+    }
+    const disp = Math.hypot(c.x - anchor.x, c.y - anchor.y) * 0.01
+    return penalty + disp
+  }
+
+  let best = candidates[0]
+  let bestScore = Infinity
+  for (const c of candidates) {
+    const score = scoreCandidate(c)
+    if (score < bestScore) {
+      bestScore = score
+      best = c
+      if (score < 1) break
+    }
+  }
+  return best
+}
+
 export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart, markerEnd, showLabel, hovered = false }: {
   id: string; data: ConnectorEdgeData | undefined; markerStart?: string; markerEnd?: string; showLabel: boolean; hovered?: boolean
 }) {
@@ -1144,20 +1230,31 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       pointerEvents: 'none',
     }} />
     <EdgeLabelRenderer>
-      {((showLabel && connector.title.trim().length > 0) || focused || hovered || drag.current?.grip === 'label') && (
-        <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(!connector.title.trim() && showPathGrips
-          ? { x: route.label.x, y: route.label.y - 19 / zoom } : route.label)}>
-          <button className={`edge-title ${activeHighlight ? 'edge-active' : ''} ${connector.title.trim() ? '' : 'is-placeholder'}`} onClick={event => {
-            if (!suppressLabelClick.current) data.select(event.shiftKey)
-            suppressLabelClick.current = false
-          }}
-            style={{ '--accent': connector.style.color } as CSSProperties}
-            title={data.proxy ? 'Relationship to a hidden node' : 'Drag to move label along the line'}
-            {...handlers('label', original.label)}>
-            {connector.title || (isLine ? 'Line' : 'Add label')}{data.proxy ? ' · proxy' : ''}
-          </button>
-        </div>
-      )}
+      {(() => {
+        const hasTitle = connector.title.trim().length > 0
+        const isRouteDragging = typeof grip === 'object'
+        const bendSelected = handles?.selection?.connectorId === id
+        const showMainLabel = hasTitle
+          ? (showLabel || focused || hovered || drag.current?.grip === 'label')
+          : ((focused && !bendSelected) || (hovered && data.proxy) || drag.current?.grip === 'label') && !isRouteDragging
+        if (!showMainLabel) return null
+        const labelPos = !hasTitle && showPathGrips
+          ? placeClearPlaceholderLabel(route.label, gripVertices, gripSegments, route.startPoint, route.endPoint, zoom)
+          : route.label
+        return (
+          <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''} ${isRouteDragging ? 'is-dragging-route' : ''} ${hasTitle ? '' : 'is-placeholder-label'}`} style={transform(labelPos)}>
+            <button className={`edge-title ${activeHighlight ? 'edge-active' : ''} ${hasTitle ? '' : 'is-placeholder'}`} onClick={event => {
+              if (!suppressLabelClick.current) data.select(event.shiftKey)
+              suppressLabelClick.current = false
+            }}
+              style={{ '--accent': connector.style.color } as CSSProperties}
+              title={data.proxy ? 'Relationship to a hidden node' : 'Drag to move label along the line'}
+              {...handlers('label', original.label)}>
+              {connector.title || (isLine ? 'Line' : 'Add label')}{data.proxy ? ' · proxy' : ''}
+            </button>
+          </div>
+        )
+      })()}
       {(showLabel || data.editing || hovered) && route.extraLabels.map(({ label, position }) => (
         <div
           key={label.id}

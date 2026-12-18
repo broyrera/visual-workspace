@@ -969,7 +969,7 @@ summary { cursor: pointer; }
   color: #b8c5d6;
 }
 
-.route-grip.segment-grip, .route-grip.corner-grip { width: 18px; height: 18px; border: 0; background: transparent; }
+.route-grip.segment-grip, .route-grip.corner-grip { width: 18px; height: 18px; border: 0; background: transparent; z-index: 2520; }
 .route-grip.segment-grip::after, .route-grip.corner-grip::after {
   content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   border: 1px solid #d4bee9; background: #332b3d;
@@ -979,6 +979,9 @@ summary { cursor: pointer; }
 .route-grip.segment-grip.vertical { cursor: ew-resize; }
 .route-grip.segment-grip.vertical::after { width: 5px; height: 12px; }
 .route-grip.corner-grip { z-index: 2521; }
+.line-grip { z-index: 2522; }
+.edge-label.is-dragging-route { pointer-events: none; opacity: 0.4; }
+.edge-label.is-placeholder-label { pointer-events: auto; }
 .route-grip.corner-grip::after { width: 7px; height: 7px; transform: translate(-50%, -50%) rotate(45deg); }
 
 .route-grip.segment-grip.is-secondary:not(:hover):not(:focus-visible):not(.is-selected)::after { opacity: .26; }

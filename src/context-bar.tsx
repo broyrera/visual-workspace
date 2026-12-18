@@ -93,11 +93,40 @@ function unionBoxes(boxes: Box[]): Box | undefined {
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
 }
 
+function segmentHitsBox(a: { x: number; y: number }, b: { x: number; y: number }, box: Box): boolean {
+  let t0 = 0
+  let t1 = 1
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const checks: Array<[number, number]> = [
+    [-dx, a.x - box.x],
+    [dx, box.x + box.width - a.x],
+    [-dy, a.y - box.y],
+    [dy, box.y + box.height - a.y],
+  ]
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return false
+    } else {
+      const r = q / p
+      if (p < 0) {
+        if (r > t1) return false
+        if (r > t0) t0 = r
+      } else {
+        if (r < t0) return false
+        if (r < t1) t1 = r
+      }
+    }
+  }
+  return t0 <= t1
+}
+
 export function ContextBar({
   selectedEntities,
   activeLink,
   edgePoint,
   routeBounds,
+  avoidRoutePoints,
   resolveEntityBox,
   viewport,
   canvasSize,
@@ -132,6 +161,7 @@ export function ContextBar({
   selectedEntities: VisualEntity[]
   activeLink?: Link
   routeBounds?: Box
+  avoidRoutePoints?: ReadonlyArray<{ x: number; y: number }>
   edgePoint?: { x: number; y: number }
   resolveEntityBox?: (entityId: string) => Box | undefined
   viewport: Viewport
@@ -255,7 +285,7 @@ export function ContextBar({
   const maxCenter = Math.max(minCenter, safeMaxRight - barDims.width / 2)
   let centerX = Math.max(minCenter, Math.min(maxCenter, sx + sw / 2))
 
-  // Place above selection with grip clearance; flip below if near top header.
+  // Place above selection with grip clearance; flip below or beside if constrained or overlapping connector segments.
   const minTop = 12
   const bottomSafe = canvasSize.height - 62
   const maxTop = Math.max(minTop, bottomSafe - barDims.height)
@@ -263,17 +293,71 @@ export function ContextBar({
   if (top < minTop) {
     top = sy + sh + 16
   }
-  if (routeBounds && (top > maxTop || top < minTop)) {
-    const left = sx - barDims.width / 2 - 20
-    const right = sx + sw + barDims.width / 2 + 20
-    if (left >= minCenter || right <= maxCenter) {
-      centerX = left >= minCenter ? left : right
-      top = Math.max(minTop, Math.min(maxTop, sy + sh / 2 - barDims.height / 2))
-    } else {
-      top = sy - minTop > bottomSafe - sy - sh ? minTop : maxTop
+  if (routeBounds) {
+    const screenRoute = (avoidRoutePoints ?? []).map(p => ({
+      x: p.x * viewport.zoom + viewport.x,
+      y: p.y * viewport.zoom + viewport.y,
+    }))
+    const pad = 14
+    const overlapCost = (cx: number, t: number) => {
+      const padded: Box = {
+        x: cx - barDims.width / 2 - pad,
+        y: t - pad,
+        width: barDims.width + pad * 2,
+        height: barDims.height + pad * 2,
+      }
+      if (!screenRoute.length) {
+        const ix = Math.max(0, Math.min(padded.x + padded.width, sx + sw) - Math.max(padded.x, sx))
+        const iy = Math.max(0, Math.min(padded.y + padded.height, sy + sh) - Math.max(padded.y, sy))
+        return ix * iy > 0 ? 10 : 0
+      }
+      let hits = 0
+      for (let i = 0; i < screenRoute.length; i++) {
+        const p = screenRoute[i]
+        if (p.x >= padded.x && p.x <= padded.x + padded.width && p.y >= padded.y && p.y <= padded.y + padded.height) {
+          hits += 2
+        }
+        if (i > 0 && segmentHitsBox(screenRoute[i - 1], p, padded)) {
+          hits += 3
+        }
+      }
+      return hits
     }
+
+    const midY = sy + sh / 2 - barDims.height / 2
+    const candidates: Array<{ cx: number; t: number }> = [
+      { cx: sx + sw / 2, t: sy - barDims.height - 18 },
+      { cx: sx + sw / 2, t: sy + sh + 18 },
+      { cx: sx + sw + barDims.width / 2 + 22, t: midY },
+      { cx: sx - barDims.width / 2 - 22, t: midY },
+      { cx: sx + sw + barDims.width / 2 + 22, t: minTop },
+      { cx: sx - barDims.width / 2 - 22, t: minTop },
+      { cx: sx + sw + barDims.width / 2 + 22, t: maxTop },
+      { cx: sx - barDims.width / 2 - 22, t: maxTop },
+      { cx: minCenter, t: minTop },
+      { cx: maxCenter, t: minTop },
+    ]
+
+    let bestCx = centerX
+    let bestTop = Math.max(minTop, Math.min(maxTop, top))
+    let bestScore = Infinity
+    for (const cand of candidates) {
+      const clampedCx = Math.max(minCenter, Math.min(maxCenter, cand.cx))
+      const clampedTop = Math.max(minTop, Math.min(maxTop, cand.t))
+      const offTarget = (Math.abs(clampedCx - cand.cx) > 2 || Math.abs(clampedTop - cand.t) > 2) ? 0.5 : 0
+      const cost = overlapCost(clampedCx, clampedTop) + offTarget
+      if (cost < bestScore) {
+        bestScore = cost
+        bestCx = clampedCx
+        bestTop = clampedTop
+        if (cost === 0) break
+      }
+    }
+    centerX = bestCx
+    top = bestTop
+  } else {
+    top = Math.max(minTop, Math.min(maxTop, top))
   }
-  top = Math.max(minTop, Math.min(maxTop, top))
 
   const spaceBelow = bottomSafe - (top + barDims.height + 6)
   const spaceAbove = top - 6 - minTop

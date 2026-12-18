@@ -2251,7 +2251,12 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         resolveEntityBox={id => model.boxes.get(id) ?? model.connectableBoxes.get(id)}
         routeBounds={(() => {
           const id = activeLink?.id ?? (singleEntity?.kind === 'line' ? singleEntity.id : undefined)
-          return id && model.routes.get(id)?.geometry?.route ? connectorBounds(id) : undefined
+          return id ? connectorBounds(id) : undefined
+        })()}
+        avoidRoutePoints={(() => {
+          const id = activeLink?.id ?? (singleEntity?.kind === 'line' ? singleEntity.id : undefined)
+          const computed = id ? model.computedRoutes.get(id) : undefined
+          return computed ? (computed.vertices ?? computed.samples) : undefined
         })()}
         edgePoint={(activeLink || singleEntity?.kind === 'line') ? (() => {
           const targetId = activeLink?.id ?? singleEntity?.id
