@@ -18,7 +18,7 @@ const (
 
 var requiredOperations = []string{
 	"handshake", "validate_document", "fingerprint", "evaluate_commands", "evaluate_patch",
-	"compile_exchange", "export_context", "layout", "visual_diagnostics",
+	"compile_exchange", "export_context", "layout", "visual_diagnostics", "capabilities",
 }
 
 type Request struct {
@@ -63,7 +63,7 @@ var fingerprint = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func encodeRequest(req Request, id string) ([]byte, identity, error) {
 	want := identity{ProtocolVersion: protocolVersion, CorrelationID: id, Operation: req.Operation}
-	if req.Operation != "handshake" {
+	if req.Operation != "handshake" && req.Operation != "capabilities" {
 		revision, err := strconv.ParseInt(req.BaseRevision, 10, 64)
 		if req.DocumentID == "" || len(req.DocumentID) > 200 || err != nil || revision < 0 || strconv.FormatInt(revision, 10) != req.BaseRevision {
 			return nil, want, errors.New("worker request requires a document ID and canonical base revision")
@@ -85,9 +85,42 @@ func encodeRequest(req Request, id string) ([]byte, identity, error) {
 		return nil, want, err
 	}
 	if len(data) > maxFrameBytes {
-		return nil, want, errors.New("worker request exceeds the frame size limit")
+		return nil, want, &DomainError{Code: "too_large", Message: "The worker request exceeds the frame size limit."}
+	}
+	if JSONTooDeep(data, 96) {
+		return nil, want, &DomainError{Code: "too_deep", Message: "The worker request exceeds the JSON nesting limit."}
 	}
 	return append(data, '\n'), want, nil
+}
+
+// JSONTooDeep checks nesting in syntactically valid JSON, ignoring brackets in strings.
+func JSONTooDeep(body []byte, limit int) bool {
+	depth := 0
+	inString := false
+	for i := 0; i < len(body); i++ {
+		ch := body[i]
+		if inString {
+			switch ch {
+			case '\\':
+				i++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > limit {
+				return true
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return false
 }
 
 func sameValue(a, b *string) bool {

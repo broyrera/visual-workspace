@@ -197,3 +197,23 @@ test('color swatches render cleanly, empty board shows quick-start guide, and un
   await expect(page.getByLabel('Empty canvas guide')).toBeVisible()
   await expect(page.locator('.react-flow__minimap')).toHaveCount(0)
 })
+
+test('unified shape palette exposes categorized shapes and semantic objects with drag-and-drop', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Choose shape kind' }).click()
+  const palette = page.getByRole('menu', { name: 'Shape palette' })
+  await expect(palette).toBeVisible()
+  await expect(palette.getByRole('tab', { name: 'Database' })).toBeVisible()
+
+  await palette.getByLabel('Search objects').fill('ERD')
+  const erdCard = palette.getByRole('menuitem', { name: 'ERD Table' })
+  await expect(erdCard).toBeVisible()
+
+  await erdCard.dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 640, y: 380 } })
+  await expect(page.getByLabel('Entity inspector')).toBeVisible()
+  await expect(page.locator('.react-flow__node', { hasText: 'new_table' })).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(palette).toHaveCount(0)
+})

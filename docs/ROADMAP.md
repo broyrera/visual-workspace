@@ -16,8 +16,10 @@ Visual Workspace is a general-purpose, AI-editable visual thinking canvas. Devel
 | 6.5 | [Phase 5.3 — Structured semantic nodes](PHASE-5.3.md) | Implemented | Product and technical objects, Markdown documents, ERD column ports and cardinalities, reusable custom templates, and Live Canvas schemas |
 | 7 | [Phase 7.5 — Visual inspection and feedback](PHASE-7.5.md) | MVP complete | Scoped browser PNG capture through `get_canvas_render` and a bounded visual feedback workflow |
 | 7.5 | [Phases 6.1–6.2 — Shared engine and worker foundation](PHASE-6.1-6.2.md) | Complete | Shared TypeScript engine, stateless Node worker, Go supervisor, health and readiness |
-| 8 | Phase 6 — Workspace management | Next | Multiple boards, search, organization, backup/restore, and the staged Go backend for hosted workspaces and permissions |
-| 9 | Phase 8 — Personal release | Planned | PWA packaging, offline shell, companion server distribution, accessibility & cross-browser release checks |
+| 8 | [Phase 6.3 — Hosted Workspace MVP](PHASE-6.3.md) | Implemented | Accounts, workspace library, PostgreSQL-backed visual documents, revision-checked hosted editing, and draft recovery |
+| 8.5 | [Phase 6.4 — Hosted collaboration](PHASE-6.4.md) | Implemented | Workspace invitations, member management, authenticated revision notifications, presence, and reconnect |
+| 8.75 | [Phase 7.6 — Remote MCP and hosted AI collaboration](PHASE-7.6.md) | Implemented | Scoped agent tokens, Streamable HTTP, headless hosted editing, and live agent attribution |
+| 9 | Phase 8 — Hosted release and final stabilization | Next | Hosted release, offline shell, companion server distribution, accessibility and cross-browser release checks |
 
 ## Hosted workspace rollout
 
@@ -28,7 +30,7 @@ Phase 7.5 builds on the local Live Canvas. Phase 6 introduces hosted workspaces 
 3. **Ship hosted persistence and access control.** Add the Go modular monolith with Chi, pgx, sqlc and Goose. Implement authenticated workspaces and board permissions, PostgreSQL snapshots and revisions, transactional recovery and idempotent writes through the worker. Introduce explicit local-board import and the IndexedDB hosted cache. Require PostgreSQL integration coverage for competing writers, permission revocation during validation, repeated requests, and failed commit or backup. Verify local boards and drafts survive failed imports and conflicts.
 4. **Add hosted collaboration sessions.** Add authenticated WebSocket subscriptions, revision notifications and reconnect/resync. Test two browser clients editing from the same revision, optimistic rollback and draft recovery, missed notifications, and revoked access. Keep presence ephemeral and use the same PostgreSQL commit path for every edit.
 
-Remote MCP is a later Phase 7.3 follow-up that depends on the hosted access-control and mutation path. Add it as a Go adapter after that path is verified. Cover scoped agent access, preview and apply, stale revisions, destructive confirmations, and disconnects without changing the local stdio workflow.
+Phase 7.6 adds Remote MCP over the hosted access-control and mutation path. Scoped agent credentials support revision-checked editing, previews, and headless diagnostics alongside the local stdio workflow.
 
 ## Phase 7.4 Visual Reasoning Principles (Recorded in Phase 5.2-R)
 

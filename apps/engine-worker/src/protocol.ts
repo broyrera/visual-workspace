@@ -10,7 +10,7 @@ const MAX_DEPTH = 96
 
 export const operations = [
   'handshake', 'validate_document', 'fingerprint', 'evaluate_commands', 'evaluate_patch',
-  'compile_exchange', 'export_context', 'layout', 'visual_diagnostics',
+  'compile_exchange', 'export_context', 'layout', 'visual_diagnostics', 'capabilities',
 ] as const
 
 const header = {
@@ -38,6 +38,7 @@ const direction = z.enum(['RIGHT', 'LEFT', 'DOWN', 'UP']).optional()
 
 export const requestSchema = z.discriminatedUnion('operation', [
   z.strictObject({ ...header, operation: z.literal('handshake'), documentId: z.null(), baseRevision: z.null() }),
+  z.strictObject({ ...header, operation: z.literal('capabilities'), documentId: z.null(), baseRevision: z.null() }),
   z.strictObject({ ...documentHeader, operation: z.literal('validate_document'), board: z.unknown() }),
   z.strictObject({ ...document, operation: z.literal('fingerprint') }),
   z.strictObject({

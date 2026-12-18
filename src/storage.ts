@@ -131,6 +131,14 @@ export function openBoard() {
   return openBoardWithStore(dexieBoardStore, () => localStorage.getItem(legacyKey))
 }
 
+export async function readLocalBoardForImport(): Promise<DocumentSnapshot> {
+  const saved = await boards.get(storageKey)
+  const legacy = saved ? null : localStorage.getItem(legacyKey)
+  const snapshot: Snapshot | null = saved ? normalizeStored(saved) : legacy ? decode(legacy) : null
+  if (!snapshot) throw new Error('There is no saved local board on this browser origin.')
+  return { ...snapshot, metadata: snapshot.metadata ?? createMetadata(DEFAULT_BOARD_TITLE) }
+}
+
 // The read and conditional write share a transaction across tabs.
 export function saveBoard(snapshot: DocumentSnapshot, expectedRevision = 0, recoveryId = crypto.randomUUID()) {
   return db.transaction('rw', boards, recovery, async () => {

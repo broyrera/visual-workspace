@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import {
   MAX_DOCUMENT_BYTES, MAX_PATCH_OPERATIONS, analyzeBoardVisualQuality, compileExchange, computeBoardFingerprint,
   computeCompositionLayout, computeHierarchyLayout, evaluatePatchTransaction, evaluateTransaction,
-  exportContext, validateBoard, type CommandExecutionContext, type DocumentCommand,
+  exportContext, prepareImport, semanticCapabilities, validateBoard, type CommandExecutionContext, type DocumentCommand,
   type DocumentState, type TransactionCandidate,
 } from '@visual-workspace/document-engine'
 import { createNodeElkLayoutProvider, createNodeElkRunner } from '@visual-workspace/document-engine/layout/elk-node'
@@ -70,6 +70,19 @@ function checkedCandidate(
 
 export async function handle(request: Request): Promise<unknown> {
   if (request.operation === 'handshake') return { build: WORKER_BUILD, boardSchemaVersions: [4], operations }
+  if (request.operation === 'capabilities') return {
+    documentSchemaVersion: 4,
+    semanticTypes: semanticCapabilities(),
+    exchangeFormats: {
+      fullDocument: { format: 'visual-workspace-document', versions: [1] },
+      compactExchange: { format: 'visual-workspace', versions: [1, 2, 3] },
+      patch: { format: 'visual-workspace-patch', versions: [1, 2] },
+      context: { format: 'visual-workspace-context', versions: [1, 2] },
+    },
+    layoutAlgorithms: ['mindmap', 'composition'],
+    compositionModes: ['free', 'hierarchy', 'layered', 'grid', 'linear-horizontal', 'linear-vertical'],
+    visualInspection: { structuredDiagnostics: true, rendering: 'unsupported_rendering' },
+  }
   if (request.operation === 'validate_document') return { board: checkedBoard(request.board, true) }
 
   const metadata = request.snapshot.metadata
@@ -98,6 +111,29 @@ export async function handle(request: Request): Promise<unknown> {
     }
     case 'compile_exchange': {
       withinDocumentLimit(request.exchange)
+      if (request.mode === 'replace' && request.exchange && typeof request.exchange === 'object' &&
+          (!('format' in request.exchange) || request.exchange.format === 'visual-workspace-document')) {
+        const imported = await prepareImport(JSON.stringify(request.exchange), {
+          mode: 'replace', current: snapshot, baseEditorRevision: request.baseRevision,
+        })
+        if (!imported.ok) throw new OperationError('invalid_exchange', 'Document import failed.', imported.issues)
+        const result = await evaluateTransaction(snapshot, {
+          actor: 'import',
+          commands: [{
+            type: 'replaceDocument',
+            state: {
+              board: imported.prepared.nextState.board,
+              metadata: {
+                ...metadata,
+                title: imported.prepared.sourceFormat === 'legacy-snapshot' ? metadata.title : imported.prepared.nextState.metadata.title,
+                updatedAt: request.execution.timestamp,
+              },
+            },
+          }],
+          warnings: imported.prepared.warnings.map(warning => warning.message),
+        }, executionContext(request.execution, 'import'))
+        return checkedCandidate(result, snapshot, request.execution.timestamp)
+      }
       const compiled = await compileExchange(request.exchange, {
         existingDocument: request.mode === 'append' ? board : undefined,
         mode: request.mode, direction: request.direction, layoutProvider: createNodeElkLayoutProvider(),

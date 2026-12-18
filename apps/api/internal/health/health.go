@@ -18,7 +18,7 @@ func Live(w http.ResponseWriter, _ *http.Request) {
 func Ready(ready func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		if !ready() {
-			respond(w, http.StatusServiceUnavailable, "worker_unavailable")
+			respond(w, http.StatusServiceUnavailable, "dependencies_unavailable")
 			return
 		}
 		respond(w, http.StatusOK, "ready")

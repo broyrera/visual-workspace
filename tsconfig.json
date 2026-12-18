@@ -19,6 +19,7 @@
     "server",
     "tests",
     "playwright.config.ts",
+    "vite.config.ts",
     "apps/engine-worker/src"
   ]
 }

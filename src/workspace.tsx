@@ -8,6 +8,13 @@ import { EdgeLayer } from './edge-layer'
 import { BoardMinimap } from './board-minimap'
 import { useViewportScene } from './viewport-scene'
 import { createSaveQueue } from './save-queue'
+import { api, documentPath, downloadJson, type HostedDocument, type StorageMode } from './hosted/api'
+import { createHostedEditor, type HostedStatus } from './hosted/editor'
+import type { Draft } from './hosted/cache'
+import { CollaborationStatus, Collaborators, RemoteCursors } from './hosted/presence'
+import { ShareDialog } from './hosted/sharing'
+import { AgentIntegrations } from './hosted/agent-integrations'
+import { exportDocument } from './exchange'
 import { NotesDialog } from './notes'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointer } from 'react'
 import { useStore } from 'zustand'
@@ -87,7 +94,7 @@ import { CanvasMenu, Dialog, LayoutDialog, type LayoutOptions, type MenuAction }
 import { ExchangeDialog, type ExchangeTab } from './exchange-ui'
 import { EntityInspector, Inspector, type ConnectionUpdatePatch } from './inspector'
 import { Drawing } from './drawing'
-import { Toolbar } from './toolbar'
+import { LIBRARY_DRAG_MIME, Toolbar, type LibraryDragPayload } from './toolbar'
 import { useCanvasBridge } from './integration/bridge-context'
 import { IntegrationStatus } from './integration/integration-status'
 
@@ -161,6 +168,24 @@ function PrimitiveCreator({
     endEndpoint: ConnectorEndpoint
     endSnap: AttachmentCandidate | null
   } | null>(null)
+
+  const constrainPoint = (start: Point, end: Point, shift: boolean): Point => {
+    if (!shift) return end
+    const dx = end.x - start.x
+    const dy = end.y - start.y
+    if (kind === 'line') {
+      const length = Math.hypot(dx, dy)
+      if (length < 1) return end
+      const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+      return { x: start.x + Math.cos(angle) * length, y: start.y + Math.sin(angle) * length }
+    }
+    if (kind === 'text') return end
+    const side = Math.max(Math.abs(dx), Math.abs(dy))
+    return {
+      x: start.x + (dx < 0 ? -side : side),
+      y: start.y + (dy < 0 ? -side : side),
+    }
+  }
 
   useEffect(() => {
     const abort = () => {
@@ -253,34 +278,98 @@ function PrimitiveCreator({
   }
 
   const activeSnap = draft?.snap ?? hoverSnap
+  const previewX = draft ? Math.min(draft.start.x, draft.end.x) : 0
+  const previewY = draft ? Math.min(draft.start.y, draft.end.y) : 0
+  const previewW = draft ? Math.max(4, Math.abs(draft.end.x - draft.start.x)) : 0
+  const previewH = draft ? Math.max(4, Math.abs(draft.end.y - draft.start.y)) : 0
+  const previewStroke = kind === 'sticky' ? '#d0b078' : kind === 'line' ? '#8ab8be' : '#7da5d4'
+  const previewFill = kind === 'sticky' ? '#2d281f66' : kind === 'container' ? '#171b234d' : '#7da5d41a'
+  const showDimensions = draft && Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) >= 12
+
+  const renderShapePreview = () => {
+    if (kind === 'line' && draft) {
+      return (
+        <line
+          x1={draft.start.x}
+          y1={draft.start.y}
+          x2={draft.end.x}
+          y2={draft.end.y}
+          stroke={previewStroke}
+          strokeWidth={2}
+          strokeDasharray="6 4"
+        />
+      )
+    }
+    if (kind === 'shape') {
+      if (shapeKind === 'ellipse') {
+        return (
+          <ellipse
+            cx={previewX + previewW / 2}
+            cy={previewY + previewH / 2}
+            rx={previewW / 2}
+            ry={previewH / 2}
+            fill={previewFill}
+            stroke={previewStroke}
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+          />
+        )
+      }
+      if (shapeKind === 'diamond') {
+        const cx = previewX + previewW / 2
+        const cy = previewY + previewH / 2
+        return (
+          <polygon
+            points={`${cx},${previewY} ${previewX + previewW},${cy} ${cx},${previewY + previewH} ${previewX},${cy}`}
+            fill={previewFill}
+            stroke={previewStroke}
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+          />
+        )
+      }
+      if (shapeKind === 'cylinder') {
+        const ry = Math.min(14, Math.max(4, previewH * 0.14))
+        const rx = previewW / 2
+        const cx = previewX + rx
+        return (
+          <g fill={previewFill} stroke={previewStroke} strokeWidth={1.5} strokeDasharray="6 4">
+            <path d={`M ${previewX} ${previewY + ry} V ${previewY + previewH - ry} A ${rx} ${ry} 0 0 0 ${previewX + previewW} ${previewY + previewH - ry} V ${previewY + ry} Z`} />
+            <ellipse cx={cx} cy={previewY + ry} rx={rx} ry={ry} />
+          </g>
+        )
+      }
+    }
+    return (
+      <rect
+        x={previewX}
+        y={previewY}
+        width={previewW}
+        height={previewH}
+        rx={kind === 'shape' && shapeKind === 'rounded-rectangle' ? 14 : kind === 'container' ? 8 : 4}
+        fill={kind === 'text' ? 'transparent' : previewFill}
+        stroke={previewStroke}
+        strokeWidth={1.5}
+        strokeDasharray="6 4"
+      />
+    )
+  }
 
   return <>
     <ViewportPortal>
       <SnapIndicatorSvg candidate={kind === 'line' ? activeSnap : null} />
       {draft && (
         <svg className="draft-primitive" width="1" height="1" aria-hidden="true">
-          {kind === 'line' ? (
-            <line
-              x1={draft.start.x}
-              y1={draft.start.y}
-              x2={draft.end.x}
-              y2={draft.end.y}
-              stroke="#8ab8be"
-              strokeWidth={2}
-              strokeDasharray="6 4"
-            />
-          ) : (
-            <rect
-              x={Math.min(draft.start.x, draft.end.x)}
-              y={Math.min(draft.start.y, draft.end.y)}
-              width={Math.max(4, Math.abs(draft.end.x - draft.start.x))}
-              height={Math.max(4, Math.abs(draft.end.y - draft.start.y))}
-              rx={4}
-              fill="#7da5d41a"
-              stroke="#7da5d4"
-              strokeWidth={1.5}
-              strokeDasharray="6 4"
-            />
+          {renderShapePreview()}
+          {showDimensions && (
+            <g transform={`translate(${kind === 'line' ? (draft.start.x + draft.end.x) / 2 : previewX + previewW / 2}, ${(kind === 'line' ? Math.max(draft.start.y, draft.end.y) : previewY + previewH) + 18})`}>
+              <rect x={-36} y={-10} width={72} height={18} rx={4} fill="#141820e6" stroke="#3b4557" strokeWidth={1} />
+              <text x={0} y={2} textAnchor="middle" fontSize={10} fill="#ccd7e4" fontFamily="Inter, system-ui, sans-serif">
+                {kind === 'line'
+                  ? `${Math.round(Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y))} px`
+                  : `${Math.round(previewW)} × ${Math.round(previewH)}`}
+              </text>
+            </g>
           )}
         </svg>
       )}
@@ -306,15 +395,16 @@ function PrimitiveCreator({
         setDraft({ start: startSnap.point, end: startSnap.point, snap: startSnap.candidate })
       }}
       onPointerMove={event => {
-        const p = position(event)
+        const raw = position(event)
         if (!gesture.current) {
           if (kind === 'line') {
-            const hover = snapAt(p, event.altKey)
+            const hover = snapAt(raw, event.altKey)
             setHoverSnap(hover.candidate)
           }
           return
         }
         if (gesture.current.pointer !== event.pointerId) return
+        const p = constrainPoint(gesture.current.start, raw, event.shiftKey)
         gesture.current.end = p
         const endSnap = snapAt(p, event.altKey, gesture.current.startPoint)
         gesture.current.endEndpoint = endSnap.endpoint
@@ -331,7 +421,20 @@ function PrimitiveCreator({
   </>
 }
 
-export function Workspace() {
+type HostedView = { doc: HostedDocument; accountId: string; drafts: Draft[]; offline?: boolean }
+
+export function Workspace(props: { storageMode?: 'local' } | { storageMode: 'hosted'; hosted: HostedView }) {
+  const mode: StorageMode = props.storageMode ?? 'local'
+  if (mode === 'hosted' && props.storageMode === 'hosted') {
+    const { hosted } = props
+    const initial: Initial = { board: hosted.doc.board, metadata: hosted.doc.metadata,
+      viewport: initialViewport, revision: 0, restored: true, error: false }
+    return <ReactFlowProvider><BoardView initial={initial} hosted={hosted} /></ReactFlowProvider>
+  }
+  return <LocalWorkspace />
+}
+
+function LocalWorkspace() {
   const [initial, setInitial] = useState<Initial | null>(null)
   useEffect(() => {
     let mounted = true
@@ -348,9 +451,20 @@ export function Workspace() {
   return initial ? <ReactFlowProvider><BoardView initial={initial} /></ReactFlowProvider> : <main className="loading">Opening local board…</main>
 }
 
-function BoardView({ initial }: { initial: Initial }) {
+function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView }) {
   const [canvasModel] = useState(createCanvasProjection)
-  const [editor] = useState(() => createEditor(initial.board, initial.metadata, initial.viewport))
+  const [notice, setNotice] = useState('')
+  const [showDrafts, setShowDrafts] = useState(false)
+  const [confirmHostedSave, setConfirmHostedSave] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [integrations, setIntegrations] = useState(false)
+  const [hostedMessage, setHostedMessage] = useState('')
+  const [saveStatus, setSaveStatus] = useState<string>(() => hosted ?
+    (hosted.doc.role === 'viewer' || hosted.doc.archivedAt ? 'Read only' : hosted.offline ? 'Offline · cached copy' : 'Saved to workspace') :
+    initial.error ? 'Local data unavailable · saving paused' : 'Saved locally')
+  const [hostedEditor] = useState(() => hosted && createHostedEditor(hosted.doc, hosted.accountId, initial.viewport,
+    (status: HostedStatus, message) => { setSaveStatus(status); setHostedMessage(message ?? '') }))
+  const [editor] = useState(() => hostedEditor?.editor ?? createEditor(initial.board, initial.metadata, initial.viewport))
   const {
     history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned, activeGroupId,
     beginInteraction, endInteraction, dispatchCommand, dispatchTransaction, commitPreparedTransaction, back, forward,
@@ -372,7 +486,6 @@ function BoardView({ initial }: { initial: Initial }) {
 
   const [menu, setMenu] = useState<MenuTarget>({ point: { x: 0, y: 0 } })
   const [dialog, setDialog] = useState<EditorDialog | null>(null)
-  const [saveStatus, setSaveStatus] = useState(initial.error ? 'Local data unavailable · saving paused' : 'Saved locally')
   const storageRevision = useRef(initial.revision)
   const [saveQueue] = useState(() => {
     let revision = initial.revision
@@ -386,7 +499,6 @@ function BoardView({ initial }: { initial: Initial }) {
     }, error => setSaveStatus(error ? 'Could not save locally' : conflict ? 'Conflict · draft backed up' : 'Saved locally'))
   })
   const previousSave = useRef({ present: history.present, viewport })
-  const [notice, setNotice] = useState('')
   const [help, setHelp] = useState(false)
   const [temporaryPan, setTemporaryPan] = useState(false)
   const pan = tool === 'pan' || temporaryPan
@@ -402,13 +514,16 @@ function BoardView({ initial }: { initial: Initial }) {
   const [dropTargetId, setDropTargetId] = useState<string | null>(null)
 
   useEffect(() => {
-    if (initial.error || (previousSave.current.present === history.present && previousSave.current.viewport === viewport)) return
+    if (hostedEditor || initial.error || (previousSave.current.present === history.present && previousSave.current.viewport === viewport)) return
     previousSave.current = { present: history.present, viewport }
     setSaveStatus('Saving…')
     saveQueue.schedule({ board, metadata, viewport })
-  }, [board, metadata, history.present, viewport, initial.error, saveQueue])
+  }, [board, metadata, history.present, viewport, initial.error, saveQueue, hostedEditor])
+
+  useEffect(() => hostedEditor?.attach(), [hostedEditor])
 
   useEffect(() => {
+    if (hostedEditor) return
     const flush = () => { void saveQueue.flush() }
     const hidden = () => { if (document.visibilityState === 'hidden') flush() }
     window.addEventListener('pagehide', flush)
@@ -418,18 +533,19 @@ function BoardView({ initial }: { initial: Initial }) {
       document.removeEventListener('visibilitychange', hidden)
       flush()
     }
-  }, [saveQueue])
+  }, [saveQueue, hostedEditor])
 
   useEffect(() => {
-    if (saveStatus !== 'Saving…' && saveStatus !== 'Could not save locally') return
+    if (hostedEditor ? !hostedEditor.hasDraft : saveStatus !== 'Saving…' && saveStatus !== 'Could not save locally') return
     const warn = (event: BeforeUnloadEvent) => {
-      void saveQueue.flush()
+      if (hostedEditor) void hostedEditor.flush()
+      else void saveQueue.flush()
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [saveStatus, saveQueue])
+  }, [saveStatus, saveQueue, hostedEditor])
 
   function retrySave() {
     setSaveStatus('Saving…')
@@ -668,7 +784,10 @@ function BoardView({ initial }: { initial: Initial }) {
   const openNotes = (item: 'node' | 'edge', id: string) => setDialog({ kind: 'notes', item, id })
   const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null, inspector: false })
   const [held, setHeld] = useState<string>()
+  const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
+  const marqueeGesture = useRef<{ pointer: number; start: Point; end: Point; active: boolean } | null>(null)
   const [showMinimap, setShowMinimap] = useState(true)
+  const [libraryOpen, setLibraryOpen] = useState(false)
   const [movingViewport, setMovingViewport] = useState(false)
   const [canvasSize, setCanvasSize] = useState({ width: 1280, height: 648 })
 
@@ -788,6 +907,7 @@ function BoardView({ initial }: { initial: Initial }) {
   }
 
   const bridge = useCanvasBridge({
+    enabled: !hosted,
     editor,
     renderCanvas: async (request, state) => {
       const width = section.current?.clientWidth ?? 0
@@ -830,9 +950,9 @@ function BoardView({ initial }: { initial: Initial }) {
     .map(entity => ({ id: entity.id, label: getEntityText(entity) || entity.id }))
   const semanticUpdate = (id: string, changes: EntityPatch) => dispatchCommand({ type: 'updateEntity', id, changes }).ok
 
-  function newSemantic(type: SemanticType, template?: CustomTemplate) {
+  function newSemantic(type: SemanticType, template?: CustomTemplate, at?: Point) {
     const id = crypto.randomUUID()
-    const position = flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    const basePoint = at ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
     const data = type === 'custom' ? template
       ? { title: template.name, template, values: {} }
       : {
@@ -841,22 +961,72 @@ function BoardView({ initial }: { initial: Initial }) {
           values: {},
         }
       : undefined
-    const entity = createSemanticEntity(type, id, position, data)
-    const bounds = { ...position, ...entity.size }
-    for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
-      const candidate = { ...bounds, y: position.y + offset * (entity.size.height + 36) }
-      if (!scene.nodes.some(node => {
-        const x = node.position.x
-        const y = node.position.y
-        return candidate.x < x + (node.width ?? 0) + 16 && candidate.x + candidate.width + 16 > x &&
-          candidate.y < y + (node.height ?? 0) + 16 && candidate.y + candidate.height + 16 > y
-      })) {
-        entity.position = { x: candidate.x, y: candidate.y }
-        break
+    const entity = createSemanticEntity(type, id, basePoint, data)
+    if (at) {
+      entity.position = { x: at.x - entity.size.width / 2, y: at.y - entity.size.height / 2 }
+    } else {
+      const bounds = { ...basePoint, ...entity.size }
+      for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+        const candidate = { ...bounds, y: basePoint.y + offset * (entity.size.height + 36) }
+        if (!scene.nodes.some(node => {
+          const x = node.position.x
+          const y = node.position.y
+          return candidate.x < x + (node.width ?? 0) + 16 && candidate.x + candidate.width + 16 > x &&
+            candidate.y < y + (node.height ?? 0) + 16 && candidate.y + candidate.height + 16 > y
+        })) {
+          entity.position = { x: candidate.x, y: candidate.y }
+          break
+        }
       }
     }
     if (dispatchCommand({ type: 'createEntity', entity }).ok) {
       set({ selected: [id], focus: null, tool: 'select', inspector: true })
+    }
+  }
+
+  function dropLibraryItem(payload: LibraryDragPayload, at: Point) {
+    if (hostedEditor?.readOnly) return
+    if (payload.kind === 'mindmap') {
+      createNodeDirect(at)
+      return
+    }
+    if (payload.kind === 'semantic') {
+      newSemantic(payload.semanticType, payload.template, at)
+      return
+    }
+    if (!CREATION_TOOLS.has(payload.tool)) return
+    const createKind = payload.tool as Exclude<CreateKind, 'line'>
+    const id = crypto.randomUUID()
+    const defaultSize = DEFAULT_ENTITY_SIZES[createKind]
+    const base = createDefaultEntity(createKind, id, at, { shape: payload.shape ?? shapeKind }) as Exclude<
+      VisualEntity,
+      { kind: 'line' } | { kind: 'freehand' }
+    >
+    const entity = {
+      ...base,
+      position: { x: at.x - defaultSize.width / 2, y: at.y - defaultSize.height / 2 },
+    } as VisualEntity
+    if (dispatchCommand({ type: 'createEntity', entity }).ok) {
+      set({ selected: [id], focus: null, tool: 'select', inspector: inspectorPinned })
+    }
+  }
+
+  function createNodeDirect(at?: Point) {
+    const id = crypto.randomUUID()
+    const base = at ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    let position = at ? { x: at.x - cardSize.width / 2, y: at.y - cardSize.height / 2 } : base
+    if (!at) {
+      for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+        const y = base.y + offset * (cardSize.height + 28)
+        if (!mindmapNodes.some(node => Math.abs(node.position.x - base.x) < cardSize.width + 16 &&
+          Math.abs(node.position.y - y) < cardSize.height + 16)) {
+          position = { x: base.x, y }
+          break
+        }
+      }
+    }
+    if (dispatchCommand({ type: 'createNode', id, title: 'New node', position }).ok) {
+      set({ selected: [id], focus: null, tool: 'select' })
     }
   }
 
@@ -1449,7 +1619,7 @@ function BoardView({ initial }: { initial: Initial }) {
       { label: 'Select all', dividerBefore: true, shortcut: 'selectAll', run: selectAll },
       { label: 'Auto layout entire canvas', shortcut: 'layout', run: () => openLayout('all', []) },
       { label: 'Fit canvas', run: fit },
-      { label: 'Import / Export JSON', dividerBefore: true, run: () => setDialog({ kind: 'exchange', tab: 'import' }) },
+      { label: hosted ? 'Export JSON' : 'Import / Export JSON', dividerBefore: true, run: () => setDialog({ kind: 'exchange', tab: hosted ? 'export' : 'import' }) },
       { label: 'Apply Patch JSON', run: () => setDialog({ kind: 'exchange', tab: 'patch' }) },
       { label: 'Rename board', run: () => setDialog({ kind: 'boardTitle' }) },
     ]
@@ -1509,8 +1679,10 @@ function BoardView({ initial }: { initial: Initial }) {
       case 'inspect':
         if (!activeLink && !activePrimitive) return false
         set({ inspector: !inspector }); return true
+      case 'library':
+        setLibraryOpen(open => !open); return true
       case 'notes': if (!notesTarget) return false; openNotes(notesTarget.item, notesTarget.id); return true
-      case 'create': newNode(); return true
+      case 'create': createNodeDirect(); return true
       case 'menu': {
         const keyboardNode = document.activeElement?.closest('.react-flow__node')
         const selector = active ? `.scene-edge[data-id="${CSS.escape(active.id)}"]`
@@ -1529,9 +1701,14 @@ function BoardView({ initial }: { initial: Initial }) {
       case 'undo': if (!history.past.length) return false; back(); return true
       case 'redo': if (!history.future.length) return false; forward(); return true
       case 'focus': if (!singleEntity) return false; focusNode(singleEntity.id); return true
-      case 'child': case 'sibling':
+      case 'child':
         if (!singleMindmap) return false
-        newNode(undefined, singleMindmap.id, action === 'sibling'); return true
+        newNode(undefined, singleMindmap.id, false); return true
+      case 'sibling':
+        if (singleMindmap) { newNode(undefined, singleMindmap.id, true); return true }
+        if (singleEntity?.kind === 'semantic') { handlers.editSemantic(singleEntity.id); return true }
+        if (singleTextEditable) { setDialog({ kind: 'name', id: singleTextEditable.id }); return true }
+        return false
       case 'rename':
         if (singleEntity?.kind === 'semantic') { handlers.editSemantic(singleEntity.id); return true }
         if (!singleTextEditable) return false
@@ -1581,40 +1758,158 @@ function BoardView({ initial }: { initial: Initial }) {
   const nameTarget = dialog?.kind === 'name' && dialog.id ? graph.entities.get(dialog.id) : undefined
   const closeDialog = () => { setDialog(null); section.current?.focus() }
 
-  return <main className="workspace">
+  const downloadDrafts = () => [...(hostedEditor?.hasDraft ? [hostedEditor.draft()] : []), ...(hosted?.drafts ?? [])].map(draft =>
+    <div key={draft.id} className="dialog-actions">
+      <span>Revision {draft.baseRevision} · {new Date(draft.updatedAt).toLocaleString()}</span>
+      <button type="button" onClick={() => void exportDocument(draft.snapshot).then(payload =>
+        downloadJson(draft.snapshot.metadata.title + '-draft', payload))}>Download draft</button>
+    </div>)
+
+  if (hostedEditor?.revoked) return <main className="hosted-auth"><section>
+    <a href="/hosted">← Workspaces</a><h1>Document access ended</h1><p role="alert">{hostedMessage}</p>
+    {downloadDrafts()}
+  </section></main>
+
+  return <main className={hosted ? 'workspace hosted-board' : 'workspace'}>
     <header className="topbar">
-      <div className="brand"><span className="brand-icon"><LayoutGrid size={15} /></span>Visual Workspace</div>
+      <div className="brand"><span className="brand-icon"><LayoutGrid size={15} /></span>
+        {hosted ? <a className="hosted-back" href={`/hosted?workspace=${hosted.doc.workspaceId}`}>← Library</a> :
+          <>Visual Workspace <a className="hosted-back local-hosted-link" href="/hosted">Hosted</a></>}
+      </div>
       <div className="board-name">
         <span className="breadcrumb">Workspace</span><span className="slash">/</span>
-        <span>{metadata.title}</span>
+        <span className="board-title" title={metadata.title}>{metadata.title}</span>
         <span className="board-meta">· {board.entities.length} {board.entities.length === 1 ? 'item' : 'items'}</span>
         <button type="button" className="icon rename-board" aria-label="Rename board" title="Rename board"
-          onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
+          disabled={hostedEditor?.readOnly} onClick={() => setDialog({ kind: 'boardTitle' })}><Pencil size={13} /></button>
       </div>
-      <div className="top-actions"><span className="save" role="status" title={saveStatus}><i /><span>{saveStatus}</span></span>
+      <div className="top-actions">
+        {hostedEditor && <><CollaborationStatus collaboration={hostedEditor.collaboration} />
+          <button className="topbar-btn" type="button" onClick={() => setSharing(true)}>Share</button>
+          <button className="topbar-btn" type="button" onClick={() => setIntegrations(true)}>AI Integrations</button></>}
+        <span className="save" role="status" title={hostedMessage || saveStatus}><i /><span>{saveStatus}</span></span>
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
           <button className="icon" aria-label="Download recovery copy" title="Download recovery copy" onClick={() => void downloadRecovery()}>↓</button>}
-        <IntegrationStatus
+        {hostedEditor?.canRetry && saveStatus !== 'Saving…' &&
+          <button className="icon" type="button" title="Retry hosted save" aria-label="Retry hosted save" onClick={() => {
+            if (hostedEditor.needsConfirmation) setConfirmHostedSave(true)
+            else hostedEditor.retry()
+          }}>↻</button>}
+        {hostedEditor && (hostedEditor.hasDraft || !!hosted?.drafts.length) &&
+          <button type="button" className="topbar-btn" onClick={() => setShowDrafts(true)}>Recover drafts</button>}
+        {bridge.snapshot && <IntegrationStatus
           snapshot={bridge.snapshot}
           onConnect={bridge.connect}
           onDisconnect={bridge.disconnect}
-        />
+        />}
         <button type="button" className="topbar-btn" aria-expanded={showLayers} onClick={() => setShowLayers(v => !v)}>
           <Layers size={13} /> Layers
         </button>
-        <button type="button" className="topbar-btn" onClick={() => setDialog({ kind: 'exchange', tab: 'export' })}>Import / Export</button>
+        <button type="button" className="topbar-btn" onClick={() => setDialog({ kind: 'exchange', tab: 'export' })}>{hosted ? 'Export' : 'Import / Export'}</button>
         <button className="icon" aria-label="Help" onClick={() => setHelp(!help)}><CircleHelp size={18} /></button>
       </div>
     </header>
     <section className="canvas" aria-label="Visual board" ref={section} tabIndex={-1} data-detail={scene.detail}
       onPointerDownCapture={event => {
         if (event.button !== 0 || !(event.target instanceof Element)) return
+        hostedEditor?.holdCanvas()
         const element = event.target.closest('[data-relation], .react-flow__node, .scene-edge')
         const id = element?.getAttribute('data-relation') ?? element?.getAttribute('data-id')
-        if (id) setHeld(id)
+        if (id) {
+          setHeld(id)
+          return
+        }
+        if (!pan && tool === 'select' && !event.target.closest('.react-flow__panel, .context-bar, .inspector, [role="dialog"], [role="menu"]')) {
+          const p = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+          const pointer = event.pointerId
+          const g = { pointer, start: p, end: p, active: false }
+          marqueeGesture.current = g
+          const onMove = (moveEvent: PointerEvent) => {
+            if (moveEvent.pointerId !== pointer || marqueeGesture.current !== g) return
+            const next = flow.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY })
+            g.end = next
+            if (!g.active && Math.hypot(next.x - g.start.x, next.y - g.start.y) > 4) {
+              g.active = true
+              suppressPaneClick.current = true
+            }
+            if (g.active) {
+              setMarquee({
+                x: Math.min(g.start.x, g.end.x),
+                y: Math.min(g.start.y, g.end.y),
+                width: Math.abs(g.end.x - g.start.x),
+                height: Math.abs(g.end.y - g.start.y),
+              })
+            }
+          }
+          const cleanup = () => {
+            window.removeEventListener('pointermove', onMove, true)
+            window.removeEventListener('pointerup', onUp, true)
+            window.removeEventListener('pointercancel', cleanup, true)
+            if (marqueeGesture.current === g) {
+              marqueeGesture.current = null
+              setMarquee(null)
+            }
+          }
+          const onUp = (upEvent: PointerEvent) => {
+            if (upEvent.pointerId !== pointer) return
+            const wasActive = g.active
+            const box = {
+              x: Math.min(g.start.x, g.end.x),
+              y: Math.min(g.start.y, g.end.y),
+              width: Math.abs(g.end.x - g.start.x),
+              height: Math.abs(g.end.y - g.start.y),
+            }
+            cleanup()
+            if (!wasActive) return
+            const compIndex = indexComposition(board)
+            const ids = new Set<string>()
+            for (const entity of board.entities) {
+              if (entity.hidden || entity.kind === 'line') continue
+              const b = getEntityBounds(entity)
+              if (b.x < box.x + box.width && b.x + b.width > box.x && b.y < box.y + box.height && b.y + b.height > box.y) {
+                let selectId = entity.id
+                while (true) {
+                  const pId = compIndex.parentById.get(selectId)
+                  if (!pId || pId === activeGroupId) break
+                  const parent = compIndex.entityMap.get(pId)
+                  if (parent?.kind !== 'group') break
+                  selectId = pId
+                }
+                ids.add(selectId)
+              }
+            }
+            set({ selected: [...ids], focus: null, routing: null, inspector: false })
+            setTimeout(() => { suppressPaneClick.current = false }, 50)
+          }
+          window.addEventListener('pointermove', onMove, true)
+          window.addEventListener('pointerup', onUp, true)
+          window.addEventListener('pointercancel', cleanup, true)
+        }
       }}
-      onPointerMove={event => { cursor.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) }}>
+      onPointerMove={event => {
+        cursor.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+        hostedEditor?.collaboration.stage({ cursor: cursor.current })
+      }}
+      onPointerLeave={() => hostedEditor?.collaboration.stage({ cursor: null })}
+      onDragOver={event => {
+        if (event.dataTransfer.types.includes(LIBRARY_DRAG_MIME)) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+        }
+      }}
+      onDrop={event => {
+        const raw = event.dataTransfer.getData(LIBRARY_DRAG_MIME)
+        if (!raw) return
+        event.preventDefault()
+        try {
+          const payload = JSON.parse(raw) as LibraryDragPayload
+          const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+          dropLibraryItem(payload, at)
+        } catch {
+          // Ignore malformed external drag payloads.
+        }
+      }}>
       <CanvasMenu actions={menuActions()} capture={captureMenu}>
       <ReactFlow<WorkspaceNode, Edge> className={target || (tool === 'connect' && source) ? 'picking-node' : undefined} nodes={scene.nodes} nodeTypes={nodeTypes}
         defaultViewport={initial.viewport} proOptions={{ hideAttribution: true }} onInit={() => { if (!initial.restored) fit() }}
@@ -1626,7 +1921,8 @@ function BoardView({ initial }: { initial: Initial }) {
           if (next.x !== previous.x || next.y !== previous.y || next.zoom !== previous.zoom) set({ viewport: next })
         }}
         colorMode="dark" nodesConnectable={false} deleteKeyCode={null} selectionKeyCode={null} panActivationKeyCode={null}
-        nodesDraggable={!pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]}
+        panOnScroll
+        nodesDraggable={!hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]}
         onNodeDragStart={() => {
           ++layoutSerial.current
           layoutTask.current?.abort()
@@ -1725,14 +2021,29 @@ function BoardView({ initial }: { initial: Initial }) {
           sparse={model.nodes.length < 40} />
         <ViewportPortal>
           <SnapIndicatorSvg candidate={endpointSnap} />
+          {marquee && (
+            <svg className="draft-primitive" width="1" height="1" aria-hidden="true">
+              <rect
+                x={marquee.x}
+                y={marquee.y}
+                width={marquee.width}
+                height={marquee.height}
+                fill="rgba(125, 165, 212, 0.12)"
+                stroke="#7da5d4"
+                strokeWidth={1.25}
+              />
+            </svg>
+          )}
         </ViewportPortal>
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="var(--ui-grid-dot)" />
         <Toolbar
           active={pan ? 'pan' : tool}
           shapeKind={shapeKind}
+          libraryOpen={libraryOpen}
+          onToggleLibrary={open => setLibraryOpen(current => open ?? !current)}
           choose={choose}
           chooseShape={nextShape => set({ shapeKind: nextShape })}
-          create={() => newNode()}
+          create={() => createNodeDirect()}
           createSemantic={newSemantic}
           customTemplates={customTemplates}
           layout={() => openLayout()}
@@ -1772,6 +2083,10 @@ function BoardView({ initial }: { initial: Initial }) {
           }}
           cancel={() => set({ tool: 'select' })}
         />
+        {hostedEditor && <RemoteCursors
+          collaboration={hostedEditor.collaboration}
+          resolveTarget={id => model.boxes.get(id) ?? model.connectableBoxes.get(id)}
+        />}
       </ReactFlow>
       </CanvasMenu>
       <ContextBar
@@ -1961,9 +2276,10 @@ function BoardView({ initial }: { initial: Initial }) {
         <strong>Canvas shortcuts</strong><p>V Select · H Pan · C Connect · P Draw · R Shape · T Text · S Sticky · G Frame · A Line · N Node · I Inspect · L Layout · F Focus · M Notes</p>
         <p>Right-click to edit. Hold Space to pan. Ctrl / ⌘ + click focuses one hop.</p><button onClick={() => void downloadRecovery()}>Download board and recovery copies</button></aside>}
     </section>
-    <footer><span role="status"><AudioLines size={14} />{notice || (routing ? 'Drag the path handles · right-click to edit waypoints' :
+    <footer><span role="status"><AudioLines size={14} />{hostedMessage || notice || (routing ? 'Drag the path handles · right-click to edit waypoints' :
       focus ? 'Focus active · Esc to clear' : source ? 'Choose a target entity' : tool === 'draw' ? 'Drag to draw a stroke' :
         CREATION_TOOLS.has(tool) ? `Click or drag to place ${tool} · Esc to cancel` : 'Right-click for canvas actions')}</span>
+      {hostedEditor && <Collaborators collaboration={hostedEditor.collaboration} />}
       <span><i className="legend blue-dot" /> Hierarchy <i className="legend purple-dot" /> Relationship</span></footer>
     {dialog?.kind === 'notes' && noteItem && <NotesDialog
       title={noteLink ? (noteLink.title || (noteLink.kind === 'hierarchy' ? 'Child' : 'Relationship')) : getEntityText(noteEntity!)}
@@ -1983,8 +2299,13 @@ function BoardView({ initial }: { initial: Initial }) {
       } : undefined} />}
     {dialog?.kind === 'exchange' && <ExchangeDialog
       initialTab={dialog.tab}
+      exportOnly={!!hosted}
+      onExportFull={hosted ? async () => {
+        try { downloadJson(metadata.title, await api(documentPath(hosted.doc.id) + '/export')) }
+        catch (error) { setNotice(error instanceof Error ? error.message : 'Export failed.') }
+      } : undefined}
       snapshot={{ board, metadata, viewport }}
-      editorRevision={editorRevision}
+      editorRevision={hostedEditor?.revision ?? editorRevision}
       selectedNodeIds={dialog.contextIds ?? (selected.length ? selected : selectedMindmapIds)}
       getCurrent={() => {
         const current = editor.getState()
@@ -2005,6 +2326,24 @@ function BoardView({ initial }: { initial: Initial }) {
       }}
       close={closeDialog}
     />}
+    {integrations && hosted && <AgentIntegrations workspaceId={hosted.doc.workspaceId} documentId={hosted.doc.id}
+      close={() => setIntegrations(false)} />}
+    {sharing && hosted && <ShareDialog workspaceId={hosted.doc.workspaceId} accountId={hosted.accountId}
+      close={() => setSharing(false)} />}
+    {showDrafts && hosted && <Dialog title="Recover hosted drafts" close={() => setShowDrafts(false)}>
+      <p>Download a draft as a complete document. Use Import JSON in your library to open it as a separate hosted document.</p>
+      {downloadDrafts()}
+    </Dialog>}
+    {confirmHostedSave && hostedEditor && <Dialog title="Confirm destructive save" close={() => setConfirmHostedSave(false)}>
+      <p>Apply these destructive changes to the hosted document?</p>
+      <div className="dialog-actions">
+        <button type="button" onClick={() => setConfirmHostedSave(false)}>Cancel</button>
+        <button type="button" className="primary" onClick={() => {
+          setConfirmHostedSave(false)
+          hostedEditor.retry(true)
+        }}>Apply changes</button>
+      </div>
+    </Dialog>}
     {dialog?.kind === 'boardTitle' && <Dialog title="Rename board" close={closeDialog}>
       <form onSubmit={event => {
         event.preventDefault()

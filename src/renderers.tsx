@@ -1100,8 +1100,8 @@ const notesMarkdown = new Marked({
   async: false,
   renderer: {
     html: token => escapeHtml(token.text),
-    link: ({ href, text }) => text === href ? href : `${text} (${href})`,
-    image: ({ href, text }) => text ? `[${text}] (${href})` : href,
+    link: ({ href, text }) => escapeHtml(text === href ? href : `${text} (${href})`),
+    image: ({ href, text }) => escapeHtml(text ? `[${text}] (${href})` : href),
   },
 })
 

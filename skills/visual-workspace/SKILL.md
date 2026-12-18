@@ -1,6 +1,6 @@
 ---
 name: visual-workspace
-description: Use Visual Workspace as a live, persistent visual reasoning medium through MCP tools. Activate when explaining concepts, architecture, processes, decisions, learning topics, or brainstorming visually on a connected canvas, or when incrementally refining an existing diagram.
+description: Use Visual Workspace as a live, persistent visual reasoning medium through MCP tools. Activate when explaining concepts, architecture, processes, decisions, learning topics, or brainstorming visually on a paired local canvas or an authorized hosted document, or when incrementally refining an existing diagram.
 ---
 
 # Visual Workspace — Visual Reasoning Skill
@@ -9,7 +9,9 @@ Visual Workspace is a **general-purpose, AI-editable visual thinking canvas** fo
 
 ## Core Reasoning Workflow
 
-Follow this loop whenever a live Visual Workspace canvas is connected:
+Choose the target before editing. Use the paired local canvas for local work. For a hosted workspace or document, read the [hosted operations reference](references/hosted-operations.md) and discover the credential’s scope. If local and hosted tools are both connected and the target is ambiguous, ask which document the user means.
+
+Follow this loop on a paired local canvas:
 
 ```text
 Understand the user's objective
@@ -53,7 +55,7 @@ Do **not** force every topic into a mind map. Compose existing primitives to mat
 
 ## Visual Feedback
 
-After a substantial edit, use `get_canvas_render` to inspect the board or a focused region. Compare the PNG with `get_canvas_context` and `check_canvas` before deciding what needs to change. Preserve explanatory detail and stable IDs. Apply at most one or two meaningful refinement passes unless the user asks for more. Use the [visual inspection reference](references/visual-inspection.md) for scopes and quality checks.
+After a substantial local edit, use `get_canvas_render` to inspect the board or a focused region. For a hosted edit, use structured context and diagnostics for inspection. Compare the PNG with `get_canvas_context` and `check_canvas` before deciding what needs to change. Preserve explanatory detail and stable IDs. Apply at most one or two meaningful refinement passes unless the user asks for more. Use the [visual inspection reference](references/visual-inspection.md) for scopes and quality checks.
 
 ## Structured Objects
 
@@ -83,12 +85,13 @@ Every connector must communicate real meaning:
 After constructing or modifying a diagram:
 1. Call `check_canvas` to detect `overlapping_entities`, `clipped_child`, `content_overflow`, or `unlabeled_connector`.
 2. Fix confirmed issues with targeted `apply_canvas_patch` or scoped `layout_canvas` (avoid moving unrelated content).
-3. Use `focus_canvas` sparingly when directing attention to a new section or updated region.
+3. On a paired local canvas, use `focus_canvas` sparingly when directing attention to a new section or updated region.
 
 ## Reference Guides
 
 Read these targeted references as needed:
 - [references/visual-reasoning.md](references/visual-reasoning.md) — Representation patterns and density heuristics.
-- [references/canvas-operations.md](references/canvas-operations.md) — Exact MCP tool contracts, compact exchange v3, and patch v2 templates.
+- [references/canvas-operations.md](references/canvas-operations.md) — Local MCP and pairing contracts, compact exchange v3, and patch v2 templates.
+- [references/hosted-operations.md](references/hosted-operations.md) — Scoped discovery, revision-checked patches, and headless inspection.
 - [references/composition-guide.md](references/composition-guide.md) — Spacing, container headers, colors, and diagnostic remediation.
 - [references/examples.md](references/examples.md) — End-to-end creation and incremental follow-up walkthroughs.

@@ -143,23 +143,53 @@ export function routeConnector({
     const side = choice?.side ?? Math.sign(lateral)
     const detour = choice?.detour ?? (!self && !direct && !manualMode && !waypoints.length && Math.abs(lateral) >
       (vertical ? Math.abs(vector.x) / 2 + 20 : Math.abs(vector.y) / 2 + 20))
-    const sideAnchor = (box: Box, entity?: AnchorEntityHint, anchor?: AnchorSpec) => {
+function roundedElbowPath(polyline: Point[], radius = 8): string {
+  if (polyline.length < 3) return 'M ' + polyline.map(coordinates).join(' L ')
+  const parts = [`M ${coordinates(polyline[0])}`]
+  for (let i = 1; i < polyline.length - 1; i++) {
+    const prev = polyline[i - 1], curr = polyline[i], next = polyline[i + 1]
+    const len1 = Math.hypot(curr.x - prev.x, curr.y - prev.y)
+    const len2 = Math.hypot(next.x - curr.x, next.y - curr.y)
+    const r = Math.min(radius, len1 / 2, len2 / 2)
+    if (r < 1.5) {
+      parts.push(`L ${coordinates(curr)}`)
+      continue
+    }
+    const p1 = { x: curr.x - ((curr.x - prev.x) / len1) * r, y: curr.y - ((curr.y - prev.y) / len1) * r }
+    const p2 = { x: curr.x + ((next.x - curr.x) / len2) * r, y: curr.y + ((next.y - curr.y) / len2) * r }
+    parts.push(`L ${coordinates(p1)} Q ${coordinates(curr)} ${coordinates(p2)}`)
+  }
+  parts.push(`L ${coordinates(polyline[polyline.length - 1])}`)
+  return parts.join(' ')
+}
+
+function elbowChannelOffset(id: string): number {
+  let hash = 0
+  for (let i = 0; i < id.length; i++) hash = ((hash << 5) - hash + id.charCodeAt(i)) | 0
+  return ((Math.abs(hash) % 5) - 2) * 12
+}
+
+    const sideAnchor = (box: Box, otherCenter: Point, entity?: AnchorEntityHint, anchor?: AnchorSpec) => {
       if (anchor?.mode === 'perimeter') return resolveAnchor(entity, box, boxCenter(box), anchor)
-      const targetPt = add(boxCenter(box), vertical
-        ? { x: side * (box.width / 2 + 20), y: 0 }
-        : { x: 0, y: side * (box.height / 2 + 20) })
+      const center = boxCenter(box)
+      const targetPt = vertical
+        ? { x: center.x + side * (box.width / 2 + 20), y: center.y }
+        : { x: otherCenter.x, y: center.y + side * (box.height / 2 + 20) }
       return resolveAnchor(entity, box, targetPt, anchor)
     }
+    const elbowDirect = style.routing === 'elbow' && !waypoints.length && !self
     const a = self
       ? resolveAnchor(sourceEntity, source, { x: start.x + source.width, y: start.y }, effectiveSourceAnchor)
       : effectiveSourceAnchor?.mode === 'perimeter'
         ? resolveAnchor(sourceEntity, source, end, effectiveSourceAnchor)
-        : detour ? sideAnchor(source, sourceEntity, effectiveSourceAnchor) : resolveAnchor(sourceEntity, source, direct ? end : points[0], effectiveSourceAnchor)
+        : detour ? sideAnchor(source, end, sourceEntity, effectiveSourceAnchor)
+          : resolveAnchor(sourceEntity, source, direct || elbowDirect ? end : points[0], effectiveSourceAnchor)
     const b = self
       ? resolveAnchor(targetEntity, target, { x: start.x, y: target.y - target.height }, effectiveTargetAnchor)
       : effectiveTargetAnchor?.mode === 'perimeter'
         ? resolveAnchor(targetEntity, target, start, effectiveTargetAnchor)
-        : detour ? sideAnchor(target, targetEntity, effectiveTargetAnchor) : resolveAnchor(targetEntity, target, direct ? start : points.at(-1)!, effectiveTargetAnchor)
+        : detour ? sideAnchor(target, start, targetEntity, effectiveTargetAnchor)
+          : resolveAnchor(targetEntity, target, direct || elbowDirect ? start : points.at(-1)!, effectiveTargetAnchor)
 
     let path: string
     let samples: Point[]
@@ -181,8 +211,13 @@ export function routeConnector({
       const polyline = [a]
       if (style.routing === 'elbow' && !waypoints.length && !self) {
         const crosswise = detour === vertical
-        const x = detour ? control.x : (a.x + b.x) / 2
-        const y = detour ? control.y : (a.y + b.y) / 2
+        const channel = elbowChannelOffset(id) + lane * 12
+        const sameSideX = Math.abs(a.x - b.x) < 28
+        const onLeftEdge = a.x <= source.x + 2 && b.x <= target.x + 2
+        const x = detour ? control.x
+          : sameSideX ? (onLeftEdge ? Math.min(a.x, b.x) - 36 - Math.abs(channel) : Math.max(a.x, b.x) + 36 + Math.abs(channel))
+          : (a.x + b.x) / 2 + channel
+        const y = detour ? control.y : (a.y + b.y) / 2 + (Math.abs(a.y - b.y) < 28 ? channel : 0)
         polyline.push(...(crosswise
           ? [{ x, y: a.y }, { x, y: b.y }, b]
           : [{ x: a.x, y }, { x: b.x, y }, b]))
@@ -195,7 +230,7 @@ export function routeConnector({
           polyline.push(next)
         }
       }
-      path = 'M ' + polyline.map(coordinates).join(' L ')
+      path = style.routing === 'elbow' ? roundedElbowPath(polyline) : 'M ' + polyline.map(coordinates).join(' L ')
       const lengths = polyline.slice(1).map((point, index) => Math.hypot(point.x - polyline[index].x, point.y - polyline[index].y))
       const total = lengths.reduce((sum, itemLen) => sum + itemLen, 0)
       samples = Array.from({ length: 21 }, (_, index) => {
@@ -208,8 +243,9 @@ export function routeConnector({
       })
     }
     const labelBase = samples[10]
+    const obstaclePad = style.routing === 'elbow' ? 12 : 0
     const score = Math.abs(extra) / 60 + (candidates.length === 1 ? 0 : samples.reduce((sum, point) =>
-      sum + ((obstacleAt?.(point) ?? obstacles.some(box => inside(point, box))) ? 3 : 0), 0))
+      sum + ((obstacleAt?.(point) ?? obstacles.some(box => inside(point, obstaclePad ? padBox(box, obstaclePad) : box))) ? 3 : 0), 0))
     return { path, control, labelBase, score, samples, extra, vertical, detour, side, startPoint: a, endPoint: b }
   })
 
