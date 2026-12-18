@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  computeWheelZoomDelta,
   detailAt, estimateEdgeLabelSize, estimateMarkerOverhang,
-  overlaps, padBox, pathBounds, pathEndpoints, worldView, VisibilityGrid,
+  overlaps, padBox, pathBounds, pathEndpoints, worldView, VisibilityGrid, zoomViewportAtPoint,
 } from './viewport.ts'
 
 const viewport = { x: 0, y: 0, width: 100, height: 100 }
@@ -65,4 +66,24 @@ test('conservative edge label and marker bounds keep offscreen-endpoint attachme
 
   const longExtra = estimateEdgeLabelSize('Authenticated Service Endpoint With Long Description', 'extra')
   assert.ok(longExtra.width <= 228 && longExtra.height >= 40)
+})
+
+test('trackpad pinch zoom delta is responsive and keeps the world point under cursor anchored', () => {
+  // Small ctrlKey pixel deltas match trackpad pinch-to-zoom on Linux/Windows without macOS 10x factor
+  const pinchIn = computeWheelZoomDelta(-8, 0, true)
+  const regularWheel = computeWheelZoomDelta(-8, 0, false)
+  assert.ok(pinchIn > regularWheel * 5)
+
+  const before = { x: 120, y: -40, zoom: 1 }
+  const anchor = { x: 420, y: 260 }
+  const worldBefore = { x: (anchor.x - before.x) / before.zoom, y: (anchor.y - before.y) / before.zoom }
+  const after = zoomViewportAtPoint(before, anchor, pinchIn, 0.2, 2.5)
+  assert.ok(after.zoom > 1.07 && after.zoom < 1.12)
+  const worldAfter = { x: (anchor.x - after.x) / after.zoom, y: (anchor.y - after.y) / after.zoom }
+  assert.ok(Math.abs(worldAfter.x - worldBefore.x) < 1e-9)
+  assert.ok(Math.abs(worldAfter.y - worldBefore.y) < 1e-9)
+
+  // Large discrete Ctrl+Wheel deltas remain bounded and respect min/max zoom limits
+  assert.equal(zoomViewportAtPoint({ x: 0, y: 0, zoom: 2.4 }, anchor, computeWheelZoomDelta(-120, 0, true), 0.2, 2.5).zoom, 2.5)
+  assert.equal(zoomViewportAtPoint({ x: 0, y: 0, zoom: 0.25 }, anchor, computeWheelZoomDelta(120, 0, true), 0.2, 2.5).zoom, 0.2)
 })

@@ -186,3 +186,37 @@ export function pathEndpoints(path: string): { start?: Point; end?: Point } {
     end: lastPts.at(-1),
   }
 }
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+/** Compute a normalized zoom delta that makes Linux/Windows trackpad pinch responsive without exaggerating mouse wheels. */
+export function computeWheelZoomDelta(deltaY: number, deltaMode: number, ctrlKey: boolean): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 0
+  if (deltaMode === 1) return clamp(-deltaY * 0.05, -0.45, 0.45)
+  if (deltaMode !== 0) return clamp(-deltaY * 0.5, -0.45, 0.45)
+  if (ctrlKey) {
+    // Non-macOS trackpad pinch gestures emit small pixel deltas with ctrlKey=true, which @xyflow scales 10x slower than macOS.
+    const sensitivity = Math.abs(deltaY) <= 45 ? 0.015 : 0.003
+    return clamp(-deltaY * sensitivity, -0.45, 0.45)
+  }
+  return clamp(-deltaY * 0.002, -0.45, 0.45)
+}
+
+/** Zoom a viewport by a binary exponent delta while keeping the world point beneath localPoint anchored. */
+export function zoomViewportAtPoint(
+  viewport: Viewport,
+  localPoint: Point,
+  zoomDelta: number,
+  minZoom = 0.2,
+  maxZoom = 2.5,
+): Viewport {
+  if (!Number.isFinite(zoomDelta) || zoomDelta === 0) return viewport
+  const nextZoom = clamp(viewport.zoom * Math.pow(2, zoomDelta), minZoom, maxZoom)
+  if (nextZoom === viewport.zoom) return viewport
+  const scaleRatio = nextZoom / viewport.zoom
+  return {
+    x: localPoint.x - (localPoint.x - viewport.x) * scaleRatio,
+    y: localPoint.y - (localPoint.y - viewport.y) * scaleRatio,
+    zoom: nextZoom,
+  }
+}

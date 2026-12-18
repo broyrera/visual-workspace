@@ -131,3 +131,31 @@ test('a detached note remains visible after panning beyond the route and its end
   await expect(page.getByRole('button', { name: 'Crosses screen', exact: true })).not.toBeInViewport()
   expect((await savedBoard(page)).board.connections[0].geometry).toEqual(edge.geometry)
 })
+
+test('trackpad pinch zoom responds smoothly around the cursor and commits once settled', async ({ page }) => {
+  await open(page, { ...vacuum, entities: [node('Center', 400, 300)] }, { x: 0, y: 0, zoom: 1 })
+  const canvas = page.locator('section.canvas')
+  const box = (await canvas.boundingBox())!
+  const cx = box.x + box.width * 0.5
+  const cy = box.y + box.height * 0.5
+
+  // Simulate 5 trackpad pinch-in ticks (small negative deltaY with ctrlKey=true)
+  await page.evaluate(({ x, y }) => {
+    const target = document.querySelector('section.canvas .react-flow__pane') ?? document.querySelector('section.canvas')!
+    for (let i = 0; i < 5; i += 1) {
+      target.dispatchEvent(new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        deltaY: -10,
+        deltaMode: 0,
+        clientX: x,
+        clientY: y,
+      }))
+    }
+  }, { x: cx, y: cy })
+
+  // With responsive pinch scaling, total deltaY=-50 produces zoom ~= 2^(0.75) ~= 1.68 (vs ~1.07 before)
+  await expect.poll(async () => (await savedBoard(page)).viewport.zoom).toBeGreaterThan(1.45)
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+})

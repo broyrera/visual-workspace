@@ -1,10 +1,10 @@
 # Design and interaction v0.1
 ## Visual direction
-Muted, readable, crisp borders—with **Light** as the default theme and user-selectable **Light / Dark / System** modes. Light mode uses dimmed cool-slate paper (`#d4dbe6`), soft off-white chrome (`#eef2f7`), tinted object bases (`#dfe7f4`, `#c8daf5`, `#c3e3d3`, `#ddd0f4`, `#f3dda0`), high-contrast ink (`#111827`), and deeper semantic accents for WCAG AA contrast; Dark mode uses charcoal surfaces (`#101216`–`#252a32`) and off-white text (`#e4e4e7`). No neon, glow, glass effects or decorative gradients on canvas objects. Inter or Geist. Use color plus shape/line style to communicate state; verify contrast and keyboard accessibility.
+Muted, readable, crisp borders—with **Light** as the default theme and user-selectable **Light / Dark / System** modes. Light mode uses dimmed cool-slate paper (`#dbe2eb`), soft off-white chrome (`#eef2f7`), tinted object bases (`#dfe7f4`, `#c8daf5`, `#c3e3d3`, `#ddd0f4`, `#f3dda0`), high-contrast ink (`#111827`), and deeper semantic accents for WCAG AA contrast; Dark mode uses charcoal surfaces (`#101216`–`#252a32`) and off-white text (`#e4e4e7`). No neon, glow, glass effects or decorative gradients on canvas objects. Inter or Geist. Use color plus shape/line style to communicate state; verify contrast and keyboard accessibility.
 
 | Token | Light (default) | Dark |
 |---|---|---|
-| Canvas | #D4DBE6 | #0F1217 |
+| Canvas | #DBE2EB | #0F1217 |
 | Surface | #EEF2F7 | #171B23 |
 | Node | #DFE7F4 | #252A32 |
 | Border | #8594AB | #414650 |

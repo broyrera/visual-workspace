@@ -7,7 +7,7 @@ import { ContextBar } from './context-bar'
 import { EdgeLayer } from './edge-layer'
 import { PortDots, PortEditorOverlay, PortEditorPanel } from './port-editor'
 import { BoardMinimap, type MinimapItem } from './board-minimap'
-import { enclosing, pathBounds } from './viewport'
+import { computeWheelZoomDelta, enclosing, pathBounds, zoomViewportAtPoint } from './viewport'
 import { useViewportScene } from './viewport-scene'
 import { createSaveQueue } from './save-queue'
 import { api, documentPath, downloadJson, type HostedDocument, type StorageMode } from './hosted/api'
@@ -848,7 +848,71 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const [showMinimap, setShowMinimap] = useState(true)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [movingViewport, setMovingViewport] = useState(false)
+  const movingViewportRef = useRef(false)
+  const pinchActiveRef = useRef(false)
   const [canvasSize, setCanvasSize] = useState({ width: 1280, height: 648 })
+
+  useEffect(() => {
+    const el = section.current
+    if (!el) return
+    let rafId = 0
+    let settleTimer: number | undefined
+    let pendingDelta = 0
+    let pendingPoint: Point = { x: 0, y: 0 }
+
+    const flush = () => {
+      rafId = 0
+      const delta = pendingDelta
+      pendingDelta = 0
+      if (!delta) return
+      const current = flow.getViewport()
+      const next = zoomViewportAtPoint(current, pendingPoint, delta, 0.2, 2.5)
+      if (next !== current) flow.setViewport(next)
+    }
+
+    const settle = () => {
+      settleTimer = undefined
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        flush()
+      }
+      pinchActiveRef.current = false
+      movingViewportRef.current = false
+      setMovingViewport(false)
+      const next = flow.getViewport()
+      const previous = editor.getState().viewport
+      if (next.x !== previous.x || next.y !== previous.y || next.zoom !== previous.zoom) set({ viewport: next })
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || event.metaKey) return
+      if (event.target instanceof Element && event.target.closest('.nowheel, [role="dialog"]')) return
+      const zoomDelta = computeWheelZoomDelta(event.deltaY, event.deltaMode, event.ctrlKey)
+      if (!zoomDelta) return
+      event.preventDefault()
+      event.stopPropagation()
+      const rect = el.getBoundingClientRect()
+      pendingPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+      pendingDelta += zoomDelta
+      pinchActiveRef.current = true
+      if (!movingViewportRef.current) {
+        movingViewportRef.current = true
+        setMovingViewport(true)
+      }
+      if (!rafId) rafId = requestAnimationFrame(flush)
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer)
+      settleTimer = window.setTimeout(settle, 150)
+    }
+
+    el.addEventListener('wheel', onWheel, { passive: false, capture: true })
+    return () => {
+      el.removeEventListener('wheel', onWheel, { capture: true })
+      if (rafId) cancelAnimationFrame(rafId)
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer)
+      pinchActiveRef.current = false
+      movingViewportRef.current = false
+    }
+  }, [editor, flow, set])
 
   useEffect(() => {
     const el = section.current
@@ -2088,8 +2152,15 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       <ReactFlow<WorkspaceNode, Edge> className={portEditor ? 'editing-ports' : tool === 'connect' ? 'picking-node connecting-ports' : target ? 'picking-node' : undefined} nodes={scene.nodes} nodeTypes={nodeTypes}
         defaultViewport={initial.viewport} proOptions={{ hideAttribution: true }} onInit={() => { if (!initial.restored) fit() }}
         minZoom={0.2} maxZoom={2.5}
-        onMoveStart={() => setMovingViewport(true)}
+        onMoveStart={() => {
+          if (!movingViewportRef.current) {
+            movingViewportRef.current = true
+            setMovingViewport(true)
+          }
+        }}
         onMoveEnd={(_event, next) => {
+          if (pinchActiveRef.current) return
+          movingViewportRef.current = false
           setMovingViewport(false)
           const previous = editor.getState().viewport
           if (next.x !== previous.x || next.y !== previous.y || next.zoom !== previous.zoom) set({ viewport: next })

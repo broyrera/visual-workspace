@@ -171,7 +171,7 @@ test('renderBoardSvg renders both light and dark themes cleanly without mutating
   })
 
   const lightSvg = renderBoardSvg(board, { theme: 'light' }).svg
-  assert.match(lightSvg, /fill="#d4dbe6"/)
+  assert.match(lightSvg, /fill="#dbe2eb"/)
   assert.match(lightSvg, /fill="#dfe7f4"/)
   assert.match(lightSvg, /fill="#111827"/)
   assert.match(lightSvg, /fill="#f3dda0"/)

@@ -10,7 +10,7 @@ test('defaults to light mode with zero glow and supports Light, Dark, and System
   await expect(page.getByRole('button', { name: 'Light theme' })).toHaveAttribute('aria-pressed', 'true')
 
   const lightCanvasBg = await page.locator('.react-flow').evaluate(el => getComputedStyle(el).backgroundColor)
-  expect(lightCanvasBg).toBe('rgb(212, 219, 230)')
+  expect(lightCanvasBg).toBe('rgb(219, 226, 235)')
 
   // Theme switch stays visible inside viewport bounds at 1280x720
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -76,7 +76,7 @@ test('export dialog defaults SVG/PNG theme to active theme and allows switching'
   const chunks: Buffer[] = []
   for await (const chunk of svgStream) chunks.push(Buffer.from(chunk))
   const svgText = Buffer.concat(chunks).toString('utf8')
-  expect(svgText).toContain('fill="#d4dbe6"')
+  expect(svgText).toContain('fill="#dbe2eb"')
 
   await select.selectOption('dark')
   const darkDownloadPromise = page.waitForEvent('download')

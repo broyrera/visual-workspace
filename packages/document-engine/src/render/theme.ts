@@ -70,8 +70,8 @@ export interface UiThemeTokens {
 
 export const UI_THEME_TOKENS: Record<ResolvedTheme, UiThemeTokens> = {
   light: {
-    bgCanvas: '#d4dbe6',
-    gridDot: '#9ca8ba',
+    bgCanvas: '#dbe2eb',
+    gridDot: '#a3afc2',
     surfaceHeader: '#eef2f7',
     surfacePanel: '#eef2f7',
     surfaceElevated: '#e3e8f0',
@@ -204,8 +204,8 @@ export interface CanvasThemePalette {
 
 export const CANVAS_THEME_PALETTES: Record<ResolvedTheme, CanvasThemePalette> = {
   light: {
-    background: '#d4dbe6',
-    dotGrid: '#9ca8ba',
+    background: '#dbe2eb',
+    dotGrid: '#a3afc2',
     cardFill: '#c8daf5',
     cardStroke: '#3565a8',
     shapeFill: '#dfe7f4',
@@ -215,7 +215,7 @@ export const CANVAS_THEME_PALETTES: Record<ResolvedTheme, CanvasThemePalette> = 
     stickyFill: '#f3dda0',
     stickyStroke: '#a8741e',
     stickyText: '#2d210a',
-    containerFill: '#c1cbd9',
+    containerFill: '#cad3e0',
     containerStroke: '#63738a',
     containerTitle: '#1e293b',
     containerBody: '#334054',
@@ -241,7 +241,7 @@ export const CANVAS_THEME_PALETTES: Record<ResolvedTheme, CanvasThemePalette> = 
     edgeLabelBg: '#eef2f7',
     edgeLabelBorder: '#7d8ca3',
     edgeLabelText: '#111827',
-    markerHollowFill: '#d4dbe6',
+    markerHollowFill: '#dbe2eb',
     portFill: '#cde7da',
     portStroke: '#246b4e',
     accent: '#2b5fa3',
@@ -299,14 +299,14 @@ export const CANVAS_THEME_PALETTES: Record<ResolvedTheme, CanvasThemePalette> = 
 
 const DARK_TO_LIGHT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   // Neutral surfaces & borders (primary canonical dark defaults listed first per light target)
-  ['#101216', '#d4dbe6'],
+  ['#101216', '#dbe2eb'],
   ['#13161e', '#cdd5e2'],
   ['#252a32', '#dfe7f4'],
   ['#14171f', '#eef2f7'],
   ['#1c2027', '#eef2f7'],
   ['#1c212b', '#eef2f7'],
-  ['#161a20', '#c1cbd9'],
-  ['#151922', '#c1cbd9'],
+  ['#161a20', '#cad3e0'],
+  ['#151922', '#cad3e0'],
   ['#1e2430', '#dfe7f4'],
   ['#414650', '#63738a'],
   ['#323741', '#7d8ca3'],

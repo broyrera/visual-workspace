@@ -59,9 +59,19 @@ import {
 
 export const CanvasDetailZoom = createContext<number | undefined>(undefined)
 
-function useDetailZoom() {
+function useOverviewZoom(threshold = 0.45) {
   const override = useContext(CanvasDetailZoom)
-  return useStore(state => override ?? state.transform[2])
+  return useStore(state => (override ?? state.transform[2]) < threshold)
+}
+
+function useShowBody(
+  fontSize: number,
+  presentation: PresentationMode,
+  selected: boolean,
+  focused: boolean,
+) {
+  const override = useContext(CanvasDetailZoom)
+  return useStore(state => shouldShowBody(override ?? state.transform[2], fontSize, presentation, selected, focused))
 }
 
 export type ResizeHandler = (
@@ -479,11 +489,10 @@ export function CardNode({ data, selected }: NodeProps<Card>) {
   const theme = useResolvedTheme()
   const [near, setNear] = useState(false)
   const [keyboard, setKeyboard] = useState(false)
-  const zoom = useDetailZoom()
   const entity = data.entity
   const presentation = entity ? getEffectivePresentation(entity) : 'standard'
   const typo = entity ? getEntityTypography(entity) : { fontSize: 13, fontFamily: 'sans' as const, fontWeight: 'semibold' as const, lineHeight: 1.38, padding: 12 }
-  const showBody = shouldShowBody(zoom, Math.max(11, typo.fontSize - 1), presentation, Boolean(selected), data.focused)
+  const showBody = useShowBody(Math.max(11, typo.fontSize - 1), presentation, Boolean(selected), data.focused)
   const bodySource = entity && presentation !== 'compact'
     ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
     : ''
@@ -653,11 +662,10 @@ function ShapeTextContent({
 }) {
   const theme = useResolvedTheme()
   const palette = CANVAS_THEME_PALETTES[theme]
-  const zoom = useDetailZoom()
   const { style } = entity
   const textColor = resolveThemeTextColor(style.textColor, palette.shapeText, theme, resolvedFill)
   const presentation = getEffectivePresentation(entity)
-  const showBody = shouldShowBody(zoom, Math.max(11, style.fontSize - 1), presentation, selected, focused)
+  const showBody = useShowBody(Math.max(11, style.fontSize - 1), presentation, selected, focused)
   const bodySource = presentation !== 'compact'
     ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
     : ''
@@ -725,9 +733,8 @@ export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
   const palette = CANVAS_THEME_PALETTES[theme]
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
-  const zoom = useDetailZoom()
   const presentation = getEffectivePresentation(entity)
-  const showBody = shouldShowBody(zoom, Math.max(11, style.fontSize - 1), presentation, Boolean(selected), focused)
+  const showBody = useShowBody(Math.max(11, style.fontSize - 1), presentation, Boolean(selected), focused)
   const bodySource = presentation !== 'compact'
     ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
     : ''
@@ -1412,7 +1419,7 @@ export function renderNotes(source: string) {
 }
 
 function SemanticNode({ data, selected }: NodeProps<SemanticNodeData>) {
-  const overview = useDetailZoom() < 0.45
+  const overview = useOverviewZoom(0.45)
   const focusedOnly = Boolean(data.focused && !selected)
   return (
     <div className={`semantic-node ${selected ? 'is-selected' : ''} ${focusedOnly ? 'is-focused' : ''} ${data.dim ? 'is-dim' : ''}`}>

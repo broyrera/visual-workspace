@@ -10,8 +10,8 @@
   font-synthesis: none;
 
   /* Canvas & surfaces */
-  --ui-bg-canvas: #d4dbe6;
-  --ui-grid-dot: #9ca8ba;
+  --ui-bg-canvas: #dbe2eb;
+  --ui-grid-dot: #a3afc2;
   --ui-surface-header: #eef2f7;
   --ui-surface-panel: #eef2f7;
   --ui-surface-elevated: #e3e8f0;
@@ -79,7 +79,7 @@
   --canvas-route-border: #5d418f;
   --canvas-route-active-bg: #5d418f;
   --canvas-route-active-border: #3e2766;
-  --canvas-marker-hollow: #d4dbe6;
+  --canvas-marker-hollow: #dbe2eb;
   --canvas-category-bg: #dce5f2;
   --canvas-category-border: #869cc0;
   --canvas-category-text: #183d6e;
@@ -98,7 +98,7 @@
   --canvas-shape-fill: #dfe7f4;
   --canvas-sticky-fill: #f3dda0;
   --canvas-sticky-border: #a8741e;
-  --canvas-container-fill: #c1cbd9;
+  --canvas-container-fill: #cad3e0;
   --canvas-selection-bg: rgba(43, 95, 163, 0.12);
   --canvas-selection-border: #2b5fa3;
 
