@@ -2,16 +2,73 @@
 
 A local-first visual thinking canvas for mindmaps, general diagram shapes, text, sticky notes, lines, icons, visual containers, semantic relationships, and freehand sketches. The workspace starts with a single board named Product foundations.
 
-## Run locally
+## Deploy
 
-Use Node.js 24 and npm.
+Run the commands from the repository root. Use Docker with Compose v2 for the full stack.
+
+### Local Docker stack
+
+Runs the built frontend, API, worker, and PostgreSQL on loopback. Edit `.env` to change the local ports or initial database password before the first startup.
+
+```sh
+[ -f .env ] || cp .env.example .env
+docker compose up --build --wait
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+Open the [local canvas](http://127.0.0.1:8080/) for IndexedDB or [hosted workspaces](http://127.0.0.1:8080/hosted) for accounts and PostgreSQL. Run `docker compose logs --tail=100 workspace postgres` for startup errors. Run `docker compose down` to stop the stack and keep the database volume.
+
+### Production on a Linux VPS
+
+1. Point the public domain at the VPS and allow inbound TCP ports 80 and 443. Caddy serves HTTPS.
+2. Run `[ -f .env.production ] || cp .env.production.example .env.production`. Set `VISUAL_WORKSPACE_DOMAIN` to your hostname and `VISUAL_WORKSPACE_ORIGIN` to `https://<hostname>` without a trailing slash.
+3. On a fresh install with the template's database user, database name, and secret paths, create the secrets once. The command stops if either file already exists.
+
+   ```sh
+   sudo sh <<'SH'
+   set -eu
+   umask 077
+   install -d -m 700 /etc/visual-workspace/secrets
+   cd /etc/visual-workspace/secrets
+   if [ -e postgres_password ] || [ -e database_url ]; then
+     printf '%s\n' 'Secret files already exist. Use the existing files.' >&2
+     exit 1
+   fi
+   db_password=$(openssl rand -hex 32)
+   printf '%s' "$db_password" > postgres_password
+   printf 'postgres://visual_workspace:%s@postgres:5432/visual_workspace?sslmode=disable' "$db_password" > database_url
+   chown 1000:1000 database_url
+   SH
+   ```
+
+   The API runs as UID 1000 and needs read access to `database_url`. Both files are created with mode `0600`. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) · [Node image user](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile)
+
+4. Validate and start. Replace the example domain in the health check.
+
+   ```sh
+   docker compose --env-file .env.production -f compose.production.yaml config --quiet
+   docker compose --env-file .env.production -f compose.production.yaml up --build --wait
+   curl -fsS https://workspace.example.com/readyz
+   ```
+
+Open `https://<hostname>/hosted`. For startup errors, run `docker compose --env-file .env.production -f compose.production.yaml logs --tail=100 workspace postgres caddy`. For upgrades, back up PostgreSQL, check out the reviewed release, and rerun the production `up` command. [Backup and restore](docs/PHASE-8.1-8.2-PRODUCTION.md#5-automated-backup--restore)
+
+### Frontend development
+
+Use Node.js 24 and npm, then open the URL printed by Vite.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. Click a branch counter to collapse or expand it. Ctrl or Command + click an entity to focus its immediate neighbors. Use the left vertical creation rail to select, pan, add categorized shapes and annotations (`Rectangle`, `Rounded rectangle`, `Ellipse`, `Diamond`, `Cylinder`, `Text`, `Sticky`, `Frame`, `Icon`), add mindmap nodes, draw freehand ink (`Draw`), or connect primitives (`Connect`). Selecting an entity or connection opens a compact contextual toolbar for quick actions without auto-opening the full inspector; press `I`, click `Inspect properties`, or double-click text/inspector triggers to open or pin the progressive right inspector (with visual connection preset picker, independent markers/patterns/opacity, geometry, and notes). Use the bottom-left navigation dock for undo/redo, zoom controls, safe-inset fit-to-view, and minimap visibility, or use `Import / Export` in the top bar for JSON document/exchange import, incremental patch review, lossless backup export, and scoped context export.
+For Go API and Vite development against PostgreSQL, see the [hosted development guide](docs/PHASE-6.3.md).
+
+## Use the canvas
+
+Click a branch counter to collapse or expand it. Ctrl or Command + click an entity to focus its immediate neighbors. Use the left vertical creation rail to select, pan, add categorized shapes and annotations (`Rectangle`, `Rounded rectangle`, `Ellipse`, `Diamond`, `Cylinder`, `Text`, `Sticky`, `Frame`, `Icon`), add mindmap nodes, draw freehand ink (`Draw`), or connect primitives (`Connect`). Selecting an entity or connection opens a compact contextual toolbar for quick actions without auto-opening the full inspector; press `I`, click `Inspect properties`, or double-click text/inspector triggers to open or pin the progressive right inspector (with visual connection preset picker, independent markers/patterns/opacity, geometry, and notes). Use the bottom-left navigation dock for undo/redo, zoom controls, safe-inset fit-to-view, and minimap visibility, or use `Import / Export` in the top bar for JSON document/exchange import, incremental patch review, lossless backup export, and scoped context export.
+
+To move an IndexedDB board into hosted storage on the same origin, use **Import local board** in the hosted workspace library. Across origins, use full JSON export and import. Use **Share** to invite a collaborator. [Hosted collaboration guide](docs/PHASE-6.4.md)
 
 ## Try structured nodes
 
@@ -79,20 +136,6 @@ When the MCP server starts, it binds a localhost-only WebSocket bridge (`127.0.0
 ### Inspect the canvas through MCP
 
 After pairing, call `get_canvas_render` with `{"scope":"board"}` for a PNG overview. Use `selection` or `region` to inspect an area in detail. See [Phase 7.5](docs/PHASE-7.5.md).
-
-## Run hosted workspaces
-
-Docker Compose runs the Go API, supervised Node worker, built frontend, and PostgreSQL on loopback.
-
-```sh
-cp -n .env.example .env
-docker compose up --build --wait
-curl -fsS http://127.0.0.1:8080/readyz
-```
-
-Open [Hosted workspaces](http://127.0.0.1:8080/hosted) and create an account. Use **Import local board** from a workspace library to copy an IndexedDB board on the same browser origin. The editor at [the root URL](http://127.0.0.1:8080/) uses IndexedDB. Existing boards on a different origin can be transferred using full JSON export and import.
-
-Use **Share** to invite another authenticated editor or viewer to a workspace. See [Phase 6.4](docs/PHASE-6.4.md) for sharing and collaboration tests and [Phase 6.3](docs/PHASE-6.3.md) for Vite development and database backups. To run the worker supervisor and health endpoints without PostgreSQL, use Go 1.26.12 or newer and run `npm ci` followed by `npm run api` with `VISUAL_WORKSPACE_DATABASE_URL` unset.
 
 ## Connect an AI agent to a hosted document
 
