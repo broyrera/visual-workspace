@@ -27,6 +27,7 @@ import {
 import {
   MAX_PATCH_OPERATIONS,
   defaultCommandContext,
+  connectorRoutingFields,
   entityPatchSchema,
   geometryPatchSchema,
   partialConnectionSemanticsSchema,
@@ -469,6 +470,10 @@ export const patchOperationSchema = z.discriminatedUnion('op', [
     ...compositionMemberFields,
   }).strict(),
   z.object({
+    op: z.literal('connector.routing'),
+    ...connectorRoutingFields,
+  }).strict(),
+  z.object({
     op: z.literal('connector.setEndpoint'),
     id: z.string().min(1),
     handle: z.enum(['start', 'end']),
@@ -739,6 +744,11 @@ function toCommand(operation: PatchOperation): DocumentCommand {
         ...(operation.locked !== undefined ? { locked: operation.locked } : {}),
         ...(operation.hidden !== undefined ? { hidden: operation.hidden } : {}),
       }
+    case 'connector.routing': {
+      const { op, ...fields } = operation
+      void op
+      return { type: 'setConnectorRouting', ...fields }
+    }
     case 'connector.setEndpoint':
       return {
         type: 'setConnectorEndpoint',
@@ -1029,7 +1039,7 @@ function boardToLegacyV3IfLossless(board: Board): LegacyBoardV3 | null {
       return null
     }
   }
-  const candidate: LegacyBoardV3 = {
+  const candidate = {
     version: 3,
     entities: board.entities.flatMap((entity): LegacyBoardV3['entities'] => {
       if (entity.kind === 'group' || entity.kind === 'semantic') return []
@@ -1052,7 +1062,8 @@ function boardToLegacyV3IfLossless(board: Board): LegacyBoardV3 | null {
     collapsed: board.collapsed,
     openNotes: board.openNotes,
   }
-  return legacyV3DocumentSchema.safeParse(candidate).success ? candidate : null
+  const parsed = legacyV3DocumentSchema.safeParse(candidate)
+  return parsed.success ? parsed.data : null
 }
 
 async function patchTransactionRequest(

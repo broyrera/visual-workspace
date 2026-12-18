@@ -42,12 +42,15 @@ import {
 import {
   connectionToConnectorSnapshot,
   connectionToLine,
+  getConnector,
   isEffectiveLocked,
   lineToConnection,
   lineToConnectorSnapshot,
   rebaseConnectorGeometry,
   routeConnectorSnapshot,
 } from '../geometry/connector.ts'
+import { normalizeRoute, reverseRoute, sharedRouteTranslation, translateRouteGeometry } from '../geometry/editable-route.ts'
+import { routeFrame } from '../geometry/routing.ts'
 import { remapSemanticReferences } from '../semantic/references.ts'
 import { validateSemanticConnections } from '../semantic/ports.ts'
 import { clampResize, getEntityBounds, resolveEndpointPoint, type Box } from '../geometry/geometry.ts'
@@ -59,6 +62,7 @@ import {
   type CommandResult,
   type DocumentCommand,
   type EntityPatch,
+  type geometryPatchSchema,
 } from './command-types.ts'
 
 export function makeLink(source: string, target: string, kind: Link['kind'], id: string = crypto.randomUUID()): Link {
@@ -310,6 +314,7 @@ function translateEntity(
       id,
       start: translateEndpoint(entity.start, delta, ids, boxes),
       end: translateEndpoint(entity.end, delta, ids, boxes),
+      ...(entity.geometry ? { geometry: translateRouteGeometry(entity.geometry, delta) } : {}),
     }
     if (nextParent) base.parentId = nextParent
     else delete base.parentId
@@ -343,7 +348,9 @@ export function paste(board: Board, copy: Board, at?: Point, nextId: () => strin
     const target = ids.get(edge.target)
     if (!source || !target) return []
     const nextParent = edge.parentId ? ids.get(edge.parentId) : undefined
-    const cloned: Link = { ...edge, id: nextId(), source, target }
+    const cloned: Link = { ...edge, id: nextId(), source, target,
+      ...(edge.geometry ? { geometry: translateRouteGeometry(edge.geometry, delta) } : {}),
+    }
     if (nextParent) cloned.parentId = nextParent
     else delete cloned.parentId
     return [cloned]
@@ -369,6 +376,42 @@ export function paste(board: Board, copy: Board, at?: Point, nextId: () => strin
       ],
     },
   }
+}
+
+function translateMovedRoutes(before: Board, after: Board, affected: string[]): Board {
+  if (!before.connections.some(link => link.geometry?.route) &&
+      !before.entities.some(entity => entity.kind === 'line' && entity.geometry?.route)) return after
+  const original = new Map(before.entities.map(entity => [entity.id, entity]))
+  const moved = new Map<string, Point>()
+  for (const entity of after.entities) {
+    const old = original.get(entity.id)
+    if (!old || old === entity || old.kind === 'line' || entity.kind === 'line') continue
+    moved.set(entity.id, { x: entity.position.x - old.position.x, y: entity.position.y - old.position.y })
+  }
+  const zero = { x: 0, y: 0 }
+  const endpointDelta = (old: ConnectorEndpoint, current: ConnectorEndpoint) =>
+    old.kind === 'free' && current.kind === 'free'
+      ? { x: current.point.x - old.point.x, y: current.point.y - old.point.y }
+      : current.kind === 'entity' ? moved.get(current.entityId) ?? zero : zero
+  const entities = after.entities.map(entity => {
+    if (entity.kind !== 'line' || !entity.geometry?.route) return entity
+    const old = original.get(entity.id)
+    if (old?.kind !== 'line') return entity
+    const delta = sharedRouteTranslation(endpointDelta(old.start, entity.start), endpointDelta(old.end, entity.end))
+    const geometry = translateRouteGeometry(entity.geometry, delta)
+    if (geometry === entity.geometry) return entity
+    if (!affected.includes(entity.id)) affected.push(entity.id)
+    return { ...entity, geometry }
+  })
+  const connections = after.connections.map(link => {
+    if (!link.geometry?.route) return link
+    const delta = sharedRouteTranslation(moved.get(link.source) ?? zero, moved.get(link.target) ?? zero)
+    const geometry = translateRouteGeometry(link.geometry, delta)
+    if (geometry === link.geometry) return link
+    affected.push(link.id)
+    return { ...link, geometry }
+  })
+  return { ...after, connections, entities }
 }
 
 function issue(
@@ -448,10 +491,29 @@ function sameJson(a: unknown, b: unknown) {
   return a === b || JSON.stringify(a) === JSON.stringify(b)
 }
 
+function mergeGeometry(base: Geometry | undefined, patch: ReturnType<typeof geometryPatchSchema.parse> | null) {
+  if (patch === null) return undefined
+  const result: Geometry = {}
+  for (const key of ['control', 'waypoints', 'route', 'label', 'note'] as const) {
+    const value = patch[key] === undefined ? base?.[key] : patch[key]
+    if (value != null) Object.assign(result, { [key]: value })
+  }
+  return Object.keys(result).length ? result : undefined
+}
+
+function reverseGeometry(geometry: Geometry): Geometry {
+  return {
+    ...geometry,
+    ...(geometry.route ? { route: reverseRoute(geometry.route) } : {}),
+    ...(geometry.waypoints ? { waypoints: [...geometry.waypoints].reverse() } : {}),
+  }
+}
+
 function sameGeometry(a?: Geometry, b?: Geometry) {
   if (a === b) return true
   if (!a || !b) return false
   if (!samePoint(a.control, b.control) || !samePoint(a.label, b.label) || !samePoint(a.note, b.note)) return false
+  if (!sameJson(a.route, b.route)) return false
   const wa = a.waypoints ?? []
   const wb = b.waypoints ?? []
   return wa.length === wb.length && wa.every((p, i) => samePoint(p, wb[i]))
@@ -619,18 +681,7 @@ function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualE
       let nextGeometry = existing.geometry
       if (changes.geometry === null) nextGeometry = undefined
       else if (changes.geometry !== undefined) {
-        const base = existing.geometry ?? {}
-        const control = changes.geometry.control === null ? undefined : changes.geometry.control ?? base.control
-        const waypoints = changes.geometry.waypoints === null ? undefined : changes.geometry.waypoints ?? base.waypoints
-        const label = changes.geometry.label === null ? undefined : changes.geometry.label ?? base.label
-        const note = changes.geometry.note === null ? undefined : changes.geometry.note ?? base.note
-        const candidate: Geometry = {
-          ...(control !== undefined ? { control } : {}),
-          ...(waypoints !== undefined ? { waypoints } : {}),
-          ...(label !== undefined ? { label } : {}),
-          ...(note !== undefined ? { note } : {}),
-        }
-        nextGeometry = Object.keys(candidate).length ? candidate : undefined
+        nextGeometry = mergeGeometry(existing.geometry, changes.geometry)
       }
       return {
         id: existing.id,
@@ -892,7 +943,7 @@ function executeDocumentCommand(
       })
       if (!movedIds.length) return commitState(state, board, undefined, context, [])
       const reconciled = reconcileGroupBounds({ ...board, entities })
-      return commitState(state, reconciled, undefined, context, movedIds)
+      return commitState(state, translateMovedRoutes(board, reconciled, movedIds), undefined, context, movedIds)
     }
 
     case 'resizeEntity': {
@@ -1663,7 +1714,38 @@ function executeDocumentCommand(
     case 'reverseConnection': {
       const index = board.connections.findIndex(edge => edge.id === command.id)
       if (index < 0) {
-        return { ok: false, issues: [issue('missing_entity', 'id', `Connection "${command.id}" does not exist`, command.id)] }
+        const line = board.entities.find((entity): entity is LineEntity => entity.kind === 'line' && entity.id === command.id)
+        if (!line) return { ok: false, issues: [issue('missing_entity', 'id', `Connector "${command.id}" does not exist`, command.id)] }
+        if (isEffectiveLocked(line.id, new Map(board.entities.map(entity => [entity.id, entity])))) {
+          return { ok: false, issues: [issue('locked', 'id', `Connector "${line.id}" is locked`, line.id)] }
+        }
+        const style = command.representationOnly ? { ...line.style, startMarker: line.style.endMarker, endMarker: line.style.startMarker } : line.style
+        const direction = line.semantics?.direction
+        const reversedDirection = direction === 'forward' ? 'reverse' : direction === 'reverse' ? 'forward' : direction
+        const semantics = line.semantics && {
+          ...line.semantics,
+          direction: command.representationOnly ? reversedDirection ?? line.semantics.direction : line.semantics.direction,
+          ...(line.semantics.cardinality ? { cardinality: {
+            source: line.semantics.cardinality.target, target: line.semantics.cardinality.source,
+          } } : {}),
+        }
+        const labels = line.labels?.map(label => ({
+          ...label,
+          role: command.representationOnly
+            ? label.role === 'source' ? 'target' as const : label.role === 'target' ? 'source' as const : label.role
+            : label.role,
+          placement: {
+            t: command.representationOnly ? Number((1 - label.placement.t).toFixed(4)) : label.placement.t,
+            offset: label.placement.offset === 0 ? 0 : -label.placement.offset,
+          },
+        }))
+        const reversed: LineEntity = {
+          ...line, start: line.end, end: line.start, style, semantics, labels,
+          ...(line.geometry ? { geometry: reverseGeometry(line.geometry) } : {}),
+        }
+        if (sameJson(line, reversed)) return commitState(state, board, undefined, context, [])
+        const entities = board.entities.map(entity => entity.id === line.id ? reversed : entity)
+        return commitState(state, { ...board, entities }, undefined, context, [line.id])
       }
       const existing = board.connections[index]
       const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
@@ -1738,10 +1820,7 @@ function executeDocumentCommand(
         style: nextStyle,
         ...(nextLabels ? { labels: nextLabels } : {}),
         ...(existing.geometry ? {
-          geometry: {
-            ...existing.geometry,
-            ...(existing.geometry.waypoints ? { waypoints: existing.geometry.waypoints.slice().reverse() } : {}),
-          },
+          geometry: reverseGeometry(existing.geometry),
         } : {}),
       }
       if (existing.targetAnchor === undefined) delete reversedEdge.sourceAnchor
@@ -1753,6 +1832,7 @@ function executeDocumentCommand(
         reversedEdge.style.endMarker === existing.style.endMarker &&
         reversedEdge.semantics.direction === existing.semantics.direction &&
         !existing.geometry?.waypoints?.length &&
+        !existing.geometry?.route &&
         !(existing.labels?.some(l => l.placement.offset !== 0 || l.placement.t !== 0.5 || l.role === 'source' || l.role === 'target'))
       if (noEffectOnSelf) {
         return commitState(state, board, undefined, context, [])
@@ -1769,6 +1849,51 @@ function executeDocumentCommand(
       )
     }
 
+    case 'setConnectorRouting': {
+      const connector = getConnector(board, command.id)
+      if (!connector || connector.kind === 'hierarchy') {
+        return { ok: false, issues: [issue('invalid_precondition', 'id', 'Select a line or relationship connector', command.id)] }
+      }
+      const entities = new Map(board.entities.map(entity => [entity.id, entity]))
+      const connections = new Map(board.connections.map(edge => [edge.id, edge]))
+      if (isEffectiveLocked(command.id, entities, connections)) {
+        return { ok: false, issues: [issue('locked', 'id', `Connector "${command.id}" is locked`, command.id)] }
+      }
+      const orthogonal = command.routing === 'manual-orthogonal'
+      const manual = orthogonal || command.routing === 'polyline'
+      if (!manual && command.route) {
+        return { ok: false, issues: [issue('schema_error', 'route', 'An explicit route requires a manual routing mode', command.id)] }
+      }
+      let route = command.route
+      if (manual && !route) {
+        const { result } = routeConnectorSnapshot(connector, entities)
+        route = routeFrame(result, result.vertices ?? [result.startPoint, result.endPoint])
+      }
+      if (route) {
+        const vertices = normalizeRoute(route.vertices, orthogonal)
+        if (vertices.length < 2 || vertices.length > 256) {
+          return { ok: false, issues: [issue('schema_error', 'route.vertices', 'A route requires 2–256 distinct vertices after normalization', command.id)] }
+        }
+        route = { ...route, vertices }
+      }
+      const style = { ...connector.style, routing: command.routing }
+      const geometry = mergeGeometry(connector.geometry, { route: route ?? null, control: null, waypoints: null })
+      if (sameJson(style, connector.style) && sameGeometry(geometry, connector.geometry)) {
+        return commitState(state, board, undefined, context, [])
+      }
+      const updated = { style, geometry }
+      const nextBoard = connector.representation === 'line'
+        ? { ...board, entities: board.entities.map(entity => entity.id === command.id && entity.kind === 'line' ? { ...entity, ...updated } : entity) }
+        : { ...board, connections: board.connections.map(edge => edge.id === command.id ? { ...edge, ...updated } : edge) }
+      const valid = validateBoard(nextBoard)
+      if (!valid.ok) return { ok: false, issues: valid.issues }
+      return commitState(state, valid.board, undefined, context, uniqueIds(
+        command.id,
+        connector.start.kind === 'entity' ? connector.start.entityId : undefined,
+        connector.end.kind === 'entity' ? connector.end.entityId : undefined,
+      ))
+    }
+
     case 'setConnectionGeometry': {
       const index = board.connections.findIndex(edge => edge.id === command.id)
       const lineIndex = index < 0 ? board.entities.findIndex(e => e.kind === 'line' && e.id === command.id) : -1
@@ -1783,21 +1908,7 @@ function executeDocumentCommand(
       if (lineIndex >= 0) {
         const line = board.entities[lineIndex] as LineEntity
         const existingGeo = line.geometry
-        let nextGeometry: Geometry | undefined
-        if (command.geometry !== null) {
-          const base = existingGeo ?? {}
-          const control = command.geometry.control === null ? undefined : command.geometry.control ?? base.control
-          const waypoints = command.geometry.waypoints === null ? undefined : command.geometry.waypoints ?? base.waypoints
-          const label = command.geometry.label === null ? undefined : command.geometry.label ?? base.label
-          const note = command.geometry.note === null ? undefined : command.geometry.note ?? base.note
-          const candidate: Geometry = {
-            ...(control !== undefined ? { control } : {}),
-            ...(waypoints !== undefined ? { waypoints } : {}),
-            ...(label !== undefined ? { label } : {}),
-            ...(note !== undefined ? { note } : {}),
-          }
-          nextGeometry = Object.keys(candidate).length ? candidate : undefined
-        }
+        const nextGeometry = mergeGeometry(existingGeo, command.geometry)
         if (sameGeometry(existingGeo, nextGeometry)) {
           return commitState(state, board, undefined, context, [])
         }
@@ -1809,21 +1920,7 @@ function executeDocumentCommand(
         return commitState(state, { ...board, entities }, undefined, context, [line.id])
       }
       const existing = board.connections[index]
-      let nextGeometry: Geometry | undefined
-      if (command.geometry !== null) {
-        const base = existing.geometry ?? {}
-        const control = command.geometry.control === null ? undefined : command.geometry.control ?? base.control
-        const waypoints = command.geometry.waypoints === null ? undefined : command.geometry.waypoints ?? base.waypoints
-        const label = command.geometry.label === null ? undefined : command.geometry.label ?? base.label
-        const note = command.geometry.note === null ? undefined : command.geometry.note ?? base.note
-        const candidate: Geometry = {
-          ...(control !== undefined ? { control } : {}),
-          ...(waypoints !== undefined ? { waypoints } : {}),
-          ...(label !== undefined ? { label } : {}),
-          ...(note !== undefined ? { note } : {}),
-        }
-        nextGeometry = Object.keys(candidate).length ? candidate : undefined
-      }
+      const nextGeometry = mergeGeometry(existing.geometry, command.geometry)
       if (sameGeometry(existing.geometry, nextGeometry)) {
         return commitState(state, board, undefined, context, [])
       }
@@ -2366,7 +2463,7 @@ function executeDocumentCommand(
         return { ...entity, position: next }
       })
       if (!movedIds.length) return commitState(state, board, undefined, context, [])
-      return commitState(state, reconcileGroupBounds({ ...board, entities }), undefined, context, movedIds)
+      return commitState(state, translateMovedRoutes(board, reconcileGroupBounds({ ...board, entities }), movedIds), undefined, context, movedIds)
     }
 
     case 'pasteFragment': {

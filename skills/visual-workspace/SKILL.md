@@ -95,3 +95,9 @@ Read these targeted references as needed:
 - [references/hosted-operations.md](references/hosted-operations.md) — Scoped discovery, revision-checked patches, and headless inspection.
 - [references/composition-guide.md](references/composition-guide.md) — Spacing, container headers, colors, and diagnostic remediation.
 - [references/examples.md](references/examples.md) — End-to-end creation and incremental follow-up walkthroughs.
+
+## Route engineering connectors
+
+Use straight links for simple direct relationships and automatic orthogonal routing for structured diagrams with nearby nodes. Use manual orthogonal routes for deliberate lanes, keeping turns few and leaving clearance around nodes, labels, and ERD column ports. Use freeform polylines when diagonal legs communicate the intended path more clearly. Keep relationship labels, types, directions, markers, and cardinalities consistent when editing the route.
+
+Read connector geometry and anchors in `get_canvas_context` before moving attached nodes or editing routes. Preserve deliberately arranged bends during incremental revisions. For a bend edit, use the v2 `connector.routing` patch operation with `manual-orthogonal` or `polyline` and a complete route frame containing the endpoint reference centers and ordered world-coordinate vertices. Keep the first and last vertices as the endpoint references. Inspect the resulting geometry and use visual inspection when available. Reset to `orthogonal` only when automatic positioning serves the user's requested edit.

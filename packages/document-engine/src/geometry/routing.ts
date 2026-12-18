@@ -1,3 +1,7 @@
+import { normalizeRoute, rebaseRoute, repairRouteEndpoints, routeSegments } from './editable-route.ts'
+import { automaticOrthogonalRoute } from './obstacle-route.ts'
+export * from './editable-route.ts'
+import type { EditableRoute } from '../domain/entities.ts'
 import type { AnchorSpec, ConnectionLabel, Link, LinkStyle, Point, VisualEntity } from '../domain/domain.ts'
 import { boxCenter, getBoxAnchor, getConnectionAnchor, type Box } from './geometry.ts'
 import { estimateEdgeLabelSize, overlaps, padBox } from './viewport.ts'
@@ -66,6 +70,7 @@ export type ConnectorRouteInput = {
   obstacles: Box[]
   labelsBoxes?: Box[]
   choice?: RouteChoice
+  obstacleSegment?: (box: Box, clearance: number) => boolean
   obstacleAt?: (point: Point) => boolean
   labelAt?: (box: Box) => boolean
 }
@@ -81,68 +86,11 @@ type RouteInput = {
   obstacles: Box[]
   labels?: Box[]
   choice?: RouteChoice
+  obstacleSegment?: (box: Box, clearance: number) => boolean
   obstacleAt?: (point: Point) => boolean
   labelAt?: (box: Box) => boolean
 }
 
-export function routeConnector({
-  id,
-  sourceId,
-  targetId,
-  source,
-  target,
-  sourceEntity,
-  targetEntity,
-  sourceAnchor,
-  targetAnchor,
-  style,
-  title,
-  labels: connectorLabels,
-  geometry: rawGeometry,
-  lane,
-  proxy,
-  obstacles,
-  labelsBoxes = [],
-  choice,
-  obstacleAt,
-  labelAt,
-}: ConnectorRouteInput) {
-  const geometry = proxy ? undefined : rawGeometry
-  const effectiveSourceAnchor = proxy ? undefined : sourceAnchor
-  const effectiveTargetAnchor = proxy ? undefined : targetAnchor
-  const start = boxCenter(source)
-  const end = boxCenter(target)
-  const self = Boolean(sourceId && targetId && sourceId === targetId)
-  const middle = mix(start, end, 0.5)
-  const vector = subtract(end, start)
-  const rawLength = Math.hypot(vector.x, vector.y)
-  const length = rawLength > 1e-6 ? rawLength : 1
-  const orderedA = sourceId ?? id
-  const orderedB = targetId ?? `${id}-end`
-  // Canonical orientation keeps reverse-direction links in separate lanes too.
-  const sign = orderedA < orderedB ? 1 : -1
-  const normal = rawLength > 1e-6
-    ? { x: -vector.y / length * sign, y: vector.x / length * sign }
-    : { x: 0, y: -1 * sign }
-  const baseline = self ? { x: source.x + source.width + 75 + lane, y: source.y - 55 - lane } : middle
-  const waypoints = geometry?.waypoints?.map((offset, index, list) =>
-    add(mix(start, end, (index + 1) / (list.length + 1)), offset)) ?? []
-  const manualMode = style.routing === 'manual'
-  const degenerateZero = !self && rawLength <= 1e-6 && !geometry?.control && !waypoints.length
-  const candidates = self || manualMode || geometry?.control || waypoints.length || degenerateZero
-    ? [0] : choice ? [choice.extra] : [0, 65, -65, 140, -140, 250, -250, 370, -370]
-
-  const options = candidates.map(extra => {
-    const control = geometry?.control ? add(baseline, geometry.control)
-      : self ? baseline : add(middle, scale(normal, lane * 2 + extra))
-    const points = waypoints.length ? waypoints : [control]
-    const direct = !self && (style.routing === 'straight' || (manualMode && !waypoints.length && !geometry?.control)) &&
-      !waypoints.length && !geometry?.control && lane === 0 && extra === 0
-    const vertical = choice?.vertical ?? (Math.abs(vector.y) > Math.abs(vector.x))
-    const lateral = vertical ? control.x - middle.x : control.y - middle.y
-    const side = choice?.side ?? Math.sign(lateral)
-    const detour = choice?.detour ?? (!self && !direct && !manualMode && !waypoints.length && Math.abs(lateral) >
-      (vertical ? Math.abs(vector.x) / 2 + 20 : Math.abs(vector.y) / 2 + 20))
 function roundedElbowPath(polyline: Point[], radius = 8): string {
   if (polyline.length < 3) return 'M ' + polyline.map(coordinates).join(' L ')
   const parts = [`M ${coordinates(polyline[0])}`]
@@ -169,6 +117,74 @@ function elbowChannelOffset(id: string): number {
   return ((Math.abs(hash) % 5) - 2) * 12
 }
 
+export function routeConnector({
+  id,
+  sourceId,
+  targetId,
+  source,
+  target,
+  sourceEntity,
+  targetEntity,
+  sourceAnchor,
+  targetAnchor,
+  style,
+  title,
+  labels: connectorLabels,
+  geometry: rawGeometry,
+  lane,
+  proxy,
+  obstacles,
+  labelsBoxes = [],
+  choice,
+  obstacleSegment,
+  obstacleAt,
+  labelAt,
+}: ConnectorRouteInput) {
+  const geometry = proxy ? undefined : rawGeometry
+  const effectiveSourceAnchor = proxy ? undefined : sourceAnchor
+  const effectiveTargetAnchor = proxy ? undefined : targetAnchor
+  const start = boxCenter(source)
+  const end = boxCenter(target)
+  const self = Boolean(sourceId && targetId && sourceId === targetId)
+  const middle = mix(start, end, 0.5)
+  const vector = subtract(end, start)
+  const rawLength = Math.hypot(vector.x, vector.y)
+  const length = rawLength > 1e-6 ? rawLength : 1
+  const orderedA = sourceId ?? id
+  const orderedB = targetId ?? `${id}-end`
+  // Canonical orientation keeps reverse-direction links in separate lanes too.
+  const sign = orderedA < orderedB ? 1 : -1
+  const normal = rawLength > 1e-6
+    ? { x: -vector.y / length * sign, y: vector.x / length * sign }
+    : { x: 0, y: -1 * sign }
+  const baseline = self ? { x: source.x + source.width + 75 + lane, y: source.y - 55 - lane } : middle
+  const waypoints = geometry?.waypoints?.map((offset, index, list) =>
+    add(mix(start, end, (index + 1) / (list.length + 1)), offset)) ?? []
+  const mode = proxy && style.routing === 'manual-orthogonal' ? 'orthogonal'
+    : proxy && style.routing === 'polyline' ? 'straight' : style.routing
+  const orthogonal = mode === 'orthogonal' || mode === 'manual-orthogonal'
+  const editable = mode === 'manual-orthogonal' || mode === 'polyline' ? geometry?.route : undefined
+  const startDelta = editable ? subtract(start, editable.sourceCenter) : undefined
+  const endDelta = editable ? subtract(end, editable.targetCenter) : undefined
+  const frame = editable && startDelta && endDelta &&
+    Math.abs(startDelta.x - endDelta.x) < 1e-7 && Math.abs(startDelta.y - endDelta.y) < 1e-7
+    ? rebaseRoute(editable, startDelta) : editable
+  const manualMode = mode === 'manual'
+  const degenerateZero = !self && rawLength <= 1e-6 && !geometry?.control && !waypoints.length
+  const candidates = self || manualMode || orthogonal || mode === 'polyline' || geometry?.control || waypoints.length || degenerateZero
+    ? [0] : choice ? [choice.extra] : [0, 65, -65, 140, -140, 250, -250, 370, -370]
+
+  const options = candidates.map(extra => {
+    const control = geometry?.control ? add(baseline, geometry.control)
+      : self ? baseline : add(middle, scale(normal, lane * 2 + extra))
+    const points = waypoints.length ? waypoints : [control]
+    const direct = !self && (mode === 'straight' || mode === 'polyline' || (manualMode && !waypoints.length && !geometry?.control)) &&
+      !waypoints.length && !geometry?.control && lane === 0 && extra === 0
+    const vertical = choice?.vertical ?? (Math.abs(vector.y) > Math.abs(vector.x))
+    const lateral = vertical ? control.x - middle.x : control.y - middle.y
+    const side = choice?.side ?? Math.sign(lateral)
+    const detour = choice?.detour ?? (!self && !direct && !manualMode && !waypoints.length && Math.abs(lateral) >
+      (vertical ? Math.abs(vector.x) / 2 + 20 : Math.abs(vector.y) / 2 + 20))
     const sideAnchor = (box: Box, otherCenter: Point, entity?: AnchorEntityHint, anchor?: AnchorSpec) => {
       if (anchor?.mode === 'perimeter') return resolveAnchor(entity, box, boxCenter(box), anchor)
       const center = boxCenter(box)
@@ -177,14 +193,20 @@ function elbowChannelOffset(id: string): number {
         : { x: otherCenter.x, y: center.y + side * (box.height / 2 + 20) }
       return resolveAnchor(entity, box, targetPt, anchor)
     }
-    const elbowDirect = style.routing === 'elbow' && !waypoints.length && !self
-    const a = self
+    const elbowDirect = (mode === 'elbow' || orthogonal) && !waypoints.length && !self
+    const referenceToward = (point: Point, center: Point, nextCenter: Point, otherCenter: Point) =>
+      Math.hypot(point.x - center.x, point.y - center.y) < 1e-7 ? otherCenter : add(nextCenter, subtract(point, center))
+    const a = frame
+      ? resolveAnchor(sourceEntity, source, referenceToward(frame.vertices[0], frame.sourceCenter, start, end), effectiveSourceAnchor)
+      : self
       ? resolveAnchor(sourceEntity, source, { x: start.x + source.width, y: start.y }, effectiveSourceAnchor)
       : effectiveSourceAnchor?.mode === 'perimeter'
         ? resolveAnchor(sourceEntity, source, end, effectiveSourceAnchor)
         : detour ? sideAnchor(source, end, sourceEntity, effectiveSourceAnchor)
           : resolveAnchor(sourceEntity, source, direct || elbowDirect ? end : points[0], effectiveSourceAnchor)
-    const b = self
+    const b = frame
+      ? resolveAnchor(targetEntity, target, referenceToward(frame.vertices.at(-1)!, frame.targetCenter, end, start), effectiveTargetAnchor)
+      : self
       ? resolveAnchor(targetEntity, target, { x: start.x, y: target.y - target.height }, effectiveTargetAnchor)
       : effectiveTargetAnchor?.mode === 'perimeter'
         ? resolveAnchor(targetEntity, target, start, effectiveTargetAnchor)
@@ -193,14 +215,15 @@ function elbowChannelOffset(id: string): number {
 
     let path: string
     let samples: Point[]
-    if (self && !waypoints.length && style.routing !== 'elbow') {
+    let vertices: Point[] | undefined
+    if (self && !waypoints.length && mode !== 'elbow' && !orthogonal && mode !== 'polyline') {
       const second = { x: control.x - source.width, y: control.y - 40 }
       path = `M ${coordinates(a)} C ${coordinates(control)} ${coordinates(second)} ${coordinates(b)}`
       samples = Array.from({ length: 21 }, (_, index) => {
         const t = index / 20
         return mix(mix(mix(a, control, t), mix(control, second, t), t), mix(mix(control, second, t), mix(second, b, t), t), t)
       })
-    } else if (!waypoints.length && !self && (style.routing === 'curve' || (manualMode && !!geometry?.control))) {
+    } else if (!waypoints.length && !self && (mode === 'curve' || (manualMode && !!geometry?.control))) {
       path = `M ${coordinates(a)} Q ${coordinates(control)} ${coordinates(b)}`
       samples = Array.from({ length: 21 }, (_, index) => {
         const t = index / 20
@@ -208,8 +231,16 @@ function elbowChannelOffset(id: string): number {
       })
     } else {
       const stops = direct ? [a, b] : [a, ...points, b]
-      const polyline = [a]
-      if (style.routing === 'elbow' && !waypoints.length && !self) {
+      let polyline = [a]
+      if (frame) {
+        polyline = repairRouteEndpoints(frame.vertices, a, b, orthogonal)
+      } else if (self && (orthogonal || mode === 'polyline')) {
+        polyline.push(
+          { x: source.x + source.width + 32 + lane, y: a.y },
+          { x: source.x + source.width + 32 + lane, y: source.y - 32 - lane },
+          { x: b.x, y: source.y - 32 - lane }, b,
+        )
+      } else if ((mode === 'elbow' || orthogonal) && !waypoints.length && !self) {
         const crosswise = detour === vertical
         const channel = elbowChannelOffset(id) + lane * 12
         const sameSideX = Math.abs(a.x - b.x) < 28
@@ -224,13 +255,19 @@ function elbowChannelOffset(id: string): number {
       } else {
         for (let i = 1; i < stops.length; i++) {
           const previous = stops[i - 1], next = stops[i]
-          if (style.routing === 'elbow') {
+          if ((mode === 'elbow' || orthogonal)) {
             polyline.push({ x: next.x, y: previous.y })
           }
           polyline.push(next)
         }
       }
-      path = style.routing === 'elbow' ? roundedElbowPath(polyline) : 'M ' + polyline.map(coordinates).join(' L ')
+      if (orthogonal || mode === 'polyline') polyline = normalizeRoute(polyline, orthogonal)
+      if (mode === 'orthogonal' && !self) {
+        polyline = automaticOrthogonalRoute(a, b, polyline, obstacles, obstacleSegment)
+      }
+      vertices = polyline
+      const radius = style.cornerRadius ?? (mode === 'elbow' || orthogonal ? 8 : 0)
+      path = radius > 0 ? roundedElbowPath(polyline, radius) : 'M ' + polyline.map(coordinates).join(' L ')
       const lengths = polyline.slice(1).map((point, index) => Math.hypot(point.x - polyline[index].x, point.y - polyline[index].y))
       const total = lengths.reduce((sum, itemLen) => sum + itemLen, 0)
       samples = Array.from({ length: 21 }, (_, index) => {
@@ -243,10 +280,10 @@ function elbowChannelOffset(id: string): number {
       })
     }
     const labelBase = samples[10]
-    const obstaclePad = style.routing === 'elbow' ? 12 : 0
+    const obstaclePad = (mode === 'elbow' || orthogonal) ? 12 : 0
     const score = Math.abs(extra) / 60 + (candidates.length === 1 ? 0 : samples.reduce((sum, point) =>
       sum + ((obstacleAt?.(point) ?? obstacles.some(box => inside(point, obstaclePad ? padBox(box, obstaclePad) : box))) ? 3 : 0), 0))
-    return { path, control, labelBase, score, samples, extra, vertical, detour, side, startPoint: a, endPoint: b }
+    return { path, control, labelBase, score, samples, vertices, segments: routeSegments(vertices ?? []), extra, vertical, detour, side, startPoint: a, endPoint: b }
   })
 
   const best = options.reduce((a, b) => a.score <= b.score ? a : b)
@@ -347,6 +384,8 @@ function elbowChannelOffset(id: string): number {
     ...best,
     choice: { extra: best.extra, vertical: best.vertical, detour: best.detour, side: best.side, labelIndex },
     baseline,
+    sourceCenter: start,
+    targetCenter: end,
     waypoints,
     label,
     extraLabels,
@@ -367,6 +406,7 @@ export function routeRelationship({
   obstacles,
   labels = [],
   choice,
+  obstacleSegment,
   obstacleAt,
   labelAt,
 }: RouteInput) {
@@ -389,9 +429,17 @@ export function routeRelationship({
     obstacles,
     labelsBoxes: labels,
     choice,
-    obstacleAt,
+    obstacleSegment,
+  obstacleAt,
     labelAt,
   })
+}
+
+export function routeFrame(
+  { sourceCenter, targetCenter }: { sourceCenter: Point; targetCenter: Point },
+  vertices: Point[],
+): EditableRoute {
+  return { sourceCenter, targetCenter, vertices }
 }
 
 export function waypointOffsets(points: Point[], source: Box, target: Box) {

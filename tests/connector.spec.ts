@@ -202,3 +202,82 @@ test('Alt modifier suppresses snapping during Line drawing and offscreen-endpoin
     expect(altLine.end.kind).toBe('free')
   }
 })
+
+test('segment and corner drags commit one editable route with persistence and undo', async ({ page }) => {
+  await installBoard(page, {
+    version: 4,
+    entities: [{
+      id: 'editable-line', kind: 'line',
+      start: { kind: 'free', point: { x: 250, y: 330 } },
+      end: { kind: 'free', point: { x: 720, y: 330 } },
+      style: { routing: 'straight', pattern: 'dashed', width: 2, opacity: 1, color: '#b6adc9', startMarker: 'none', endMarker: 'arrow' },
+    }],
+    connections: [], collapsed: [], openNotes: [],
+  })
+  await page.goto('/')
+  const edge = page.getByTestId('rf__edge-editable-line')
+  await edge.press('Enter')
+  const horizontal = page.getByRole('button', { name: 'Move horizontal segment 1', exact: true })
+  const current = async () => {
+    const line = (await savedBoard(page)).board.entities.find(entity => entity.id === 'editable-line')
+    if (!line || line.kind !== 'line') throw new Error('Expected line')
+    return line
+  }
+  const move = async (name: string, dx: number, dy: number, cancel = false) => {
+    const handle = page.getByRole('button', { name, exact: true })
+    await expect(handle).toBeVisible()
+    const box = (await handle.boundingBox())!
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 9 })
+    if (cancel) await page.keyboard.press('Escape')
+    await page.mouse.up()
+  }
+
+  await expect(horizontal).toBeVisible()
+  await move('Move horizontal segment 1', 0, -100, true)
+  expect((await current()).style.routing).toBe('straight')
+  await move('Move horizontal segment 1', 0, -100)
+  const bent = await current()
+  expect(bent.style.routing).toBe('manual-orthogonal')
+  expect(bent.geometry?.route?.vertices).toHaveLength(6)
+  expect(bent.style.pattern).toBe('dashed')
+  expect(bent.style.endMarker).toBe('arrow')
+
+  await page.getByRole('button', { name: 'Snap to grid' }).click()
+  await move('Move vertical segment 2', 36, 12)
+  await page.getByRole('button', { name: 'Snap to grid' }).click()
+  const shifted = await current()
+  expect(shifted.geometry?.route?.vertices[1].x).toBeGreaterThan(bent.geometry!.route!.vertices[1].x)
+  expect(shifted.geometry!.route!.vertices[1].x % 22).toBe(0)
+  expect(shifted.start).toEqual(bent.start)
+  expect(shifted.end).toEqual(bent.end)
+
+  await move('Move bend 2', -16, -30)
+  const corner = await current()
+  expect(corner.geometry?.route?.vertices).not.toEqual(shifted.geometry?.route?.vertices)
+  const vertices = corner.geometry!.route!.vertices
+  for (let i = 1; i < vertices.length; i++) {
+    expect(vertices[i].x === vertices[i - 1].x || vertices[i].y === vertices[i - 1].y).toBe(true)
+  }
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  expect((await current()).geometry).toEqual(shifted.geometry)
+  await page.getByRole('button', { name: 'Redo', exact: true }).click()
+  expect((await current()).geometry).toEqual(corner.geometry)
+  await page.reload()
+  expect((await current()).geometry).toEqual(corner.geometry)
+  await edge.press('Enter')
+  await page.getByRole('button', { name: 'Move bend 2', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Reset to automatic' }).click()
+  expect((await current()).style.routing).toBe('orthogonal')
+  expect((await current()).geometry?.route).toBeUndefined()
+  const point = await edge.locator('path').first().evaluate(path => {
+    const route = path as SVGPathElement
+    const point = route.getPointAtLength(route.getTotalLength() * 0.12).matrixTransform(route.getScreenCTM()!)
+    return { x: point.x, y: point.y }
+  })
+  await page.mouse.dblclick(point.x, point.y)
+  expect((await current()).style.routing).toBe('manual-orthogonal')
+})

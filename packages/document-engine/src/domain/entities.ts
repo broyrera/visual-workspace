@@ -55,7 +55,7 @@ export const endpointMarkerSchema = z.enum([
   'erd-one-many',
   'erd-zero-many',
 ])
-export const routingKindSchema = z.enum(['straight', 'curve', 'elbow', 'manual'])
+export const routingKindSchema = z.enum(['straight', 'curve', 'elbow', 'manual', 'orthogonal', 'manual-orthogonal', 'polyline'])
 export const directionalitySchema = z.enum(['undirected', 'forward', 'reverse', 'bidirectional'])
 export const connectionLabelRoleSchema = z.enum([
   'primary',
@@ -179,6 +179,7 @@ export const compositionMemberFields = {
 export const linkStyleSchema = z.object({
   pattern: strokePatternSchema,
   routing: routingKindSchema,
+  cornerRadius: z.number().min(0).max(64).optional(),
   color: hexColorSchema,
   width: z.number().min(1).max(8),
   opacity: z.number().min(0.1).max(1),
@@ -220,7 +221,21 @@ export const connectionLabelSchema = z.object({
   }).strict(),
 }).strict()
 
+const routePointSchema = z.strictObject({
+  x: z.number().min(-1e12).max(1e12),
+  y: z.number().min(-1e12).max(1e12),
+})
+
+export const editableRouteSchema = z.strictObject({
+  sourceCenter: routePointSchema,
+  targetCenter: routePointSchema,
+  vertices: z.array(routePointSchema).min(2).max(256),
+})
+
+export type EditableRoute = z.infer<typeof editableRouteSchema>
+
 export const geometrySchema = z.object({
+  route: editableRouteSchema.optional(),
   control: pointSchema.optional(),
   waypoints: z.array(pointSchema).optional(),
   label: pointSchema.optional(),

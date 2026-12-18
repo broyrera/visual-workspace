@@ -12,6 +12,7 @@ import {
   contentFormatSchema,
   directionalitySchema,
   documentSchema,
+  editableRouteSchema,
   geometrySchema,
   hexColorSchema,
   iconNameSchema,
@@ -53,6 +54,7 @@ export const partialConnectionSemanticsSchema = z.object({
 export const geometryPatchSchema = z.object({
   control: pointSchema.nullable().optional(),
   waypoints: z.array(pointSchema).nullable().optional(),
+  route: editableRouteSchema.nullable().optional(),
   label: pointSchema.nullable().optional(),
   note: pointSchema.nullable().optional(),
 }).strict()
@@ -312,6 +314,27 @@ export const reverseConnectionCommandSchema = z.object({
   representationOnly: z.boolean().optional(),
 }).strict()
 
+export const connectorRoutingModes = ['straight', 'curve', 'orthogonal', 'manual-orthogonal', 'polyline'] as const
+export type ConnectorRoutingMode = typeof connectorRoutingModes[number]
+
+export const connectorRoutingCapabilities = {
+  modes: connectorRoutingModes,
+  patchOperation: 'connector.routing',
+  explicitGeometry: { field: 'geometry.route', maxVertices: 256, coordinateSpace: 'world' },
+  cornerRadius: { min: 0, max: 64 },
+}
+
+export const connectorRoutingFields = {
+  id: z.string().min(1),
+  routing: z.enum(connectorRoutingModes),
+  route: editableRouteSchema.optional(),
+}
+
+export const setConnectorRoutingCommandSchema = z.strictObject({
+  type: z.literal('setConnectorRouting'),
+  ...connectorRoutingFields,
+})
+
 export const setConnectionGeometryCommandSchema = z.object({
   type: z.literal('setConnectionGeometry'),
   id: z.string().min(1),
@@ -466,6 +489,7 @@ export const documentCommandSchema = z.discriminatedUnion('type', [
   setConnectorEndpointCommandSchema,
   reverseConnectionCommandSchema,
   setConnectionGeometryCommandSchema,
+  setConnectorRoutingCommandSchema,
   deleteConnectionsCommandSchema,
   createStrokeCommandSchema,
   moveStrokesCommandSchema,

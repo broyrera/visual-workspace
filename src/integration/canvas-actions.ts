@@ -1,3 +1,4 @@
+import { connectorRoutingCapabilities } from '../command-types.ts'
 import { semanticCapabilities } from '../semantic/registry.ts'
 import {
   CONNECTION_PRESETS,
@@ -710,6 +711,7 @@ export class CanvasActionAdapter {
         },
         entityTypes: AVAILABLE_ENTITY_TYPES,
         semanticTypes: semanticCapabilities(),
+        connectorRouting: connectorRoutingCapabilities,
         ...(this.renderCanvas ? { visualInspection: canvasRenderCapabilities } : {}),
         shapeKinds: ['rectangle', 'rounded-rectangle', 'ellipse', 'diamond', 'cylinder'],
         layoutAlgorithms: ['hierarchy', 'layered', 'grid', 'linear-horizontal', 'linear-vertical'],

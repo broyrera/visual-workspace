@@ -2031,8 +2031,16 @@
                           "straight",
                           "curve",
                           "elbow",
-                          "manual"
+                          "manual",
+                          "orthogonal",
+                          "manual-orthogonal",
+                          "polyline"
                         ]
+                      },
+                      "cornerRadius": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 64
                       },
                       "color": {
                         "type": "string",
@@ -2154,6 +2162,82 @@
                   "geometry": {
                     "type": "object",
                     "properties": {
+                      "route": {
+                        "type": "object",
+                        "properties": {
+                          "sourceCenter": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              },
+                              "y": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "targetCenter": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              },
+                              "y": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "vertices": {
+                            "minItems": 2,
+                            "maxItems": 256,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -1000000000000,
+                                  "maximum": 1000000000000
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -1000000000000,
+                                  "maximum": 1000000000000
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "sourceCenter",
+                          "targetCenter",
+                          "vertices"
+                        ],
+                        "additionalProperties": false
+                      },
                       "control": {
                         "type": "object",
                         "properties": {
@@ -2353,8 +2437,16 @@
                               "straight",
                               "curve",
                               "elbow",
-                              "manual"
+                              "manual",
+                              "orthogonal",
+                              "manual-orthogonal",
+                              "polyline"
                             ]
+                          },
+                          "cornerRadius": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 64
                           },
                           "color": {
                             "type": "string",
@@ -2597,6 +2689,89 @@
                                   ],
                                   "additionalProperties": false
                                 }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "route": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "sourceCenter": {
+                                    "type": "object",
+                                    "properties": {
+                                      "x": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      },
+                                      "y": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "x",
+                                      "y"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "targetCenter": {
+                                    "type": "object",
+                                    "properties": {
+                                      "x": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      },
+                                      "y": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "x",
+                                      "y"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "vertices": {
+                                    "minItems": 2,
+                                    "maxItems": 256,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "x": {
+                                          "type": "number",
+                                          "minimum": -1000000000000,
+                                          "maximum": 1000000000000
+                                        },
+                                        "y": {
+                                          "type": "number",
+                                          "minimum": -1000000000000,
+                                          "maximum": 1000000000000
+                                        }
+                                      },
+                                      "required": [
+                                        "x",
+                                        "y"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "sourceCenter",
+                                  "targetCenter",
+                                  "vertices"
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "null"
@@ -4174,8 +4349,16 @@
                                   "straight",
                                   "curve",
                                   "elbow",
-                                  "manual"
+                                  "manual",
+                                  "orthogonal",
+                                  "manual-orthogonal",
+                                  "polyline"
                                 ]
+                              },
+                              "cornerRadius": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 64
                               },
                               "color": {
                                 "type": "string",
@@ -4244,6 +4427,82 @@
                           "geometry": {
                             "type": "object",
                             "properties": {
+                              "route": {
+                                "type": "object",
+                                "properties": {
+                                  "sourceCenter": {
+                                    "type": "object",
+                                    "properties": {
+                                      "x": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      },
+                                      "y": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "x",
+                                      "y"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "targetCenter": {
+                                    "type": "object",
+                                    "properties": {
+                                      "x": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      },
+                                      "y": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "x",
+                                      "y"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "vertices": {
+                                    "minItems": 2,
+                                    "maxItems": 256,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "x": {
+                                          "type": "number",
+                                          "minimum": -1000000000000,
+                                          "maximum": 1000000000000
+                                        },
+                                        "y": {
+                                          "type": "number",
+                                          "minimum": -1000000000000,
+                                          "maximum": 1000000000000
+                                        }
+                                      },
+                                      "required": [
+                                        "x",
+                                        "y"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "sourceCenter",
+                                  "targetCenter",
+                                  "vertices"
+                                ],
+                                "additionalProperties": false
+                              },
                               "control": {
                                 "type": "object",
                                 "properties": {
@@ -6031,8 +6290,16 @@
                                   "straight",
                                   "curve",
                                   "elbow",
-                                  "manual"
+                                  "manual",
+                                  "orthogonal",
+                                  "manual-orthogonal",
+                                  "polyline"
                                 ]
+                              },
+                              "cornerRadius": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 64
                               },
                               "color": {
                                 "type": "string",
@@ -6198,6 +6465,89 @@
                                           ],
                                           "additionalProperties": false
                                         }
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "route": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "sourceCenter": {
+                                            "type": "object",
+                                            "properties": {
+                                              "x": {
+                                                "type": "number",
+                                                "minimum": -1000000000000,
+                                                "maximum": 1000000000000
+                                              },
+                                              "y": {
+                                                "type": "number",
+                                                "minimum": -1000000000000,
+                                                "maximum": 1000000000000
+                                              }
+                                            },
+                                            "required": [
+                                              "x",
+                                              "y"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "targetCenter": {
+                                            "type": "object",
+                                            "properties": {
+                                              "x": {
+                                                "type": "number",
+                                                "minimum": -1000000000000,
+                                                "maximum": 1000000000000
+                                              },
+                                              "y": {
+                                                "type": "number",
+                                                "minimum": -1000000000000,
+                                                "maximum": 1000000000000
+                                              }
+                                            },
+                                            "required": [
+                                              "x",
+                                              "y"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "vertices": {
+                                            "minItems": 2,
+                                            "maxItems": 256,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "x": {
+                                                  "type": "number",
+                                                  "minimum": -1000000000000,
+                                                  "maximum": 1000000000000
+                                                },
+                                                "y": {
+                                                  "type": "number",
+                                                  "minimum": -1000000000000,
+                                                  "maximum": 1000000000000
+                                                }
+                                              },
+                                              "required": [
+                                                "x",
+                                                "y"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "sourceCenter",
+                                          "targetCenter",
+                                          "vertices"
+                                        ],
+                                        "additionalProperties": false
                                       },
                                       {
                                         "type": "null"
@@ -7376,8 +7726,16 @@
                           "straight",
                           "curve",
                           "elbow",
-                          "manual"
+                          "manual",
+                          "orthogonal",
+                          "manual-orthogonal",
+                          "polyline"
                         ]
+                      },
+                      "cornerRadius": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 64
                       },
                       "color": {
                         "type": "string",
@@ -7499,6 +7857,82 @@
                   "geometry": {
                     "type": "object",
                     "properties": {
+                      "route": {
+                        "type": "object",
+                        "properties": {
+                          "sourceCenter": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              },
+                              "y": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "targetCenter": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              },
+                              "y": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "vertices": {
+                            "minItems": 2,
+                            "maxItems": 256,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -1000000000000,
+                                  "maximum": 1000000000000
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -1000000000000,
+                                  "maximum": 1000000000000
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "sourceCenter",
+                          "targetCenter",
+                          "vertices"
+                        ],
+                        "additionalProperties": false
+                      },
                       "control": {
                         "type": "object",
                         "properties": {
@@ -7708,8 +8142,16 @@
                               "straight",
                               "curve",
                               "elbow",
-                              "manual"
+                              "manual",
+                              "orthogonal",
+                              "manual-orthogonal",
+                              "polyline"
                             ]
+                          },
+                          "cornerRadius": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 64
                           },
                           "color": {
                             "type": "string",
@@ -8332,8 +8774,16 @@
                           "straight",
                           "curve",
                           "elbow",
-                          "manual"
+                          "manual",
+                          "orthogonal",
+                          "manual-orthogonal",
+                          "polyline"
                         ]
+                      },
+                      "cornerRadius": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 64
                       },
                       "color": {
                         "type": "string",
@@ -8455,6 +8905,82 @@
                   "geometry": {
                     "type": "object",
                     "properties": {
+                      "route": {
+                        "type": "object",
+                        "properties": {
+                          "sourceCenter": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              },
+                              "y": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "targetCenter": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              },
+                              "y": {
+                                "type": "number",
+                                "minimum": -1000000000000,
+                                "maximum": 1000000000000
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "vertices": {
+                            "minItems": 2,
+                            "maxItems": 256,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -1000000000000,
+                                  "maximum": 1000000000000
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -1000000000000,
+                                  "maximum": 1000000000000
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "sourceCenter",
+                          "targetCenter",
+                          "vertices"
+                        ],
+                        "additionalProperties": false
+                      },
                       "control": {
                         "type": "object",
                         "properties": {
@@ -8540,6 +9066,111 @@
                   "op",
                   "start",
                   "end"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "connector.routing"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "routing": {
+                    "type": "string",
+                    "enum": [
+                      "straight",
+                      "curve",
+                      "orthogonal",
+                      "manual-orthogonal",
+                      "polyline"
+                    ]
+                  },
+                  "route": {
+                    "type": "object",
+                    "properties": {
+                      "sourceCenter": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number",
+                            "minimum": -1000000000000,
+                            "maximum": 1000000000000
+                          },
+                          "y": {
+                            "type": "number",
+                            "minimum": -1000000000000,
+                            "maximum": 1000000000000
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "targetCenter": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number",
+                            "minimum": -1000000000000,
+                            "maximum": 1000000000000
+                          },
+                          "y": {
+                            "type": "number",
+                            "minimum": -1000000000000,
+                            "maximum": 1000000000000
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "vertices": {
+                        "minItems": 2,
+                        "maxItems": 256,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": -1000000000000,
+                              "maximum": 1000000000000
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": -1000000000000,
+                              "maximum": 1000000000000
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "sourceCenter",
+                      "targetCenter",
+                      "vertices"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "op",
+                  "id",
+                  "routing"
                 ],
                 "additionalProperties": false
               },
@@ -8763,6 +9394,89 @@
                                   ],
                                   "additionalProperties": false
                                 }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "route": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "sourceCenter": {
+                                    "type": "object",
+                                    "properties": {
+                                      "x": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      },
+                                      "y": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "x",
+                                      "y"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "targetCenter": {
+                                    "type": "object",
+                                    "properties": {
+                                      "x": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      },
+                                      "y": {
+                                        "type": "number",
+                                        "minimum": -1000000000000,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "x",
+                                      "y"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "vertices": {
+                                    "minItems": 2,
+                                    "maxItems": 256,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "x": {
+                                          "type": "number",
+                                          "minimum": -1000000000000,
+                                          "maximum": 1000000000000
+                                        },
+                                        "y": {
+                                          "type": "number",
+                                          "minimum": -1000000000000,
+                                          "maximum": 1000000000000
+                                        }
+                                      },
+                                      "required": [
+                                        "x",
+                                        "y"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "sourceCenter",
+                                  "targetCenter",
+                                  "vertices"
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "null"

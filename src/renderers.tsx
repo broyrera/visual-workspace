@@ -12,6 +12,7 @@ import {
 import { Marked } from 'marked'
 import { GitFork, Minus, Plus } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
+import type { ConnectorRoutingMode } from './command-types'
 import type { ConnectorSnapshot } from './connector'
 import type {
   ContainerEntity,
@@ -32,7 +33,12 @@ import { clampResize } from './geometry'
 import { ICONS } from './icons'
 import { getEffectivePresentation, getEntityTypography, getShapeInteriorFactors } from './text-layout'
 import {
+  moveRouteCorner,
+  moveRouteSegment,
+  normalizeRoute,
   routeConnector,
+  routeFrame,
+  routeSegments,
   subtract,
   waypointOffsets,
   type AnchorEntityHint,
@@ -159,6 +165,7 @@ export type ConnectorEdgeData = {
   selected?: boolean
   proxy: boolean
   editing: boolean
+  editable: boolean
   source: Box
   target: Box
   lane: number
@@ -167,6 +174,8 @@ export type ConnectorEdgeData = {
   choice?: RouteChoice
   computed: ReturnType<typeof routeConnector>
   update: (geometry: Geometry) => void
+  updateRoute?: (mode: ConnectorRoutingMode, route: NonNullable<Geometry['route']>) => void
+  insertBend?: (point: Point) => void
   moveBody?: LineBodyDragHandler
   dragEndpoint?: EndpointDragHandler
 }
@@ -793,15 +802,21 @@ export function InkNode({ data, selected }: NodeProps<Ink>) {
   </svg>
 }
 
-type Grip = 'control' | 'label' | 'note' | number
+type PathGrip = { kind: 'segment' | 'corner'; index: number }
+type Grip = 'control' | 'label' | 'note' | number | PathGrip
+type RouteDraft = { geometry: Geometry; mode?: 'manual-orthogonal' | 'polyline'; point?: Point }
 
 export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart, markerEnd, showLabel, hovered = false }: {
   id: string; data: ConnectorEdgeData | undefined; markerStart?: string; markerEnd?: string; showLabel: boolean; hovered?: boolean
 }) {
   const flow = useReactFlow()
-  const [draft, setDraft] = useState<Geometry>()
+  const zoom = useStore(state => data?.editable && (data.focused || data.selected) ? state.transform[2] : 1)
+  const [draft, setDraft] = useState<RouteDraft>()
   const suppressLabelClick = useRef(false)
-  const drag = useRef<{ pointer: number; grip: Grip; start: Point; origin: Point; moved: boolean; next?: Geometry } | null>(null)
+  const drag = useRef<{
+    pointer: number; grip: Grip; start: Point; origin: Point; detour: boolean
+    moved: boolean; initial: ConnectorEdgeData; next?: RouteDraft
+  } | null>(null)
   const bodyDrag = useRef<{ pointer: number; start: Point; last: Point; moved: boolean } | null>(null)
   const endpointDrag = useRef<{
     pointer: number
@@ -859,23 +874,36 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
     targetEntity: data.targetEntity,
     sourceAnchor: connector.start.kind === 'entity' ? connector.start.anchor : undefined,
     targetAnchor: connector.end.kind === 'entity' ? connector.end.anchor : undefined,
-    style: connector.style,
+    style: draft.mode ? { ...connector.style, routing: draft.mode } : connector.style,
     title: connector.title,
     labels: connector.labels,
-    geometry: draft,
+    geometry: draft.geometry,
     lane: data.lane,
     proxy: data.proxy,
     obstacles: data.obstacles,
     labelsBoxes: data.labelsBoxes,
     choice: grip === 'label' || grip === 'note' ? original.choice : data.choice,
   }) : original
-  const screen = (event: ReactPointer) => flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+  const screen = (event: Pick<ReactPointer, 'clientX' | 'clientY'>) =>
+    flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false })
+  const snap = (point: Point) => flow.screenToFlowPosition(flow.flowToScreenPosition(point))
+  const activeHighlight = focused || Boolean(selected)
+  const canEdit = data.editable && !data.proxy
+  const showPathGrips = activeHighlight && canEdit
+  const mode = connector.routing
+  const orthogonalHandles = mode === 'straight' || mode === 'orthogonal' || mode === 'elbow' || mode === 'manual-orthogonal'
+  const explicit = mode === 'manual-orthogonal' || mode === 'polyline'
+  const gripRoute = drag.current?.initial.computed ?? original
+  const gripVertices = gripRoute.vertices
+    ? orthogonalHandles && mode !== 'straight' ? normalizeRoute(gripRoute.vertices, true) : gripRoute.vertices
+    : []
+  const gripSegments = routeSegments(gripVertices).filter(segment => mode !== 'polyline' || segment.orientation !== 'diagonal')
   const begin = (event: ReactPointer, grip: Grip, origin: Point) => {
-    if (event.button !== 0 || data.proxy || connector.locked || drag.current) return
+    if (event.button !== 0 || !canEdit || drag.current) return
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     suppressLabelClick.current = false
-    drag.current = { pointer: event.pointerId, grip, start: screen(event), origin, moved: false }
+    drag.current = { pointer: event.pointerId, grip, start: screen(event), origin, detour: event.shiftKey, moved: false, initial: data }
   }
   const move = (event: ReactPointer) => {
     const active = drag.current
@@ -884,8 +912,28 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
     if (!active.moved && Math.hypot(delta.x, delta.y) * flow.getZoom() < 3) return
     active.moved = true
     if (active.grip === 'label') suppressLabelClick.current = true
-    const next = { x: active.origin.x + delta.x, y: active.origin.y + delta.y }
+    const unsnapped = { x: active.origin.x + delta.x, y: active.origin.y + delta.y }
+    const next = typeof active.grip === 'object' ? snap(unsnapped) : unsnapped
     const geometry: Geometry = { ...connector.geometry }
+    if (typeof active.grip === 'object') {
+      const { kind, index } = active.grip
+      const mode = active.initial.connector.routing === 'polyline' ? 'polyline' : 'manual-orthogonal'
+      const vertices = kind === 'segment'
+        ? moveRouteSegment(gripVertices, index, next, active.detour, mode === 'manual-orthogonal')
+        : moveRouteCorner(gripVertices, index, next, mode === 'manual-orthogonal')
+      if (vertices.length < 2 || vertices.length > 256) return
+      delete geometry.control
+      delete geometry.waypoints
+      geometry.route = routeFrame(active.initial.computed, vertices)
+      const segment = gripSegments.find(segment => segment.index === index)
+      const handle = kind === 'segment' && segment
+        ? { x: segment.orientation === 'horizontal' ? active.origin.x : next.x,
+            y: segment.orientation === 'vertical' ? active.origin.y : next.y }
+        : next
+      active.next = { geometry, mode, point: handle }
+      setDraft(active.next)
+      return
+    }
     if (typeof active.grip === 'number') {
       const waypoints = [...original.waypoints]
       waypoints[active.grip] = next
@@ -894,15 +942,18 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       const base = { control: original.baseline, label: original.labelBase, note: original.noteBase }[active.grip]
       geometry[active.grip] = subtract(next, base)
     }
-    active.next = geometry
-    setDraft(geometry)
+    active.next = { geometry }
+    setDraft(active.next)
   }
   const end = (event: ReactPointer, cancel = false) => {
     if (drag.current?.pointer !== event.pointerId) return
-    const next = drag.current.next
+    const { next, initial } = drag.current
     drag.current = null
     setDraft(undefined)
-    if (!cancel && next) data.update(next)
+    if (cancel || !canEdit || !next || initial.connector.geometry !== connector.geometry ||
+      initial.connector.routing !== connector.routing) return
+    if (next.mode && next.geometry.route) data.updateRoute?.(next.mode, next.geometry.route)
+    else data.update(next.geometry)
   }
   const handlers = (grip: Grip, origin: Point) => ({
     onPointerDown: (event: ReactPointer) => begin(event, grip, origin),
@@ -1009,21 +1060,30 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
   })
 
   const transform = (point: Point, y = '-50%') => ({ transform: `translate(${point.x}px,${point.y}px) translate(-50%, ${y})` })
+  const handleTransform = (point: Point) => ({
+    transform: `translate(${point.x}px,${point.y}px) scale(${1 / zoom}) translate(-50%,-50%)`,
+  })
   const dash = strokeDashArray(connector.style.pattern)
-  const activeHighlight = focused || Boolean(selected)
   const opacity = (dim ? 0.27 : 1) * (connector.style.opacity ?? 1)
   const isLine = connector.representation === 'line'
-  const showEndpointGrips = activeHighlight && !data.proxy && !!data.dragEndpoint && !connector.locked && connector.kind !== 'hierarchy'
+  const showEndpointGrips = showPathGrips && !!data.dragEndpoint && connector.kind !== 'hierarchy'
   return <>
     <path
       d={route.path}
       fill="none"
       stroke="transparent"
       strokeWidth={Math.max(14, connector.style.width + 10)}
-      style={{ pointerEvents: 'stroke', cursor: data.moveBody && !connector.locked ? 'grab' : 'pointer' }}
+      vectorEffect="non-scaling-stroke"
+      className="react-flow__edge-interaction"
+      style={{ cursor: data.moveBody && !connector.locked ? 'grab' : 'pointer' }}
       {...bodyPointer}
+      onDoubleClick={event => {
+        if (!canEdit) return
+        event.stopPropagation()
+        data.insertBend?.(screen(event))
+      }}
     />
-    <BaseEdge id={id} path={route.path} markerStart={markerStart} markerEnd={markerEnd} style={{
+    <BaseEdge id={id} path={route.path} interactionWidth={0} markerStart={markerStart} markerEnd={markerEnd} style={{
       stroke: connector.style.color,
       strokeWidth: connector.style.width + (activeHighlight ? 1 : 0),
       strokeDasharray: dash,
@@ -1033,7 +1093,8 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
     }} />
     <EdgeLabelRenderer>
       {((showLabel && connector.title.trim().length > 0) || focused || hovered || drag.current?.grip === 'label') && (
-        <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(route.label)}>
+        <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''}`} style={transform(!connector.title.trim() && showPathGrips
+          ? { x: route.label.x, y: route.label.y - 19 / zoom } : route.label)}>
           <button className={`edge-title ${activeHighlight ? 'edge-active' : ''} ${connector.title.trim() ? '' : 'is-placeholder'}`} onClick={event => {
             if (!suppressLabelClick.current) data.select(event.shiftKey)
             suppressLabelClick.current = false
@@ -1059,20 +1120,40 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
         <button className="note-grip" title="Drag notes" aria-label="Drag notes" {...handlers('note', original.note)}>Notes</button>
         <div dangerouslySetInnerHTML={{ __html: renderNotes(connector.notes) }} />
       </div>}
-      {data.editing && !data.proxy && <>
+      {data.editing && showPathGrips && !explicit && <>
         {!route.waypoints.length && <button data-relation={id} className="route-grip nodrag nopan"
-          style={transform(route.control)} aria-label="Curve control point" title="Drag to bend path" {...handlers('control', original.control)} />}
+          style={handleTransform(route.control)} aria-label="Curve control point" title="Drag to bend path" {...handlers('control', original.control)} />}
         {route.waypoints.map((point, index) => <button key={index} data-relation={id} data-waypoint={index}
-          className="route-grip waypoint nodrag nopan" style={transform(point)} aria-label={`Waypoint ${index + 1}`}
+          className="route-grip waypoint nodrag nopan" style={handleTransform(point)} aria-label={`Waypoint ${index + 1}`}
           title="Drag to move · right-click to remove" {...handlers(index, original.waypoints[index])} />)}
       </>}
+      {showPathGrips && (orthogonalHandles || mode === 'polyline') && gripSegments.map(segment => {
+        const { start, end, index, orientation } = segment
+        const midpoint = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
+        const active = typeof grip === 'object' && grip.kind === 'segment' && grip.index === index
+        if (!active && Math.hypot(end.x - start.x, end.y - start.y) * zoom < 24) return null
+        return <button key={index} type="button" data-relation={id} data-segment={index}
+          className={`route-grip segment-grip ${orientation} nodrag nopan`}
+          style={handleTransform(active && draft?.point ? draft.point : midpoint)}
+          aria-label={`Move ${orientation === 'diagonal' ? 'straight' : orientation} segment ${index + 1}`}
+          title="Drag segment · Shift-drag to add a detour" {...handlers({ kind: 'segment', index }, midpoint)} />
+      })}
+      {showPathGrips && explicit && gripVertices.slice(1, -1).map((point, i) => {
+        const index = i + 1
+        const active = typeof grip === 'object' && grip.kind === 'corner' && grip.index === index
+        return <button key={index} type="button" data-relation={id} data-bend={index}
+          className="route-grip corner-grip nodrag nopan"
+          style={handleTransform(active && draft?.point ? draft.point : point)}
+          aria-label={`Move bend ${index}`} title="Drag bend · right-click to remove"
+          {...handlers({ kind: 'corner', index }, point)} />
+      })}
       {showEndpointGrips && <>
         <button
           type="button"
           data-relation={id}
           data-endpoint="start"
           className={`line-grip endpoint-grip nodrag nopan ${connector.start.kind === 'entity' ? 'is-attached' : ''}`}
-          style={transform(route.startPoint)}
+          style={handleTransform(route.startPoint)}
           aria-label="Move line start"
           title={connector.start.kind === 'entity' ? 'Drag to move, reconnect, or detach start (Alt disables snap)' : 'Drag to move or attach start (Alt disables snap)'}
           {...endpointHandlers('start')}
@@ -1082,7 +1163,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
           data-relation={id}
           data-endpoint="end"
           className={`line-grip endpoint-grip nodrag nopan ${connector.end.kind === 'entity' ? 'is-attached' : ''}`}
-          style={transform(route.endPoint)}
+          style={handleTransform(route.endPoint)}
           aria-label="Move line end"
           title={connector.end.kind === 'entity' ? 'Drag to move, reconnect, or detach end (Alt disables snap)' : 'Drag to move or attach end (Alt disables snap)'}
           {...endpointHandlers('end')}

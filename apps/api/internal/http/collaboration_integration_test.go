@@ -172,6 +172,17 @@ func TestSharingAndCollaborationPostgres(t *testing.T) {
 	send(b, "ping")
 	read(b, "pong") // A retry, validated no-op and stale candidate generate no commit event.
 
+	route := document.Mutation{ClientMutationID: "route-edit", ExpectedRevision: "1", Commands: []byte(`[
+	  {"type":"createConnector","id":"shared-route","start":{"kind":"free","point":{"x":10,"y":10}},"end":{"kind":"free","point":{"x":300,"y":10}}},
+	  {"type":"setConnectorRouting","id":"shared-route","routing":"manual-orthogonal","route":{
+	    "sourceCenter":{"x":10,"y":10},"targetCenter":{"x":300,"y":10},"vertices":[{"x":10,"y":10},{"x":10,"y":-30},{"x":300,"y":-30},{"x":300,"y":10}]
+	  }}
+	]`)}
+	status(t, req("POST", docPath+"/mutations", aCookie, route), 200)
+	if event := read(b, "document.committed"); event.Revision != "2" || event.MutationID != "route-edit" {
+		t.Fatalf("routing commit notification: %+v", event)
+	}
+
 	status(t, req("POST", "/auth/logout", bCookie, nil), 200)
 	if e := read(b, "access.revoked"); e.Code != "session_expired" {
 		t.Fatalf("wrong logout event %+v", e)

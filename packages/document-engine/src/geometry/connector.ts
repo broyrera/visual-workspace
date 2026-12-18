@@ -15,10 +15,13 @@ import {
   type Size,
   type VisualEntity,
 } from '../domain/domain.ts'
+import type { BoxIndex } from './spatial.ts'
 import { getEntityBounds, type Box } from './geometry.ts'
 import {
   add,
+  routeBounds,
   routeConnector,
+  routeFrame,
   subtract,
   waypointOffsets,
   type AnchorEntityHint,
@@ -204,6 +207,7 @@ export function routeConnectorSnapshot(
     representative?: (id: string) => string
     liveBoxes?: ReadonlyMap<string, Box>
     lane?: number
+    obstacleIndex?: BoxIndex
   } = {},
 ) {
   const src = resolveConnectorEndpoint(
@@ -221,6 +225,8 @@ export function routeConnectorSnapshot(
     options.liveBoxes,
   )
   const proxy = src.proxy || dst.proxy
+  const index = options.obstacleIndex
+  const exclude = (box: Box) => box === src.box || box === dst.box
   const result = routeConnector({
     id: connector.id,
     sourceId: src.entityId,
@@ -237,7 +243,8 @@ export function routeConnectorSnapshot(
     geometry: connector.geometry,
     lane: options.lane ?? 0,
     proxy,
-    obstacles: [],
+    obstacles: index?.query(routeBounds(src.box, dst.box), 280).filter(box => !exclude(box)) ?? [],
+    obstacleSegment: index && ((box, clearance) => index.intersects(box, clearance, exclude)),
   })
   return { src, dst, proxy, result }
 }
@@ -250,19 +257,26 @@ export function rebaseConnectorGeometry(
 ): Geometry | undefined {
   const g = prev.geometry
   if (!g) return undefined
-  const hasAny = g.control !== undefined || (g.waypoints?.length ?? 0) > 0 || g.label !== undefined || g.note !== undefined
+  const hasAny = g.route !== undefined || g.control !== undefined || (g.waypoints?.length ?? 0) > 0 || g.label !== undefined || g.note !== undefined
   if (!hasAny) return undefined
 
   const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
   const graph = hierarchy(board)
   const before = routeConnectorSnapshot(prev, entityMap, { representative: graph.representative })
+  const currentRoute = g.route && !before.proxy && before.result.vertices && before.result.vertices.length >= 2
+    ? routeFrame(before.result, before.result.vertices) : g.route
   const afterBase = routeConnectorSnapshot(
-    { ...prev, start: nextStart, end: nextEnd, geometry: undefined },
+    { ...prev, start: nextStart, end: nextEnd, geometry: currentRoute ? { route: currentRoute } : undefined },
     entityMap,
     { representative: graph.representative },
   )
 
   const rebased: Geometry = {}
+  if (currentRoute) {
+    const vertices = afterBase.result.vertices
+    rebased.route = !before.proxy && !afterBase.proxy && vertices && vertices.length >= 2 && vertices.length <= 256
+      ? routeFrame(afterBase.result, vertices) : g.route
+  }
   if (g.control !== undefined) {
     const worldControl = add(before.result.baseline, g.control)
     rebased.control = subtract(worldControl, afterBase.result.baseline)

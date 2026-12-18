@@ -1,3 +1,4 @@
+import { connectorRoutingCapabilities } from '../src/command-types.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -347,6 +348,7 @@ export function registerVisualWorkspaceTools(server: McpServer, bridge: CanvasBr
               connected: false,
               documentSchemaVersion: 4,
               semanticTypes: semanticCapabilities(),
+              connectorRouting: connectorRoutingCapabilities,
               visualInspection: canvasRenderCapabilities,
               exchangeFormats: {
                 fullDocument: { format: 'visual-workspace-document', versions: [1, 2, 3, 4] },
