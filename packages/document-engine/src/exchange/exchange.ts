@@ -1144,7 +1144,9 @@ function estimatedCompactSize(entity: CompactEntityV3): Size {
       ? { width: 152, height: 104 }
       : entity.shape === 'cylinder'
         ? { width: 140, height: 108 }
-        : DEFAULT_ENTITY_SIZES.shape
+        : entity.shape === 'circle'
+          ? { width: 120, height: 120 }
+          : DEFAULT_ENTITY_SIZES.shape
   }
   return DEFAULT_ENTITY_SIZES[entity.kind]
 }

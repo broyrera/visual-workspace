@@ -20,8 +20,10 @@ import { createEditor } from './editor-state.ts'
 import { createNodeElkLayoutProvider } from './elk-node.ts'
 import { compileExchange, exportContext } from './exchange.ts'
 import { clampResize, getConnectionAnchor, getEntityBounds, hitTestEntity } from './geometry.ts'
+import { createSemanticEntity } from './entities.ts'
 import { preparePatchTransaction } from './patch.ts'
 import { parallelLanes, routeRelationship } from './routing.ts'
+import { renderBoardSvg } from '../packages/document-engine/src/render/svg-render.ts'
 import { seed } from './seed.ts'
 import { commitTransaction } from './transactions.ts'
 
@@ -575,5 +577,78 @@ test('local multi-label collision handling separates overlapping labels while ke
       assert.equal(overlaps(boxes[i], boxes[j]), false, `Label boxes ${i} and ${j} overlapped`)
     }
   }
+})
+
+test('circle shape enforces aspect-locked circle geometry and SVG render includes ERD crow-foot markers, FK badges, and cylinder top clearance', () => {
+  const circle = createDefaultEntity('shape', 'c1', { x: 40, y: 60 }, { shape: 'circle', title: 'Node' })
+  assert.equal(circle.kind, 'shape')
+  if (circle.kind !== 'shape') return
+  assert.deepEqual(circle.size, { width: 120, height: 120 })
+
+  const circlePt = getConnectionAnchor(circle, getEntityBounds(circle), { x: 260, y: 220 })
+  const center = { x: 100, y: 120 }
+  assert.ok(Math.abs(Math.hypot(circlePt.x - center.x, circlePt.y - center.y) - 60) < 1e-6)
+  assert.equal(hitTestEntity(circle, { x: 44, y: 64 }, undefined, 0), false)
+  assert.equal(hitTestEntity(circle, { x: 100, y: 120 }, undefined, 0), true)
+
+  const editor = createEditor({ version: 4, entities: [circle], connections: [], collapsed: [], openNotes: [] }, createMetadata('Circle test', 'circle-doc'), { x: 0, y: 0, zoom: 1 })
+  assert.equal(editor.getState().dispatchCommand({ type: 'resizeEntity', id: 'c1', size: { width: 180, height: 90 } }).ok, true)
+  const resized = editor.getState().history.present.board.entities[0]
+  assert.equal(resized.kind, 'shape')
+  if (resized.kind === 'shape') {
+    assert.equal(resized.size.width, resized.size.height)
+    assert.equal(resized.size.width, 180)
+  }
+
+  const cylinder = createDefaultEntity('shape', 'cyl1', { x: 260, y: 60 }, { shape: 'cylinder', title: 'Evaluasi' })
+  const users = createSemanticEntity('erd-table', 'tbl-users', { x: 40, y: 240 }, {
+    name: 'users',
+    columns: [
+      { id: 'id', name: 'id', dataType: 'uuid', nullable: false, primaryKey: true },
+      { id: 'username', name: 'username', dataType: 'varchar(50)', nullable: false, unique: true },
+    ],
+  })
+  const posts = createSemanticEntity('erd-table', 'tbl-posts', { x: 440, y: 240 }, {
+    name: 'posts',
+    columns: [
+      { id: 'id', name: 'id', dataType: 'uuid', nullable: false, primaryKey: true },
+      { id: 'user_id', name: 'user_id', dataType: 'uuid', nullable: false },
+    ],
+  })
+  const board: Board = {
+    version: 4,
+    entities: [circle, cylinder, users, posts],
+    connections: [{
+      id: 'rel-fk',
+      kind: 'relation',
+      source: 'tbl-posts',
+      target: 'tbl-users',
+      sourceAnchor: { mode: 'port', portId: 'user_id' },
+      targetAnchor: { mode: 'port', portId: 'id' },
+      title: 'writes',
+      notes: '',
+      category: '',
+      semantics: {
+        type: 'foreign_key',
+        databaseKind: 'foreign-key',
+        direction: 'forward',
+        cardinality: { source: 'zero-or-many', target: 'one' },
+      },
+      style: { ...defaultRelationStyle, startMarker: 'erd-zero-many', endMarker: 'erd-one' },
+    }],
+    collapsed: [],
+    openNotes: [],
+  }
+  const { svg } = renderBoardSvg(board)
+  assert.ok(svg.includes('<circle cx="100" cy="120" r="60"'))
+  assert.ok(svg.includes('id="m-erd-zero-many-'))
+  assert.ok(svg.includes('id="m-erd-one-'))
+  assert.ok(svg.includes('>PK<') || svg.includes('>PK</text>'))
+  assert.ok(svg.includes('>FK</text>'))
+  assert.ok(svg.includes('>UQ</text>'))
+  // Cylinder text must sit below the top ellipse bottom curve (y=60 + 2*16 = 92)
+  const evalMatch = svg.match(/<text[^>]*\by="([^"]+)"[^>]*>Evaluasi<\/text>/)
+  assert.ok(evalMatch)
+  assert.ok(Number(evalMatch[1]) > 92, `Expected cylinder text below top cap (y>92), got y=${evalMatch[1]}`)
 })
 

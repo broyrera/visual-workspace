@@ -2,7 +2,7 @@ import { normalizeRoute, rebaseRoute, repairRouteEndpoints, routeSegments } from
 import { automaticOrthogonalRoute, oppositeDirection, type CardinalDirection } from './obstacle-route.ts'
 export * from './editable-route.ts'
 import type { CustomConnectionPort, EditableRoute } from '../domain/entities.ts'
-import type { AnchorSpec, ConnectionLabel, Link, LinkStyle, Point, VisualEntity } from '../domain/domain.ts'
+import type { AnchorSpec, ConnectionLabel, Link, LinkStyle, Point, ShapeKind, VisualEntity } from '../domain/domain.ts'
 import { boxCenter, getBoxAnchor, getConnectionAnchor, type Box } from './geometry.ts'
 import { estimateEdgeLabelSize, overlaps, padBox } from './viewport.ts'
 
@@ -17,7 +17,7 @@ const inside = (point: Point, box: Box, pad = 9) =>
   point.y > box.y - pad && point.y < box.y + box.height + pad
 
 export type AnchorEntityHint = Pick<VisualEntity, 'kind'> & {
-  shape?: 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'diamond' | 'cylinder'
+  shape?: ShapeKind
   style?: unknown
   ports?: CustomConnectionPort[]
   semanticType?: string
@@ -437,10 +437,13 @@ export function routeConnector({
     let orthDirA: CardinalDirection | undefined
     let orthDirB: CardinalDirection | undefined
     if (autoOrthogonalMode) {
+      const alignedVerticalLane = lane !== 0 && Math.abs(end.x - start.x) < 12
+      const fixedHintA = alignedVerticalLane && lane < 0 ? { x: start.x - 1, y: end.y } : end
+      const fixedHintB = alignedVerticalLane && lane < 0 ? { x: end.x - 1, y: start.y } : start
       const fixedA = effectiveSourceAnchor?.mode === 'port' || effectiveSourceAnchor?.mode === 'perimeter'
-        ? resolveAnchor(sourceEntity, source, end, effectiveSourceAnchor) : undefined
+        ? resolveAnchor(sourceEntity, source, fixedHintA, effectiveSourceAnchor) : undefined
       const fixedB = effectiveTargetAnchor?.mode === 'port' || effectiveTargetAnchor?.mode === 'perimeter'
-        ? resolveAnchor(targetEntity, target, start, effectiveTargetAnchor) : undefined
+        ? resolveAnchor(targetEntity, target, fixedHintB, effectiveTargetAnchor) : undefined
       const fixedDirA = fixedA ? resolveFixedDirection(sourceEntity, source, effectiveSourceAnchor, fixedA) : undefined
       const fixedDirB = fixedB ? resolveFixedDirection(targetEntity, target, effectiveTargetAnchor, fixedB) : undefined
       const dirs = chooseOrthogonalDirections(source, target, fixedDirA, fixedDirB, fixedA, fixedB, lane)
@@ -690,6 +693,124 @@ export function routeRelationship({
   obstacleAt,
     labelAt,
   })
+}
+
+export function segmentIntersectsBox(a: Point, b: Point, box: Box): boolean {
+  const minX = box.x
+  const maxX = box.x + box.width
+  const minY = box.y
+  const maxY = box.y + box.height
+  if (Math.max(a.x, b.x) < minX || Math.min(a.x, b.x) > maxX || Math.max(a.y, b.y) < minY || Math.min(a.y, b.y) > maxY) {
+    return false
+  }
+  if (Math.abs(a.x - b.x) < 1e-6 || Math.abs(a.y - b.y) < 1e-6) return true
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  let t0 = 0
+  let t1 = 1
+  const checks: Array<[number, number]> = [
+    [-dx, a.x - minX],
+    [dx, maxX - a.x],
+    [-dy, a.y - minY],
+    [dy, maxY - a.y],
+  ]
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return false
+    } else {
+      const r = q / p
+      if (p < 0) {
+        if (r > t1) return false
+        if (r > t0) t0 = r
+      } else {
+        if (r < t0) return false
+        if (r < t1) t1 = r
+      }
+    }
+  }
+  return t0 <= t1
+}
+
+export interface RoutedLabelEntry {
+  id: string
+  title: string
+  hasManualLabel: boolean
+  hasManualNote: boolean
+  result: ReturnType<typeof routeConnector>
+}
+
+export function reconcileConnectorLabels(
+  entries: readonly RoutedLabelEntry[],
+  obstacles: readonly Box[],
+): void {
+  const edgeSegments = entries.map(entry =>
+    entry.result.segments.length ? entry.result.segments : routeSegments(entry.result.samples),
+  )
+  const placedLabels: Box[] = []
+  const candidates = [10, 9, 11, 8, 12, 7, 13, 6, 14, 5, 15, 4, 16]
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    const { result } = entry
+    const hasTitle = entry.title.trim().length > 0
+
+    if (hasTitle && !entry.hasManualLabel && result.samples.length > 16) {
+      const primarySize = estimateEdgeLabelSize(entry.title, 'primary')
+      const corners = result.vertices && result.vertices.length > 2 ? result.vertices.slice(1, -1) : []
+      let bestIndex = result.choice.labelIndex
+      let bestCost = Infinity
+
+      for (const idx of candidates) {
+        const pt = result.samples[idx]
+        if (!pt) continue
+        const box: Box = {
+          x: pt.x - primarySize.width / 2,
+          y: pt.y - primarySize.height / 2,
+          ...primarySize,
+        }
+        const padded = padBox(box, 3)
+        let cost = Math.abs(idx - 10) * 10
+        for (const obs of obstacles) {
+          if (overlaps(padded, obs)) cost += 100_000
+        }
+        for (const lbl of placedLabels) {
+          if (overlaps(padded, lbl)) cost += 50_000
+        }
+        for (let j = 0; j < edgeSegments.length; j++) {
+          if (j === i) continue
+          if (edgeSegments[j].some(seg => segmentIntersectsBox(seg.start, seg.end, padded))) {
+            cost += 2_500
+          }
+        }
+        if (corners.some(corner =>
+          corner.x >= padded.x && corner.x <= padded.x + padded.width &&
+          corner.y >= padded.y && corner.y <= padded.y + padded.height,
+        )) {
+          cost += 5
+        }
+        if (cost < bestCost) {
+          bestCost = cost
+          bestIndex = idx
+        }
+      }
+
+      const chosen = result.samples[bestIndex]
+      if (chosen) {
+        result.label = chosen
+        result.labelBox = {
+          x: chosen.x - primarySize.width / 2,
+          y: chosen.y - primarySize.height / 2,
+          ...primarySize,
+        }
+        result.choice = { ...result.choice, labelIndex: bestIndex }
+        result.noteBase = add(chosen, { x: 0, y: 22 })
+        if (!entry.hasManualNote) result.note = result.noteBase
+      }
+    }
+
+    if (hasTitle || entry.hasManualLabel) placedLabels.push(result.labelBox)
+    for (const extra of result.extraLabels) placedLabels.push(extra.box)
+  }
 }
 
 export function routeFrame(

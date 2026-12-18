@@ -560,6 +560,17 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           strokeDasharray={dash}
         />
       )}
+      {entity.shape === 'circle' && (
+        <circle
+          cx={width / 2}
+          cy={height / 2}
+          r={Math.min(innerW, innerH) / 2}
+          fill={style.fill}
+          stroke={activeStroke}
+          strokeWidth={activeStrokeW}
+          strokeDasharray={dash}
+        />
+      )}
       {entity.shape === 'diamond' && (
         <polygon
           points={`${width / 2},${pad} ${width - pad},${height / 2} ${width / 2},${height - pad} ${pad},${height / 2}`}
@@ -594,7 +605,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
       <ShapeTextContent entity={entity} width={width} height={height} capRy={capRy} selected={Boolean(selected)} focused={focused} />
     )}
     {selected && resize && (
-      <ResizeGrips kind="shape" position={entity.position} size={size} resize={resize} />
+      <ResizeGrips kind="shape" position={entity.position} size={size} aspectLocked={entity.shape === 'circle'} resize={resize} />
     )}
   </div>
 }
@@ -639,7 +650,7 @@ function ShapeTextContent({
         justifyContent: style.textAlign === 'left' ? 'flex-start' : style.textAlign === 'right' ? 'flex-end' : 'center',
         paddingLeft: horizInset,
         paddingRight: horizInset,
-        paddingTop: entity.shape === 'cylinder' ? capRy + 6 : vertInset,
+        paddingTop: entity.shape === 'cylinder' ? Math.max(vertInset, Math.round(capRy * 2 + 10)) : vertInset,
         paddingBottom: vertInset,
       }}
     >

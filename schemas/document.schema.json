@@ -344,6 +344,7 @@
                       "rectangle",
                       "rounded-rectangle",
                       "ellipse",
+                      "circle",
                       "diamond",
                       "cylinder"
                     ]

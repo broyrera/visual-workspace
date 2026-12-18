@@ -669,6 +669,7 @@ export function EntityInspector({
               <option value="rectangle">Rectangle</option>
               <option value="rounded-rectangle">Rounded rectangle</option>
               <option value="ellipse">Ellipse</option>
+              <option value="circle">Circle</option>
               <option value="diamond">Diamond</option>
               <option value="cylinder">Cylinder</option>
             </select>

@@ -13,6 +13,7 @@ export const shapeKindSchema = z.enum([
   'rectangle',
   'rounded-rectangle',
   'ellipse',
+  'circle',
   'diamond',
   'cylinder',
 ])
@@ -625,6 +626,9 @@ export function isCompositionParent(entityOrKind: VisualEntity | EntityKind): bo
 export const DEFAULT_CONTAINER_PADDING = 24
 
 export function getEntityCapabilities(entityOrKind: VisualEntity | EntityKind): EntityCapabilities {
+  if (typeof entityOrKind !== 'string' && entityOrKind.kind === 'shape' && entityOrKind.shape === 'circle') {
+    return { ...CAPABILITIES.shape, aspectLocked: true }
+  }
   return CAPABILITIES[typeof entityOrKind === 'string' ? entityOrKind : entityOrKind.kind]
 }
 
@@ -959,7 +963,9 @@ export function createDefaultEntity(
         ? { width: 152, height: 104 }
         : shape === 'cylinder'
           ? { width: 140, height: 108 }
-          : DEFAULT_ENTITY_SIZES.shape
+          : shape === 'circle'
+            ? { width: 120, height: 120 }
+            : DEFAULT_ENTITY_SIZES.shape
       return {
         id,
         kind: 'shape',

@@ -5,7 +5,7 @@ import { createMetadata, defaultStyle, type Board } from './domain.ts'
 import { createSemanticEntity } from './entities.ts'
 import { createEditor } from './editor-state.ts'
 import { compileExchange, exportCompactExchange, exportContext, exportDocument, prepareImport } from './exchange.ts'
-import { moveRouteSegment, insertRouteBend, moveRouteCorner, normalizeRoute, routeConnector, routeFrame, routeSegments } from './routing.ts'
+import { moveRouteSegment, insertRouteBend, moveRouteCorner, normalizeRoute, parallelLanes, reconcileConnectorLabels, routeConnector, routeFrame, routeSegments, segmentIntersectsBox } from './routing.ts'
 
 test('orthogonal edits preserve endpoints and simplify successive detours', () => {
   const a = { x: 0, y: 0 }, b = { x: 200, y: 0 }
@@ -177,4 +177,60 @@ test('draw.io orthogonal routing uses symmetric face midpoints, clean L-bends, p
       assert.equal(hits, false, `segment (${seg.start.x},${seg.start.y})->(${seg.end.x},${seg.end.y}) hit padded obstacle`)
     }
   }
+})
+
+test('parallel vertically stacked ERD connections split sides and labels avoid crossing segments', () => {
+  const users = createSemanticEntity('erd-table', 'users', { x: 120, y: 120 }, {
+    name: 'users',
+    columns: [{ id: 'id', name: 'id', dataType: 'uuid', nullable: false, primaryKey: true }],
+  })
+  const follows = createSemanticEntity('erd-table', 'follows', { x: 120, y: 420 }, {
+    name: 'follows',
+    columns: [
+      { id: 'follower_id', name: 'follower_id', dataType: 'uuid', nullable: false },
+      { id: 'following_id', name: 'following_id', dataType: 'uuid', nullable: false },
+    ],
+  })
+  const lanes = parallelLanes([
+    { id: 'c1', source: 'follows', target: 'users' },
+    { id: 'c2', source: 'follows', target: 'users' },
+  ])
+  const orth = { ...defaultStyle, routing: 'orthogonal' as const }
+  const srcBox = { x: 120, y: 420, width: 320, height: 100 }
+  const dstBox = { x: 120, y: 120, width: 320, height: 68 }
+  const r1 = routeConnector({
+    id: 'c1', sourceId: 'follows', targetId: 'users', source: srcBox, target: dstBox,
+    sourceEntity: follows, targetEntity: users,
+    sourceAnchor: { mode: 'port', portId: 'follower_id' }, targetAnchor: { mode: 'port', portId: 'id' },
+    style: orth, title: 'follower', lane: lanes.get('c1')!, proxy: false, obstacles: [],
+  })
+  const r2 = routeConnector({
+    id: 'c2', sourceId: 'follows', targetId: 'users', source: srcBox, target: dstBox,
+    sourceEntity: follows, targetEntity: users,
+    sourceAnchor: { mode: 'port', portId: 'following_id' }, targetAnchor: { mode: 'port', portId: 'id' },
+    style: orth, title: 'following', lane: lanes.get('c2')!, proxy: false, obstacles: [],
+  })
+  assert.notEqual(r1.startPoint.x, r2.startPoint.x, 'Parallel vertically stacked ERD links should exit opposite table edges')
+
+  // Edge label reconciliation should move an edge label off another edge's vertical crossing segment
+  const horiz = routeConnector({
+    id: 'h', source: { x: 0, y: 90, width: 40, height: 40 }, target: { x: 240, y: 90, width: 40, height: 40 },
+    style: orth, title: 'on post', lane: 0, proxy: false, obstacles: [],
+  })
+  const vert = routeConnector({
+    id: 'v', source: { x: 120, y: 0, width: 40, height: 40 }, target: { x: 120, y: 180, width: 40, height: 40 },
+    style: orth, title: '', lane: 0, proxy: false, obstacles: [],
+  })
+  reconcileConnectorLabels(
+    [
+      { id: 'h', title: 'on post', hasManualLabel: false, hasManualNote: false, result: horiz },
+      { id: 'v', title: '', hasManualLabel: false, hasManualNote: false, result: vert },
+    ],
+    [{ x: 0, y: 90, width: 40, height: 40 }, { x: 240, y: 90, width: 40, height: 40 }],
+  )
+  assert.equal(
+    vert.segments.some(seg => segmentIntersectsBox(seg.start, seg.end, horiz.labelBox)),
+    false,
+    'Reconciled primary label should step aside from crossing connector segments',
+  )
 })

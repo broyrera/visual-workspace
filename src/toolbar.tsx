@@ -38,6 +38,7 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   { id: 'shape:rectangle', label: 'Rectangle', tool: 'shape', shape: 'rectangle', category: 'shapes' },
   { id: 'shape:rounded-rectangle', label: 'Rounded', tool: 'shape', shape: 'rounded-rectangle', category: 'shapes' },
   { id: 'shape:ellipse', label: 'Ellipse', tool: 'shape', shape: 'ellipse', category: 'shapes' },
+  { id: 'shape:circle', label: 'Circle', tool: 'shape', shape: 'circle', category: 'shapes' },
   { id: 'shape:diamond', label: 'Diamond', tool: 'shape', shape: 'diamond', category: 'shapes' },
   { id: 'shape:cylinder', label: 'Cylinder', tool: 'shape', shape: 'cylinder', category: 'shapes' },
   { id: 'tool:text', label: 'Text', tool: 'text', shortcut: hint('text'), category: 'structure' },
@@ -65,6 +66,13 @@ function ShapePreviewSvg({ item }: { item: PaletteItem }) {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
         <ellipse cx="24" cy="17" rx="18" ry="12" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" />
+      </svg>
+    )
+  }
+  if (item.shape === 'circle') {
+    return (
+      <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
+        <circle cx="24" cy="17" r="12" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" />
       </svg>
     )
   }

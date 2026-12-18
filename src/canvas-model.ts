@@ -43,7 +43,7 @@ import type {
   WorkspaceEdge,
   WorkspaceNode,
 } from './renderers'
-import { parallelLanes, routeBounds, routeConnector, routeFrame, sharedRouteTranslation, translateRouteGeometry, type ConnectorRouteInput } from './routing'
+import { parallelLanes, reconcileConnectorLabels, routeBounds, routeConnector, routeFrame, sharedRouteTranslation, translateRouteGeometry, type ConnectorRouteInput, type RoutedLabelEntry } from './routing'
 import type { ConnectorRoutingMode } from './command-types'
 import { BoxIndex } from './spatial'
 import { measureEntityContent, resolveEntitySize } from './text-layout'
@@ -228,6 +228,7 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
   const connectableIndex = new BoxIndex()
   const connectableMeta = new Map<Box, { entity: VisualEntity; order: number }>()
 
+  const obstacleBoxes: Box[] = []
   index.visibleNodes.forEach((entity, order) => {
     const box = getEntityBounds(entity, sizes.get(entity.id))
     boxes.set(entity.id, box)
@@ -237,12 +238,14 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
     }
     if ((isConnectableEntity(entity) || entity.kind === 'freehand') && entity.kind !== 'container') {
       obstacles.add(box)
+      obstacleBoxes.push(box)
     }
   })
 
   const candidates = index.links.filter(link => link.kind === 'relation')
   const lanes = parallelLanes(candidates)
   const plans = new Map<string, PlannedRoute>()
+  const labelEntries: RoutedLabelEntry[] = []
 
   const runPlan = (snapshot: ConnectorSnapshot, lane: number, projectedProxy = false) => {
     const src = resolveConnectorEndpoint(snapshot.start, index.entityMap, sizes, index.graph.representative, boxes)
@@ -275,6 +278,13 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
     const { obstacleAt: _obstacleAt, labelAt: _labelAt, ...draftInput } = input
     void _obstacleAt; void _labelAt
     plans.set(snapshot.id, { input: draftInput, result })
+    labelEntries.push({
+      id: snapshot.id,
+      title: snapshot.title,
+      hasManualLabel: Boolean(snapshot.geometry?.label),
+      hasManualNote: Boolean(snapshot.geometry?.note),
+      result,
+    })
     if (snapshot.title.trim().length > 0) labels.add(result.labelBox)
     for (const extra of result.extraLabels) labels.add(extra.box)
   }
@@ -285,6 +295,7 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
   for (const line of index.visibleLines) {
     runPlan(lineToConnectorSnapshot(line, index.openNotes), 0)
   }
+  reconcileConnectorLabels(labelEntries, obstacleBoxes)
   return { boxes, plans, connectableIndex, connectableMeta }
 }
 

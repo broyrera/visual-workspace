@@ -1,3 +1,4 @@
+import { cardinalityMarkers } from '../domain/entities.ts'
 import {
   getEntityText,
   hierarchy,
@@ -18,7 +19,7 @@ import {
   lineToConnectorSnapshot,
   routeConnectorSnapshot,
 } from '../geometry/connector.ts'
-import { parallelLanes, routeBounds } from '../geometry/routing.ts'
+import { parallelLanes, reconcileConnectorLabels, routeBounds, type RoutedLabelEntry } from '../geometry/routing.ts'
 import { BoxIndex } from '../geometry/spatial.ts'
 import { enclosing, estimateEdgeLabelSize, overlaps, padBox } from '../geometry/viewport.ts'
 import { columnPortIds, TABLE_HEADER_HEIGHT } from '../semantic/ports.ts'
@@ -121,16 +122,26 @@ function markerDef(id: string, color: string, kind: EndpointMarker): string {
       return `<marker id="${id}" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 1 6 L 6 2.5 L 11 6 L 6 9.5 z" fill="${esc(color)}"/></marker>`
     case 'circle':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="9.5" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="6" cy="6" r="3.2" fill="#101216" stroke="${esc(color)}" stroke-width="1.5"/></marker>`
+    case 'filled-circle':
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="9.5" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="6" cy="6" r="3.6" fill="${esc(color)}"/></marker>`
     case 'bar':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="8" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 8 2 L 8 10" stroke="${esc(color)}" stroke-width="1.8" stroke-linecap="round"/></marker>`
     case 'crow-foot':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="10.5" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 10.5 2 L 2.5 6 L 10.5 10 M 2.5 6 L 10.5 6" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
+    case 'erd-one':
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 4 2 V 10 M 9 2 V 10 M 6 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
+    case 'erd-zero-one':
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="3" cy="6" r="2.2" fill="#101216" stroke="${esc(color)}" stroke-width="1.5"/><path d="M 9 2 V 10 M 5.5 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
+    case 'erd-one-many':
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 4 2 V 10 M 6 6 L 11.5 2 M 6 6 L 11.5 10 M 6 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
+    case 'erd-zero-many':
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="3" cy="6" r="2.2" fill="#101216" stroke="${esc(color)}" stroke-width="1.5"/><path d="M 6 6 L 11.5 2 M 6 6 L 11.5 10 M 6 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
     default:
       return ''
   }
 }
 
-function renderEntitySvg(entity: VisualEntity, box: Box): string {
+function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<string>): string {
   const { x, y, width: w, height: h } = box
   const title = getEntityText(entity)
   if (entity.kind === 'container') {
@@ -185,19 +196,42 @@ function renderEntitySvg(entity: VisualEntity, box: Box): string {
     if (entity.semanticType === 'erd-table' && entity.data) {
       const cols = columnPortIds(entity.data)
       const rawCols = Array.isArray((entity.data as Record<string, unknown>).columns)
-        ? ((entity.data as Record<string, unknown>).columns as Array<{ id?: string; name?: string; dataType?: string; primaryKey?: boolean }>)
+        ? ((entity.data as Record<string, unknown>).columns as Array<{
+            id?: string
+            name?: string
+            dataType?: string
+            nullable?: boolean
+            primaryKey?: boolean
+            unique?: boolean
+          }>)
         : []
       const rowH = cols.length ? Math.max(18, (h - TABLE_HEADER_HEIGHT) / cols.length) : 22
+      const maxChars = Math.max(10, Math.floor((w - 130) / 6.6))
       return [
         `<g>`,
         `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`,
         `<path d="M ${x} ${y + TABLE_HEADER_HEIGHT} L ${x + w} ${y + TABLE_HEADER_HEIGHT}" stroke="${stroke}" stroke-width="1.2"/>`,
         `<text x="${x + 12}" y="${y + 23}" fill="#e4e4e7" font-family="${FONT}" font-size="12.5" font-weight="600">${esc(title || 'Table')}</text>`,
-        ...rawCols.slice(0, 12).map((col, idx) => {
-          const ry = y + TABLE_HEADER_HEIGHT + idx * rowH + rowH * 0.65
-          const prefix = col.primaryKey ? 'PK ' : ''
-          const label = `${prefix}${col.name ?? col.id ?? ''}`
-          return `<text x="${x + 12}" y="${ry}" fill="#cfd5df" font-family="${MONO}" font-size="11">${esc(label)}</text>`
+        ...rawCols.slice(0, 24).map((col, idx) => {
+          const rowTop = y + TABLE_HEADER_HEIGHT + idx * rowH
+          const ry = rowTop + rowH * 0.65
+          const isFk = Boolean(col.id && fkPorts?.has(col.id))
+          const badge = [col.primaryKey ? 'PK' : col.unique ? 'UQ' : '', isFk ? 'FK' : ''].filter(Boolean).join(' ')
+          const badgeColor = col.primaryKey ? '#93c5fd' : isFk ? '#fbbf24' : '#94a3b8'
+          const rawName = col.name ?? col.id ?? ''
+          const name = rawName.length > maxChars ? `${rawName.slice(0, Math.max(1, maxChars - 1))}…` : rawName
+          const typeText = `${col.dataType ?? ''}${col.nullable ? '?' : ''}`
+          const divider = idx > 0
+            ? `<path d="M ${x + 1} ${rowTop} L ${x + w - 1} ${rowTop}" stroke="#2b3444" stroke-width="0.8" opacity="0.7"/>`
+            : ''
+          const badgeEl = badge
+            ? `<text x="${x + 12}" y="${ry}" fill="${badgeColor}" font-family="${MONO}" font-size="10" font-weight="600">${esc(badge)}</text>`
+            : ''
+          const nameEl = `<text x="${x + 56}" y="${ry}" fill="#dce3ec" font-family="${MONO}" font-size="11">${esc(name)}</text>`
+          const typeEl = typeText
+            ? `<text x="${x + w - 12}" y="${ry}" text-anchor="end" fill="#8b96a8" font-family="${MONO}" font-size="10.5">${esc(typeText)}</text>`
+            : ''
+          return `${divider}${badgeEl}${nameEl}${typeEl}`
         }),
         `</g>`,
       ].join('')
@@ -242,13 +276,16 @@ function renderEntitySvg(entity: VisualEntity, box: Box): string {
   let shapeEl = ''
   if (entity.shape === 'ellipse') {
     shapeEl = `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`
+  } else if (entity.shape === 'circle') {
+    const r = Math.min(w, h) / 2
+    shapeEl = `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${r}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`
   } else if (entity.shape === 'diamond') {
     const pts = `${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}`
     shapeEl = `<polygon points="${pts}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`
   } else if (entity.shape === 'cylinder') {
-    const capRy = Math.min(h * 0.14, 16)
-    const bodyD = `M ${x} ${y + capRy} A ${w / 2} ${capRy} 0 0 1 ${x + w} ${y + capRy} L ${x + w} ${y + h - capRy} A ${w / 2} ${capRy} 0 0 1 ${x} ${y + h - capRy} Z`
-    const topCap = `<ellipse cx="${x + w / 2}" cy="${y + capRy}" rx="${w / 2}" ry="${capRy}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"/>`
+    const capRy = Math.min(h * 0.22, 16)
+    const bodyD = `M ${x} ${y + capRy} L ${x} ${y + h - capRy} A ${w / 2} ${capRy} 0 0 0 ${x + w} ${y + h - capRy} L ${x + w} ${y + capRy} Z`
+    const topCap = `<ellipse cx="${x + w / 2}" cy="${y + capRy}" rx="${w / 2}" ry="${capRy}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`
     shapeEl = `<path d="${bodyD}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>${topCap}`
   } else {
     const r = entity.shape === 'rounded-rectangle' ? Math.min(entity.style.cornerRadius ?? 18, w / 2, h / 2) : Math.min(entity.style.cornerRadius ?? 4, w / 2, h / 2)
@@ -257,13 +294,14 @@ function renderEntitySvg(entity: VisualEntity, box: Box): string {
 
   const maxChars = Math.max(10, Math.floor((w - 28) / 7))
   const bodyLines = entity.body ? wrapLines(entity.body, maxChars, 6) : []
-  const topOffset = entity.shape === 'cylinder' ? Math.min(h * 0.28, 34) : 16
+  const cylCapRy = Math.min(h * 0.22, 16)
+  const topOffset = entity.shape === 'cylinder' ? cylCapRy * 2 + 8 : 16
   const titleLines = wrapLines(entity.text || '', maxChars, 2)
   const lineH = Math.round(fs * 1.35)
   const totalLines = titleLines.length + bodyLines.length
   const totalTextH = totalLines * lineH + (bodyLines.length ? 4 : 0)
   const startY = entity.shape === 'cylinder'
-    ? Math.max(y + topOffset + fs, y + (h + topOffset * 0.5 - totalTextH) / 2 + fs)
+    ? Math.max(y + topOffset + fs * 0.85, y + topOffset + (h - topOffset - totalTextH) / 2 + fs * 0.85)
     : y + Math.max(fs + 8, (h - totalTextH) / 2 + fs)
 
   const textEls = [
@@ -289,16 +327,30 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
 
   const boxes = new Map<string, Box>()
   const obstacles = new BoxIndex()
+  const obstacleBoxes: Box[] = []
   for (const entity of visibleEntities) {
     const box = getEntityBounds(entity, undefined, id => boxes.get(id))
     boxes.set(entity.id, box)
     if ((isConnectableEntity(entity) || entity.kind === 'freehand') && entity.kind !== 'container') {
       obstacles.add(box)
+      obstacleBoxes.push(box)
     }
   }
   // Re-compute line boxes now that node boxes exist
   for (const entity of visibleEntities) {
     if (entity.kind === 'line') boxes.set(entity.id, getEntityBounds(entity, undefined, id => boxes.get(id)))
+  }
+
+  const foreignKeyPorts = new Map<string, Set<string>>()
+  for (const link of board.connections) {
+    if (link.semantics.databaseKind !== 'foreign-key') continue
+    const reverse = link.semantics.direction === 'reverse'
+    const table = reverse ? link.target : link.source
+    const anchor = reverse ? link.targetAnchor : link.sourceAnchor
+    if (anchor?.mode !== 'port') continue
+    const ports = foreignKeyPorts.get(table) ?? new Set<string>()
+    ports.add(anchor.portId)
+    foreignKeyPorts.set(table, ports)
   }
 
   const visibleConnections = board.connections.filter(link => !isEffectiveHidden(link.id, composition.entityMap, connMap))
@@ -324,6 +376,11 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
 
   const renderedEdges: RenderedEdge[] = []
   const labelBoxes = new BoxIndex()
+  const plannedEntries: Array<{
+    snap: ReturnType<typeof connectionToConnectorSnapshot> | ReturnType<typeof lineToConnectorSnapshot>
+    routed: ReturnType<typeof routeConnectorSnapshot>
+    entry: RoutedLabelEntry
+  }> = []
 
   const planConnector = (
     snap: ReturnType<typeof connectionToConnectorSnapshot> | ReturnType<typeof lineToConnectorSnapshot>,
@@ -334,26 +391,19 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
       liveBoxes: boxes,
       lane,
       obstacleIndex: obstacles,
+      labelAt: box => obstacles.intersects(box, 3) || labelBoxes.intersects(box, 3),
     })
-    const { result, src, dst } = routed
-    const pts = result.vertices ?? result.samples
-    const bounds = enclosing([routeBounds(src.box, dst.box), ...pts.map(p => ({ x: p.x, y: p.y, width: 0, height: 0 }))]) ?? routeBounds(src.box, dst.box)
-    if (snap.title.trim()) labelBoxes.add(result.labelBox)
-    renderedEdges.push({
-      id: snap.id,
-      sourceId: src.entityId,
-      targetId: dst.entityId,
-      path: result.path,
-      color: snap.style.color,
-      width: snap.style.width,
-      opacity: snap.style.opacity ?? 1,
-      dash: strokeDashArray(snap.style.pattern),
-      startMarker: snap.style.startMarker,
-      endMarker: snap.style.endMarker,
-      title: snap.title,
-      labelPos: result.label,
-      labelBox: result.labelBox,
-      bounds,
+    if (snap.title.trim()) labelBoxes.add(routed.result.labelBox)
+    plannedEntries.push({
+      snap,
+      routed,
+      entry: {
+        id: snap.id,
+        title: snap.title,
+        hasManualLabel: Boolean(snap.geometry?.label),
+        hasManualNote: Boolean(snap.geometry?.note),
+        result: routed.result,
+      },
     })
   }
 
@@ -388,6 +438,33 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
   }
   for (const entity of visibleEntities) {
     if (entity.kind === 'line') planConnector(lineToConnectorSnapshot(entity, new Set(board.openNotes)), 0)
+  }
+
+  reconcileConnectorLabels(plannedEntries.map(item => item.entry), obstacleBoxes)
+
+  for (const { snap, routed } of plannedEntries) {
+    const { result, src, dst } = routed
+    const pts = result.vertices ?? result.samples
+    const bounds = enclosing([routeBounds(src.box, dst.box), ...pts.map(p => ({ x: p.x, y: p.y, width: 0, height: 0 }))]) ?? routeBounds(src.box, dst.box)
+    const cardinality = snap.semantics?.cardinality
+    const startMarker = cardinality ? cardinalityMarkers[cardinality.source] : snap.style.startMarker
+    const endMarker = cardinality ? cardinalityMarkers[cardinality.target] : snap.style.endMarker
+    renderedEdges.push({
+      id: snap.id,
+      sourceId: src.entityId,
+      targetId: dst.entityId,
+      path: result.path,
+      color: snap.style.color,
+      width: snap.style.width,
+      opacity: snap.style.opacity ?? 1,
+      dash: strokeDashArray(snap.style.pattern),
+      startMarker,
+      endMarker,
+      title: snap.title,
+      labelPos: result.label,
+      labelBox: result.labelBox,
+      bounds,
+    })
   }
 
   let selectedEntities = visibleEntities
@@ -497,9 +574,9 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
     ...[...markers.values()],
     `</defs>`,
     background ? `<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="#101216"/><rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="url(#dot-grid)"/>` : '',
-    containers.map(e => renderEntitySvg(e, boxes.get(e.id)!)).join(''),
+    containers.map(e => renderEntitySvg(e, boxes.get(e.id)!, foreignKeyPorts.get(e.id))).join(''),
     edgeSvg,
-    foreground.map(e => renderEntitySvg(e, boxes.get(e.id)!)).join(''),
+    foreground.map(e => renderEntitySvg(e, boxes.get(e.id)!, foreignKeyPorts.get(e.id))).join(''),
     portDots.join(''),
     labelSvg,
     `</svg>`,

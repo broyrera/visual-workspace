@@ -295,9 +295,9 @@ export function getShapeInteriorFactors(shape?: ShapeKind): {
   heightFactor: number
   topOffset: number
 } {
-  if (shape === 'ellipse') return { widthFactor: 0.72, heightFactor: 0.72, topOffset: 0 }
+  if (shape === 'ellipse' || shape === 'circle') return { widthFactor: 0.72, heightFactor: 0.72, topOffset: 0 }
   if (shape === 'diamond') return { widthFactor: 0.56, heightFactor: 0.56, topOffset: 0 }
-  if (shape === 'cylinder') return { widthFactor: 0.92, heightFactor: 0.76, topOffset: 22 }
+  if (shape === 'cylinder') return { widthFactor: 0.92, heightFactor: 0.76, topOffset: 34 }
   return { widthFactor: 1, heightFactor: 1, topOffset: 0 }
 }
 

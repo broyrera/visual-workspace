@@ -208,6 +208,7 @@ export function routeConnectorSnapshot(
     liveBoxes?: ReadonlyMap<string, Box>
     lane?: number
     obstacleIndex?: BoxIndex
+    labelAt?: (box: Box) => boolean
   } = {},
 ) {
   const src = resolveConnectorEndpoint(
@@ -245,6 +246,7 @@ export function routeConnectorSnapshot(
     proxy,
     obstacles: index?.query(routeBounds(src.box, dst.box), 280).filter(box => !exclude(box)) ?? [],
     obstacleSegment: index && ((box, clearance) => index.intersects(box, clearance, exclude)),
+    labelAt: options.labelAt,
   })
   return { src, dst, proxy, result }
 }

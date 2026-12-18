@@ -17,6 +17,7 @@ import {
   legacyV3LineStyleSchema,
   mapZodIssues,
   pointSchema,
+  shapeKindSchema,
   sizeSchema,
   visualEntitySchema,
   type Board,
@@ -75,7 +76,7 @@ const legacyV1EntityPatchSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({
     kind: z.literal('shape'),
-    shape: z.enum(['rectangle', 'rounded-rectangle', 'ellipse', 'diamond', 'cylinder']).optional(),
+    shape: shapeKindSchema.optional(),
     text: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),
     style: z.record(z.string(), z.unknown()).optional(),

@@ -264,7 +264,7 @@ function PrimitiveCreator({
       { kind: 'line' } | { kind: 'freehand' }
     >
     if (dist < 12) {
-      const defaultSize = DEFAULT_ENTITY_SIZES[kind]
+      const defaultSize = 'size' in base && base.size ? base.size : DEFAULT_ENTITY_SIZES[kind]
       commit({
         ...base,
         position: { x: current.start.x - defaultSize.width / 2, y: current.start.y - defaultSize.height / 2 },
@@ -272,7 +272,8 @@ function PrimitiveCreator({
       return
     }
 
-    const clamped = clampResize(kind, { width: Math.abs(dx), height: Math.abs(dy) }, kind === 'icon')
+    const lockSquare = kind === 'icon' || (kind === 'shape' && shapeKind === 'circle')
+    const clamped = clampResize(kind, { width: Math.abs(dx), height: Math.abs(dy) }, lockSquare)
     const topLeft = {
       x: Math.min(current.start.x, current.end.x),
       y: Math.min(current.start.y, current.end.y),
@@ -281,10 +282,13 @@ function PrimitiveCreator({
   }
 
   const activeSnap = draft?.snap ?? hoverSnap
+  const lockSquarePreview = kind === 'icon' || (kind === 'shape' && shapeKind === 'circle')
   const previewX = draft ? Math.min(draft.start.x, draft.end.x) : 0
   const previewY = draft ? Math.min(draft.start.y, draft.end.y) : 0
-  const previewW = draft ? Math.max(4, Math.abs(draft.end.x - draft.start.x)) : 0
-  const previewH = draft ? Math.max(4, Math.abs(draft.end.y - draft.start.y)) : 0
+  const rawPreviewW = draft ? Math.max(4, Math.abs(draft.end.x - draft.start.x)) : 0
+  const rawPreviewH = draft ? Math.max(4, Math.abs(draft.end.y - draft.start.y)) : 0
+  const previewW = lockSquarePreview ? Math.max(rawPreviewW, rawPreviewH) : rawPreviewW
+  const previewH = lockSquarePreview ? Math.max(rawPreviewW, rawPreviewH) : rawPreviewH
   const previewStroke = kind === 'sticky' ? '#d0b078' : kind === 'line' ? '#8ab8be' : '#7da5d4'
   const previewFill = kind === 'sticky' ? '#2d281f66' : kind === 'container' ? '#171b234d' : '#7da5d41a'
   const showDimensions = draft && Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) >= 12
@@ -304,6 +308,20 @@ function PrimitiveCreator({
       )
     }
     if (kind === 'shape') {
+      if (shapeKind === 'circle') {
+        const radius = Math.min(previewW, previewH) / 2
+        return (
+          <circle
+            cx={previewX + previewW / 2}
+            cy={previewY + previewH / 2}
+            r={radius}
+            fill={previewFill}
+            stroke={previewStroke}
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+          />
+        )
+      }
       if (shapeKind === 'ellipse') {
         return (
           <ellipse

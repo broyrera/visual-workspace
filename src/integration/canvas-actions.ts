@@ -714,7 +714,7 @@ export class CanvasActionAdapter {
         connectorRouting: connectorRoutingCapabilities,
         customPorts: customPortCapabilities,
         ...(this.renderCanvas ? { visualInspection: canvasRenderCapabilities } : {}),
-        shapeKinds: ['rectangle', 'rounded-rectangle', 'ellipse', 'diamond', 'cylinder'],
+        shapeKinds: ['rectangle', 'rounded-rectangle', 'ellipse', 'circle', 'diamond', 'cylinder'],
         layoutAlgorithms: ['hierarchy', 'layered', 'grid', 'linear-horizontal', 'linear-vertical'],
         layoutScopes: ['board', 'selection', 'container', 'subtree'],
         layoutDirections: ['RIGHT', 'LEFT', 'DOWN', 'UP'],

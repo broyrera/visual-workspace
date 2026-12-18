@@ -175,6 +175,10 @@ export function getConnectionAnchor(
     if (entity.shape === 'ellipse') {
       return intersectEllipsePerimeter(middle.x, middle.y, rx, ry, dx, dy)
     }
+    if (entity.shape === 'circle') {
+      const r = Math.min(rx, ry)
+      return intersectEllipsePerimeter(middle.x, middle.y, r, r, dx, dy)
+    }
     if (entity.shape === 'diamond') {
       const denom = Math.abs(dx) / rx + Math.abs(dy) / ry
       const t = denom > 0 ? 1 / denom : 1
@@ -257,6 +261,10 @@ export function hitTestEntity(
     const dy = Math.abs(point.y - c.y)
     if (entity.shape === 'ellipse') {
       return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1
+    }
+    if (entity.shape === 'circle') {
+      const r = Math.min(box.width, box.height) / 2 + tolerance
+      return dx * dx + dy * dy <= r * r
     }
     if (entity.shape === 'diamond') {
       return dx / rx + dy / ry <= 1

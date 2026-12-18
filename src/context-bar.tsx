@@ -55,6 +55,7 @@ const SHAPE_OPTIONS: Array<{ kind: ShapeKind; label: string }> = [
   { kind: 'rectangle', label: 'Rectangle' },
   { kind: 'rounded-rectangle', label: 'Rounded' },
   { kind: 'ellipse', label: 'Ellipse' },
+  { kind: 'circle', label: 'Circle' },
   { kind: 'diamond', label: 'Diamond' },
   { kind: 'cylinder', label: 'Cylinder' },
 ]

@@ -547,6 +547,7 @@
                       "rectangle",
                       "rounded-rectangle",
                       "ellipse",
+                      "circle",
                       "diamond",
                       "cylinder"
                     ]
@@ -2084,6 +2085,7 @@
                       "rectangle",
                       "rounded-rectangle",
                       "ellipse",
+                      "circle",
                       "diamond",
                       "cylinder"
                     ]
