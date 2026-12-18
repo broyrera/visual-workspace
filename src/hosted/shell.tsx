@@ -11,6 +11,7 @@ import {
 import { cacheDocument, documentScope, getCachedDocument, getDocumentDrafts, getDrafts, type Draft } from './cache'
 import { AcceptInvite, ShareDialog } from './sharing'
 import { AgentIntegrations } from './agent-integrations'
+import { ThemeContext, ThemeSwitch, useTheme } from '../theme'
 import './style.css'
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed.'
@@ -19,6 +20,7 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 const displayDate = (iso: string) => dateTime.format(new Date(iso))
 
 export function HostedShell() {
+  const { resolved } = useTheme()
   const [account, setAccount] = useState<Account | null>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -31,15 +33,15 @@ export function HostedShell() {
     return () => { active = false }
   }, [])
 
-  if (error) return <main className="hosted-auth"><section><h1>Hosted workspace</h1>
+  if (error) return <ThemeContext.Provider value={resolved}><main className="hosted-auth"><section><h1>Hosted workspace</h1>
     <p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry</button> <a href="/">Open local board</a>
-  </section></main>
-  if (account === undefined) return <main className="loading">Checking your session…</main>
-  if (!account) return <Authentication onSignedIn={setAccount} invitation={location.pathname === '/invite'} />
-  if (location.pathname === '/invite') return <AcceptInvite account={account} signedOut={() => setAccount(null)} />
-  if (location.pathname === '/account') return <AccountSettings account={account} />
+  </section></main></ThemeContext.Provider>
+  if (account === undefined) return <ThemeContext.Provider value={resolved}><main className="loading">Checking your session…</main></ThemeContext.Provider>
+  if (!account) return <ThemeContext.Provider value={resolved}><Authentication onSignedIn={setAccount} invitation={location.pathname === '/invite'} /></ThemeContext.Provider>
+  if (location.pathname === '/invite') return <ThemeContext.Provider value={resolved}><AcceptInvite account={account} signedOut={() => setAccount(null)} /></ThemeContext.Provider>
+  if (location.pathname === '/account') return <ThemeContext.Provider value={resolved}><AccountSettings account={account} /></ThemeContext.Provider>
   const documentId = location.pathname.match(/^\/documents\/([a-f0-9-]+)\/?$/i)?.[1]
-  return documentId ? <HostedBoard account={account} id={documentId} /> : <Dashboard account={account} />
+  return <ThemeContext.Provider value={resolved}>{documentId ? <HostedBoard account={account} id={documentId} /> : <Dashboard account={account} />}</ThemeContext.Provider>
 }
 
 function Authentication({ onSignedIn, invitation }: { onSignedIn: (account: Account) => void; invitation: boolean }) {
@@ -264,7 +266,7 @@ function Dashboard({ account }: { account: Account }) {
           aria-current={item.id === currentId ? 'page' : undefined}
           onClick={() => chooseWorkspace(item.id)}><Folder size={16} /> {item.name}</button>)}
       </nav>
-      <footer><a href="/">Open local board</a><a href="/account">{account.displayName} · Account</a></footer>
+      <footer><ThemeSwitch compact /><a href="/">Open local board</a><a href="/account">{account.displayName} · Account</a></footer>
     </aside>
     <section className="hosted-library" aria-label="Document library">
       <header>

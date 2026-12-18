@@ -559,11 +559,11 @@ export function createCanvasProjection() {
               title: entity.name ?? 'Group',
               style: {
                 fill: '#00000000',
-                borderColor: isSelected || focused || isActiveGroup ? '#7da5d4' : '#323741',
+                borderColor: isSelected || focused || isActiveGroup ? '#7da5d4' : '#414650',
                 borderWidth: isActiveGroup ? 1.5 : 1,
                 borderPattern: 'dashed' as const,
                 cornerRadius: 8,
-                titleColor: isActiveGroup || isSelected ? '#c3daf8' : '#7f8999',
+                titleColor: isActiveGroup || isSelected ? '#c3daf8' : '#8b95a7',
               },
             },
             size,

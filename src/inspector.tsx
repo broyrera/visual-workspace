@@ -32,6 +32,8 @@ import {
   type Tone,
   type VisualEntity,
 } from './domain'
+import { getToneColor } from '@visual-workspace/document-engine/render/theme'
+import { useResolvedTheme } from './theme'
 import {
   getEffectivePresentation,
   getEffectiveSizing,
@@ -124,10 +126,10 @@ function ConnectionPreviewSvg({
       </defs>
       {showEndpoints && (
         <>
-          <rect x="6" y="7" width="26" height="20" rx="4" fill="#171c25" stroke="#414a5a" strokeWidth="1" />
-          <text x="19" y="21" textAnchor="middle" fontSize="10" fill="#9aa3b2">A</text>
-          <rect x="188" y="7" width="26" height="20" rx="4" fill="#171c25" stroke="#414a5a" strokeWidth="1" />
-          <text x="201" y="21" textAnchor="middle" fontSize="10" fill="#9aa3b2">B</text>
+          <rect x="6" y="7" width="26" height="20" rx="4" fill="var(--ui-surface-panel)" stroke="var(--ui-border-strong)" strokeWidth="1" />
+          <text x="19" y="21" textAnchor="middle" fontSize="10" fill="var(--ui-text-secondary)">A</text>
+          <rect x="188" y="7" width="26" height="20" rx="4" fill="var(--ui-surface-panel)" stroke="var(--ui-border-strong)" strokeWidth="1" />
+          <text x="201" y="21" textAnchor="middle" fontSize="10" fill="var(--ui-text-secondary)">B</text>
         </>
       )}
       <line
@@ -520,6 +522,7 @@ export function EntityInspector({
   semanticForeignKeyPorts?: string[]
   semanticLocked?: boolean
 }) {
+  const theme = useResolvedTheme()
   return (
     <aside className="inspector" aria-label="Entity inspector">
       <header>
@@ -629,7 +632,7 @@ export function EntityInspector({
               Custom color
               <input
                 type="color"
-                value={entity.color ?? '#7da5d4'}
+                value={entity.color ?? getToneColor(entity.tone, theme)}
                 onChange={event => update({ kind: 'mindmap', color: event.target.value })}
               />
             </label>

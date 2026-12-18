@@ -22,6 +22,13 @@ import {
   type SemanticFieldType,
   type SemanticType,
 } from './semantic/registry'
+import {
+  CANVAS_THEME_PALETTES,
+  adaptCanvasColor,
+  resolveCanvasInkColor,
+  resolveThemeColor,
+} from '@visual-workspace/document-engine/render/theme'
+import { useResolvedTheme } from './theme'
 
 const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
@@ -92,8 +99,10 @@ function LegendConnectorMarkerSvg({ marker, x, y, color, end }: {
 }
 
 function LegendSwatchSvg({ item }: { item: LegendItem }) {
-  const fill = item.color ?? '#1e2430'
-  const stroke = item.borderColor ?? (item.kind === 'container' ? '#64748b' : '#7da5d4')
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
+  const fill = resolveThemeColor(item.color, palette.shapeFill, theme)
+  const stroke = resolveThemeColor(item.borderColor, item.kind === 'container' ? palette.containerStroke : palette.shapeStroke, theme)
   const dash = item.pattern === 'dashed' ? '5 4' : item.pattern === 'dotted' ? '2 3' : undefined
   if (item.kind === 'container') {
     return (
@@ -103,7 +112,7 @@ function LegendSwatchSvg({ item }: { item: LegendItem }) {
     )
   }
   if (item.kind === 'badge') {
-    const accent = item.borderColor ?? item.color ?? '#93c5fd'
+    const accent = resolveThemeColor(item.borderColor ?? item.color, palette.pkBadge, theme)
     return (
       <svg viewBox="0 0 48 26" className="semantic-legend-swatch" aria-hidden="true">
         <rect x="2" y="4" width="44" height="18" rx="5" fill={fill} stroke={accent} strokeWidth={1.2} />
@@ -112,7 +121,7 @@ function LegendSwatchSvg({ item }: { item: LegendItem }) {
     )
   }
   if (item.kind === 'connector') {
-    const lineColor = item.color ?? '#8ab8be'
+    const lineColor = resolveCanvasInkColor(item.color, palette.lineStroke, theme)
     return (
       <svg viewBox="0 0 48 26" className="semantic-legend-swatch" aria-hidden="true">
         <line x1="4" y1="13" x2="44" y2="13" stroke={lineColor} strokeWidth={1.8} strokeDasharray={dash} />
@@ -139,6 +148,7 @@ function LegendSwatchSvg({ item }: { item: LegendItem }) {
 export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview }: {
   entity: SemanticEntity; overview?: boolean; edit?: () => void; progress?: { done: number; total: number }; foreignKeyPorts?: ReadonlySet<string>
 }) {
+  const theme = useResolvedTheme()
   const { data, semanticType, presentation } = entity
   const definition = semanticDefinition(semanticType)
   const template = semanticType === 'custom' ? customTemplateSchema.parse(data.template) : undefined
@@ -150,9 +160,11 @@ export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview
   const legend: LegendData | undefined = semanticType === 'legend' ? legendDataSchema.parse(data) : undefined
   const Icon = table ? Database : legend ? BookOpen : semanticType === 'code' ? Braces : semanticType === 'document' ? FileText : SquareStack
   const items = semanticType === 'task' ? asChecklist(data.checklist) : semanticType === 'user-story' ? asChecklist(data.acceptanceCriteria) : []
+  const rawAccent = entity.color ?? template?.appearance.accentColor ?? definition.accent
+  const semanticAccent = adaptCanvasColor(rawAccent, theme)
   return (
     <article className={`semantic-card semantic-card-${template?.appearance.layout ?? semanticType}`}
-      style={{ '--semantic-accent': entity.color ?? template?.appearance.accentColor ?? definition.accent } as React.CSSProperties}>
+      style={{ '--semantic-accent': semanticAccent } as React.CSSProperties}>
       <header>
         <small><Icon size={13} />{template?.appearance.icon} {template?.name ?? definition.name}</small>
         <strong title={title}>{semanticType === 'api-endpoint' ? <>
@@ -163,13 +175,17 @@ export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview
       </header>
       {table ? (
         <div className="semantic-table">
-          {table.columns.map(column => (
-            <div key={column.id} className="semantic-table-row" data-port-id={column.id}>
-              <span>{[column.primaryKey ? 'PK' : column.unique ? 'UQ' : '', foreignKeyPorts?.has(column.id) ? 'FK' : ''].filter(Boolean).join(' ')}</span>
-              <b title={column.name}>{column.name}</b>
-              <small title={column.dataType}>{column.dataType}{column.nullable ? '?' : ''}</small>
-            </div>
-          ))}
+          {table.columns.map(column => {
+            const isFk = Boolean(foreignKeyPorts?.has(column.id))
+            const badgeClass = column.primaryKey ? 'semantic-col-pk' : isFk ? 'semantic-col-fk' : column.unique ? 'semantic-col-uq' : undefined
+            return (
+              <div key={column.id} className="semantic-table-row" data-port-id={column.id}>
+                <span className={badgeClass}>{[column.primaryKey ? 'PK' : column.unique ? 'UQ' : '', isFk ? 'FK' : ''].filter(Boolean).join(' ')}</span>
+                <b title={column.name}>{column.name}</b>
+                <small title={column.dataType}>{column.dataType}{column.nullable ? '?' : ''}</small>
+              </div>
+            )
+          })}
         </div>
       ) : legend ? (
         <div className="semantic-legend-body">

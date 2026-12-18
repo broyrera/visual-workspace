@@ -52,72 +52,72 @@ function ShapePreviewSvg({ item }: { item: PaletteItem }) {
   if (item.shape === 'rectangle') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <rect x="6" y="5" width="36" height="24" rx="2" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" />
+        <rect x="6" y="5" width="36" height="24" rx="2" fill="var(--canvas-shape-fill)" stroke="var(--ui-accent)" strokeWidth="1.7" />
       </svg>
     )
   }
   if (item.shape === 'rounded-rectangle') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <rect x="6" y="5" width="36" height="24" rx="8" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" />
+        <rect x="6" y="5" width="36" height="24" rx="8" fill="var(--canvas-shape-fill)" stroke="var(--ui-accent)" strokeWidth="1.7" />
       </svg>
     )
   }
   if (item.shape === 'ellipse') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <ellipse cx="24" cy="17" rx="18" ry="12" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" />
+        <ellipse cx="24" cy="17" rx="18" ry="12" fill="var(--canvas-shape-fill)" stroke="var(--ui-accent)" strokeWidth="1.7" />
       </svg>
     )
   }
   if (item.shape === 'circle') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <circle cx="24" cy="17" r="12" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" />
+        <circle cx="24" cy="17" r="12" fill="var(--canvas-shape-fill)" stroke="var(--ui-accent)" strokeWidth="1.7" />
       </svg>
     )
   }
   if (item.shape === 'diamond') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <polygon points="24,4 42,17 24,30 6,17" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" strokeLinejoin="round" />
+        <polygon points="24,4 42,17 24,30 6,17" fill="var(--canvas-shape-fill)" stroke="var(--ui-accent)" strokeWidth="1.7" strokeLinejoin="round" />
       </svg>
     )
   }
   if (item.shape === 'cylinder') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <path d="M 10 9 V 25 A 14 4 0 0 0 38 25 V 9 Z" fill="#1e2531" stroke="#7da5d4" strokeWidth="1.7" />
-        <ellipse cx="24" cy="9" rx="14" ry="4" fill="#253042" stroke="#7da5d4" strokeWidth="1.7" />
+        <path d="M 10 9 V 25 A 14 4 0 0 0 38 25 V 9 Z" fill="var(--canvas-shape-fill)" stroke="var(--ui-accent)" strokeWidth="1.7" />
+        <ellipse cx="24" cy="9" rx="14" ry="4" fill="var(--ui-surface-elevated)" stroke="var(--ui-accent)" strokeWidth="1.7" />
       </svg>
     )
   }
   if (item.tool === 'text') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <text x="24" y="23" textAnchor="middle" fontSize="18" fontWeight="600" fill="#adb5c4">Aa</text>
+        <text x="24" y="23" textAnchor="middle" fontSize="18" fontWeight="600" fill="var(--ui-text-secondary)">Aa</text>
       </svg>
     )
   }
   if (item.tool === 'sticky') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <path d="M 11 5 H 37 V 23 L 31 29 H 11 Z" fill="#2d281f" stroke="#d0b078" strokeWidth="1.6" strokeLinejoin="round" />
-        <path d="M 31 29 V 23 H 37" fill="none" stroke="#d0b078" strokeWidth="1.4" />
+        <path d="M 11 5 H 37 V 23 L 31 29 H 11 Z" fill="var(--canvas-sticky-fill)" stroke="var(--ui-warning)" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M 31 29 V 23 H 37" fill="none" stroke="var(--ui-warning)" strokeWidth="1.4" />
       </svg>
     )
   }
   if (item.tool === 'container') {
     return (
       <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-        <rect x="7" y="5" width="34" height="24" rx="4" fill="#171b23" stroke="#7da5d4" strokeWidth="1.6" strokeDasharray="4 3" />
+        <rect x="7" y="5" width="34" height="24" rx="4" fill="var(--canvas-container-fill)" stroke="var(--ui-accent)" strokeWidth="1.6" strokeDasharray="4 3" />
       </svg>
     )
   }
   return (
     <svg viewBox="0 0 48 34" className="palette-svg" aria-hidden="true">
-      <circle cx="24" cy="17" r="10" fill="#1e2531" stroke="#86b5a0" strokeWidth="1.6" />
-      <path d="M 24 11 L 25.8 15 L 30 15.5 L 26.8 18.4 L 27.6 22.5 L 24 20.5 L 20.4 22.5 L 21.2 18.4 L 18 15.5 L 22.2 15 Z" fill="#86b5a0" />
+      <circle cx="24" cy="17" r="10" fill="var(--canvas-shape-fill)" stroke="var(--ui-success)" strokeWidth="1.6" />
+      <path d="M 24 11 L 25.8 15 L 30 15.5 L 26.8 18.4 L 27.6 22.5 L 24 20.5 L 20.4 22.5 L 21.2 18.4 L 18 15.5 L 22.2 15 Z" fill="var(--ui-success)" />
     </svg>
   )
 }

@@ -13,6 +13,8 @@ import {
   type WorkspaceEdge,
 } from './renderers'
 import type { Detail } from './viewport'
+import { CANVAS_THEME_PALETTES, resolveCanvasInkColor } from '@visual-workspace/document-engine/render/theme'
+import { useResolvedTheme } from './theme'
 
 export type SceneEdge = HierarchyEdge | WorkspaceEdge | LineEdge
 
@@ -66,6 +68,8 @@ function displayMarkers(connector: ConnectorSnapshot) {
 export function EdgeLayer({ edges, select, detail, sparse, active }: {
   edges: SceneEdge[]; select: (id: string, additive?: boolean) => void; detail: Detail; sparse: boolean; active?: string
 }) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const prefix = useId().replace(/:/g, '')
   const markerDefs = new Map<string, { id: string; marker: EndpointMarker; color: string; opacity: number }>()
   const registerMarker = (marker: EndpointMarker, color: string, opacity: number) => {
@@ -80,10 +84,11 @@ export function EdgeLayer({ edges, select, detail, sparse, active }: {
   for (const edge of edges) {
     if (edge.type === 'hierarchy' || !edge.data) continue
     const { style } = edge.data.connector
+    const color = resolveCanvasInkColor(style.color, palette.lineStroke, theme)
     const opacity = style.opacity ?? 1
     const markers = displayMarkers(edge.data.connector)
-    registerMarker(markers.start, style.color, opacity)
-    registerMarker(markers.end, style.color, opacity)
+    registerMarker(markers.start, color, opacity)
+    registerMarker(markers.end, color, opacity)
   }
 
   return <ViewportPortal>
@@ -96,13 +101,14 @@ export function EdgeLayer({ edges, select, detail, sparse, active }: {
       {edges.map(edge => {
         const connector = edge.type === 'hierarchy' ? undefined : edge.data?.connector
         const style = connector?.style
+        const color = style ? resolveCanvasInkColor(style.color, palette.lineStroke, theme) : undefined
         const markers = connector ? displayMarkers(connector) : undefined
         const opacity = style?.opacity ?? 1
-        const startMarkerId = style && markers && markers.start !== 'none'
-          ? markerIdFor(prefix, markers.start, style.color, opacity)
+        const startMarkerId = color && markers && markers.start !== 'none'
+          ? markerIdFor(prefix, markers.start, color, opacity)
           : undefined
-        const endMarkerId = style && markers && markers.end !== 'none'
-          ? markerIdFor(prefix, markers.end, style.color, opacity)
+        const endMarkerId = color && markers && markers.end !== 'none'
+          ? markerIdFor(prefix, markers.end, color, opacity)
           : undefined
         const showLabel = edge.id === active || !!edge.data?.focused || (edge.type === 'connector-line' && !!edge.data?.selected) || detail !== 'overview' || (sparse && edge.type !== 'hierarchy')
         return <EdgeItem

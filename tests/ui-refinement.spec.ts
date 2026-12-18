@@ -151,7 +151,7 @@ test('quick marker changes preserve semantics, semantic presets apply cleanly, a
   const diamondNode = page.locator('.react-flow__node', { hasText: 'Customer Impact?' }).locator('.shape-node')
   await expect(diamondNode).toHaveClass(/is-focused/)
   await expect(diamondNode).not.toHaveClass(/\bactive\b/)
-  await expect(diamondNode.locator('polygon')).toHaveAttribute('stroke', '#7da5d4')
+  await expect(diamondNode.locator('polygon')).toHaveAttribute('stroke', '#2b5fa3')
 
   // Edge clamping when entity sits near bottom edge with open inspector: bar & popover stay inside bounds
   await page.getByText('Schedule Fix', { exact: true }).click()

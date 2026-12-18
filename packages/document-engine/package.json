@@ -12,8 +12,7 @@
     "./exchange/*": "./src/exchange/*.ts",
     "./layout/*": "./src/layout/*.ts",
     "./render/*": "./src/render/*.ts",
-    "./semantic/*": "./src/semantic/*.ts",
-    "./render/*": "./src/render/*.ts"
+    "./semantic/*": "./src/semantic/*.ts"
   },
   "dependencies": {
     "elkjs": "0.11.0",

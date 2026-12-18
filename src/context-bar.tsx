@@ -40,16 +40,8 @@ import { routingLabels } from './routing-controls'
 import { getEntityBounds } from './geometry'
 import { ICONS } from './icons'
 import type { Box } from './routing'
-
-const TONES: Array<{ tone: Tone; label: string; color: string }> = [
-  { tone: 'blue', label: 'Slate Blue', color: '#7da5d4' },
-  { tone: 'purple', label: 'Muted Plum', color: '#b4a0ce' },
-  { tone: 'green', label: 'Sage Green', color: '#86b5a0' },
-  { tone: 'amber', label: 'Warm Ochre', color: '#d0b078' },
-]
-
-const QUICK_PALETTE = ['#1e2633', '#252a32', '#2d281f', '#1b2822', '#271f2d', '#2d1f22']
-const QUICK_STROKES = ['#7da5d4', '#b4a0ce', '#86b5a0', '#d0b078', '#cd8c8c', '#9aa3b2']
+import { getQuickFillPalette, getQuickStrokePalette, getToneOptions } from '@visual-workspace/document-engine/render/theme'
+import { useResolvedTheme } from './theme'
 
 const SHAPE_OPTIONS: Array<{ kind: ShapeKind; label: string }> = [
   { kind: 'rectangle', label: 'Rectangle' },
@@ -195,6 +187,10 @@ export function ContextBar({
   onLayoutContainer?: (id: string) => void
   onToggleLock?: (ids: string[], locked: boolean) => void
 }) {
+  const theme = useResolvedTheme()
+  const tones = getToneOptions(theme)
+  const quickPalette = getQuickFillPalette(theme)
+  const quickStrokes = getQuickStrokePalette(theme)
   const [popover, setPopover] = useState<PopoverKind>(null)
   const [barDims, setBarDims] = useState({ width: 240, height: 38 })
   const [popDims, setPopDims] = useState({ width: 176, height: 180 })
@@ -619,7 +615,7 @@ export function ContextBar({
 
           {popover === 'color' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Node tones">
-              {TONES.map(t => (
+              {tones.map(t => (
                 <button
                   key={t.tone}
                   type="button"
@@ -861,7 +857,7 @@ export function ContextBar({
             <div ref={popoverRef} className={`${popoverClass} ctx-swatches`} style={popoverStyle} role="menu" aria-label="Quick color options">
               {(single.kind === 'shape' || single.kind === 'container' || single.kind === 'sticky') && (
                 <div className="swatch-row">
-                  {QUICK_PALETTE.map(hex => (
+                  {quickPalette.map(hex => (
                     <button
                       key={`fill-${hex}`}
                       type="button"
@@ -883,7 +879,7 @@ export function ContextBar({
                 </div>
               )}
               <div className="swatch-row">
-                {QUICK_STROKES.map(hex => (
+                {quickStrokes.map(hex => (
                   <button
                     key={`accent-${hex}`}
                     type="button"

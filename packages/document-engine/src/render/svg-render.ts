@@ -23,7 +23,18 @@ import { parallelLanes, reconcileConnectorLabels, routeBounds, type RoutedLabelE
 import { BoxIndex } from '../geometry/spatial.ts'
 import { enclosing, estimateEdgeLabelSize, overlaps, padBox } from '../geometry/viewport.ts'
 import { columnPortIds, TABLE_HEADER_HEIGHT } from '../semantic/ports.ts'
-import type { LegendItem } from '../semantic/registry.ts'
+import { semanticDefinition, type LegendItem } from '../semantic/registry.ts'
+import {
+  CANVAS_THEME_PALETTES,
+  adaptCanvasColor,
+  getToneTokens,
+  mixHex,
+  resolveCanvasInkColor,
+  resolveThemeColor,
+  resolveThemeTextColor,
+  type CanvasThemePalette,
+  type ResolvedTheme,
+} from './theme.ts'
 
 function strokeDashArray(pattern: StrokePattern): string | undefined {
   switch (pattern) {
@@ -41,6 +52,7 @@ export interface RenderBoardOptions {
   maxWidth?: number
   maxHeight?: number
   background?: boolean
+  theme?: ResolvedTheme
 }
 
 export interface RenderBoardResult {
@@ -107,7 +119,7 @@ function markerId(color: string, kind: EndpointMarker, start: boolean): string {
   return `m-${kind}-${safe}-${start ? 's' : 'e'}`
 }
 
-function markerDef(id: string, color: string, kind: EndpointMarker): string {
+function markerDef(id: string, color: string, kind: EndpointMarker, hollowFill: string): string {
   switch (kind) {
     case 'none':
       return ''
@@ -116,13 +128,13 @@ function markerDef(id: string, color: string, kind: EndpointMarker): string {
     case 'filled-arrow':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 1.5 2 L 10.5 6 L 1.5 10 z" fill="${esc(color)}"/></marker>`
     case 'triangle':
-      return `<marker id="${id}" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 1.5 2 L 10.5 6 L 1.5 10 z" fill="#101216" stroke="${esc(color)}" stroke-width="1.5" stroke-linejoin="round"/></marker>`
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 1.5 2 L 10.5 6 L 1.5 10 z" fill="${esc(hollowFill)}" stroke="${esc(color)}" stroke-width="1.5" stroke-linejoin="round"/></marker>`
     case 'diamond':
-      return `<marker id="${id}" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 1 6 L 6 2.5 L 11 6 L 6 9.5 z" fill="#101216" stroke="${esc(color)}" stroke-width="1.4"/></marker>`
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 1 6 L 6 2.5 L 11 6 L 6 9.5 z" fill="${esc(hollowFill)}" stroke="${esc(color)}" stroke-width="1.4"/></marker>`
     case 'filled-diamond':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 1 6 L 6 2.5 L 11 6 L 6 9.5 z" fill="${esc(color)}"/></marker>`
     case 'circle':
-      return `<marker id="${id}" viewBox="0 0 12 12" refX="9.5" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="6" cy="6" r="3.2" fill="#101216" stroke="${esc(color)}" stroke-width="1.5"/></marker>`
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="9.5" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="6" cy="6" r="3.2" fill="${esc(hollowFill)}" stroke="${esc(color)}" stroke-width="1.5"/></marker>`
     case 'filled-circle':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="9.5" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="6" cy="6" r="3.6" fill="${esc(color)}"/></marker>`
     case 'bar':
@@ -132,17 +144,17 @@ function markerDef(id: string, color: string, kind: EndpointMarker): string {
     case 'erd-one':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 4 2 V 10 M 9 2 V 10 M 6 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
     case 'erd-zero-one':
-      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="3" cy="6" r="2.2" fill="#101216" stroke="${esc(color)}" stroke-width="1.5"/><path d="M 9 2 V 10 M 5.5 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="3" cy="6" r="2.2" fill="${esc(hollowFill)}" stroke="${esc(color)}" stroke-width="1.5"/><path d="M 9 2 V 10 M 5.5 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
     case 'erd-one-many':
       return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 4 2 V 10 M 6 6 L 11.5 2 M 6 6 L 11.5 10 M 6 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
     case 'erd-zero-many':
-      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="3" cy="6" r="2.2" fill="#101216" stroke="${esc(color)}" stroke-width="1.5"/><path d="M 6 6 L 11.5 2 M 6 6 L 11.5 10 M 6 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
+      return `<marker id="${id}" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><circle cx="3" cy="6" r="2.2" fill="${esc(hollowFill)}" stroke="${esc(color)}" stroke-width="1.5"/><path d="M 6 6 L 11.5 2 M 6 6 L 11.5 10 M 6 6 H 12" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round"/></marker>`
     default:
       return ''
   }
 }
 
-function renderLegendConnectorMarker(marker: LegendItem['endMarker'], x: number, y: number, color: string, end: boolean): string {
+function renderLegendConnectorMarker(marker: LegendItem['endMarker'], x: number, y: number, color: string, end: boolean, hollowFill: string): string {
   const dir = end ? 1 : -1
   switch (marker) {
     case 'filled-arrow':
@@ -152,19 +164,23 @@ function renderLegendConnectorMarker(marker: LegendItem['endMarker'], x: number,
     case 'erd-one':
       return `<path d="M ${x - dir * 4} ${y - 5} L ${x - dir * 4} ${y + 5}" stroke="${esc(color)}" stroke-width="1.5"/>`
     case 'erd-zero-one':
-      return `<path d="M ${x - dir * 4} ${y - 5} L ${x - dir * 4} ${y + 5}" stroke="${esc(color)}" stroke-width="1.5"/><circle cx="${x - dir * 9}" cy="${y}" r="3" fill="#14171f" stroke="${esc(color)}" stroke-width="1.4"/>`
+      return `<path d="M ${x - dir * 4} ${y - 5} L ${x - dir * 4} ${y + 5}" stroke="${esc(color)}" stroke-width="1.5"/><circle cx="${x - dir * 9}" cy="${y}" r="3" fill="${esc(hollowFill)}" stroke="${esc(color)}" stroke-width="1.4"/>`
     case 'erd-one-many':
       return `<path d="M ${x - dir * 8} ${y - 5} L ${x - dir * 8} ${y + 5} M ${x - dir * 8} ${y} L ${x} ${y - 5} M ${x - dir * 8} ${y} L ${x} ${y + 5}" fill="none" stroke="${esc(color)}" stroke-width="1.4"/>`
     case 'erd-zero-many':
-      return `<circle cx="${x - dir * 10}" cy="${y}" r="2.8" fill="#14171f" stroke="${esc(color)}" stroke-width="1.4"/><path d="M ${x - dir * 6} ${y} L ${x} ${y - 5} M ${x - dir * 6} ${y} L ${x} ${y + 5}" fill="none" stroke="${esc(color)}" stroke-width="1.4"/>`
+      return `<circle cx="${x - dir * 10}" cy="${y}" r="2.8" fill="${esc(hollowFill)}" stroke="${esc(color)}" stroke-width="1.4"/><path d="M ${x - dir * 6} ${y} L ${x} ${y - 5} M ${x - dir * 6} ${y} L ${x} ${y + 5}" fill="none" stroke="${esc(color)}" stroke-width="1.4"/>`
     default:
       return ''
   }
 }
 
-function renderLegendSwatchSvg(item: LegendItem, sx: number, sy: number): string {
-  const fill = item.color ?? '#1e2430'
-  const stroke = item.borderColor ?? (item.kind === 'container' ? '#64748b' : '#7da5d4')
+function renderLegendSwatchSvg(item: LegendItem, sx: number, sy: number, theme: ResolvedTheme, palette: CanvasThemePalette): string {
+  const fill = resolveThemeColor(item.color, palette.shapeFill, theme)
+  const stroke = resolveThemeColor(
+    item.borderColor,
+    item.kind === 'container' ? palette.containerStroke : palette.shapeStroke,
+    theme,
+  )
   const cy = sy + 13
   if (item.kind === 'container') {
     const dash = item.pattern === 'solid' ? '' : item.pattern === 'dotted' ? ' stroke-dasharray="2 3"' : ' stroke-dasharray="5 3"'
@@ -172,21 +188,21 @@ function renderLegendSwatchSvg(item: LegendItem, sx: number, sy: number): string
   }
   if (item.kind === 'badge') {
     const badge = (item.badgeText ?? 'TAG').slice(0, 8)
-    const accent = item.borderColor ?? item.color ?? '#93c5fd'
+    const accent = resolveThemeColor(item.borderColor ?? item.color, palette.pkBadge, theme)
     return [
       `<rect x="${sx + 2}" y="${sy + 4}" width="44" height="18" rx="5" fill="${esc(fill)}" stroke="${esc(accent)}" stroke-width="1.2"/>`,
       `<text x="${sx + 24}" y="${sy + 16.5}" text-anchor="middle" fill="${esc(accent)}" font-family="${MONO}" font-size="9.5" font-weight="700">${esc(badge)}</text>`,
     ].join('')
   }
   if (item.kind === 'connector') {
-    const lineColor = item.color ?? '#8ab8be'
+    const lineColor = resolveCanvasInkColor(item.color, palette.lineStroke, theme)
     const dash = item.pattern === 'dashed' ? ' stroke-dasharray="5 4"' : item.pattern === 'dotted' ? ' stroke-dasharray="2 3"' : ''
     const x1 = sx + 4
     const x2 = sx + 44
     return [
       `<line x1="${x1}" y1="${cy}" x2="${x2}" y2="${cy}" stroke="${esc(lineColor)}" stroke-width="1.8"${dash}/>`,
-      renderLegendConnectorMarker(item.startMarker, x1, cy, lineColor, false),
-      renderLegendConnectorMarker(item.endMarker ?? 'filled-arrow', x2, cy, lineColor, true),
+      renderLegendConnectorMarker(item.startMarker, x1, cy, lineColor, false, palette.legendFill),
+      renderLegendConnectorMarker(item.endMarker ?? 'filled-arrow', x2, cy, lineColor, true, palette.legendFill),
     ].join('')
   }
   switch (item.shape) {
@@ -208,7 +224,13 @@ function renderLegendSwatchSvg(item: LegendItem, sx: number, sy: number): string
   }
 }
 
-function renderLegendSvg(entity: Extract<VisualEntity, { kind: 'semantic' }>, box: Box, title: string): string {
+function renderLegendSvg(
+  entity: Extract<VisualEntity, { kind: 'semantic' }>,
+  box: Box,
+  title: string,
+  theme: ResolvedTheme,
+  palette: CanvasThemePalette,
+): string {
   const { x, y, width: w, height: h } = box
   const raw = (entity.data ?? {}) as { description?: string; columns?: number; items?: LegendItem[] }
   const items = Array.isArray(raw.items) ? raw.items : []
@@ -217,21 +239,24 @@ function renderLegendSvg(entity: Extract<VisualEntity, { kind: 'semantic' }>, bo
     : 2
   const desc = typeof raw.description === 'string' ? raw.description.trim() : ''
   const headerH = desc ? 64 : 46
-  const stroke = entity.color ?? '#3b4554'
-  const accent = entity.color ?? '#94a3b8'
+  const stroke = resolveThemeColor(entity.color, palette.legendStroke, theme)
+  const accent = resolveThemeColor(entity.color, palette.legendMuted, theme)
+  const bodyBg = mixHex(accent, palette.legendFill, 0.08)
+  const headerBg = mixHex(accent, palette.legendFill, 0.2)
   const padX = 16
   const colGap = 14
   const cellW = Math.max(80, (w - padX * 2 - (cols - 1) * colGap) / cols)
   const parts: string[] = [
     `<g>`,
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="#14171f" stroke="${esc(stroke)}" stroke-width="1.5"/>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${esc(bodyBg)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`,
+    `<path d="M ${x + 0.75} ${y + 10} a 9.25 9.25 0 0 1 9.25 -9.25 h ${Math.max(0, w - 20)} a 9.25 9.25 0 0 1 9.25 9.25 v ${headerH - 10} h ${-w + 1.5} Z" fill="${esc(headerBg)}"/>`,
     `<text x="${x + padX}" y="${y + 18}" fill="${esc(accent)}" font-family="${FONT}" font-size="9.5" font-weight="600" letter-spacing="0.5">LEGEND</text>`,
-    `<text x="${x + padX}" y="${y + 36}" fill="#e2e8f0" font-family="${FONT}" font-size="13.5" font-weight="600">${esc(title || 'Legend')}</text>`,
+    `<text x="${x + padX}" y="${y + 36}" fill="${esc(palette.legendText)}" font-family="${FONT}" font-size="13.5" font-weight="600">${esc(title || 'Legend')}</text>`,
   ]
   if (desc) {
-    parts.push(`<text x="${x + padX}" y="${y + 54}" fill="#94a3b8" font-family="${FONT}" font-size="11">${esc(desc)}</text>`)
+    parts.push(`<text x="${x + padX}" y="${y + 54}" fill="${esc(palette.legendMuted)}" font-family="${FONT}" font-size="11">${esc(desc)}</text>`)
   }
-  parts.push(`<path d="M ${x + 1} ${y + headerH} L ${x + w - 1} ${y + headerH}" stroke="#262e3d" stroke-width="1"/>`)
+  parts.push(`<path d="M ${x + 1} ${y + headerH} L ${x + w - 1} ${y + headerH}" stroke="${esc(palette.legendDivider)}" stroke-width="1"/>`)
   let rowY = y + headerH + 10
   for (let i = 0; i < items.length; i += cols) {
     const rowItems = items.slice(i, i + cols)
@@ -241,16 +266,16 @@ function renderLegendSvg(entity: Extract<VisualEntity, { kind: 'semantic' }>, bo
     rowItems.forEach((item, colIdx) => {
       const cx = x + padX + colIdx * (cellW + colGap)
       const sy = rowY + (rowH - 26) / 2
-      parts.push(renderLegendSwatchSvg(item, cx, sy))
+      parts.push(renderLegendSwatchSvg(item, cx, sy, theme, palette))
       const rawLabel = item.label ?? ''
       const label = rawLabel.length > maxChars ? `${rawLabel.slice(0, Math.max(1, maxChars - 1))}…` : rawLabel
       const itemDesc = typeof item.description === 'string' ? item.description.trim() : ''
       const labelY = itemDesc ? rowY + 17 : rowY + rowH / 2 + 4
-      parts.push(`<text x="${cx + 56}" y="${labelY}" fill="#e2e8f0" font-family="${FONT}" font-size="12" font-weight="600">${esc(label)}</text>`)
+      parts.push(`<text x="${cx + 56}" y="${labelY}" fill="${esc(palette.legendText)}" font-family="${FONT}" font-size="12" font-weight="600">${esc(label)}</text>`)
       if (itemDesc) {
         const subChars = Math.max(10, Math.floor((cellW - 58) / 5.9))
         const sub = itemDesc.length > subChars ? `${itemDesc.slice(0, Math.max(1, subChars - 1))}…` : itemDesc
-        parts.push(`<text x="${cx + 56}" y="${rowY + 33}" fill="#94a3b8" font-family="${FONT}" font-size="10.5">${esc(sub)}</text>`)
+        parts.push(`<text x="${cx + 56}" y="${rowY + 33}" fill="${esc(palette.legendMuted)}" font-family="${FONT}" font-size="10.5">${esc(sub)}</text>`)
       }
     })
     rowY += rowH + 6
@@ -259,29 +284,36 @@ function renderLegendSvg(entity: Extract<VisualEntity, { kind: 'semantic' }>, bo
   return parts.join('')
 }
 
-function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<string>): string {
+function renderEntitySvg(
+  entity: VisualEntity,
+  box: Box,
+  theme: ResolvedTheme,
+  palette: CanvasThemePalette,
+  fkPorts?: ReadonlySet<string>,
+): string {
   const { x, y, width: w, height: h } = box
   const title = getEntityText(entity)
   if (entity.kind === 'container') {
-    const fill = entity.style.fill ?? '#151922'
-    const stroke = entity.style.borderColor ?? '#3c4758'
+    const fill = resolveThemeColor(entity.style.fill, palette.containerFill, theme)
+    const stroke = resolveThemeColor(entity.style.borderColor, palette.containerStroke, theme)
     const sw = entity.style.borderWidth ?? 1.5
     const dash = strokeDashArray(entity.style.borderPattern ?? 'dashed')
     const r = entity.style.cornerRadius ?? 12
-    const titleColor = entity.style.titleColor ?? '#a1a1aa'
+    const titleColor = resolveThemeTextColor(entity.style.titleColor, palette.containerTitle, theme, fill)
+    const bodyColor = resolveThemeTextColor(undefined, palette.containerBody, theme, fill)
     const bodyLines = entity.body ? wrapLines(entity.body, Math.max(18, Math.floor((w - 24) / 6.6)), 2) : []
     return [
       `<g>`,
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`,
       `<text x="${x + 12}" y="${y + 22}" fill="${esc(titleColor)}" font-family="${FONT}" font-size="12" font-weight="600">${esc(title || 'Frame')}</text>`,
       ...bodyLines.map((line, i) =>
-        `<text x="${x + 12}" y="${y + 39 + i * 15}" fill="#9ca3b2" font-family="${FONT}" font-size="11">${esc(line)}</text>`),
+        `<text x="${x + 12}" y="${y + 39 + i * 15}" fill="${esc(bodyColor)}" font-family="${FONT}" font-size="11">${esc(line)}</text>`),
       `</g>`,
     ].join('')
   }
 
   if (entity.kind === 'group') {
-    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="none" stroke="#4e8070" stroke-width="1.2" stroke-dasharray="5 4"/>`
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="none" stroke="${esc(palette.groupStroke)}" stroke-width="1.2" stroke-dasharray="5 4"/>`
   }
 
   if (entity.kind === 'line') return ''
@@ -289,28 +321,32 @@ function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<s
   if (entity.kind === 'freehand') {
     if (entity.points.length < 2) return ''
     const d = entity.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${x + p.x} ${y + p.y}`).join(' ')
-    return `<path d="${d}" fill="none" stroke="#8ab8be" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
+    return `<path d="${d}" fill="none" stroke="${esc(palette.freehand)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
   }
 
   if (entity.kind === 'text') {
     const lines = wrapLines(entity.content, Math.max(12, Math.floor((w - 12) / 7)), 8)
-    const color = entity.style.textColor ?? '#e4e4e7'
+    const color = resolveCanvasInkColor(entity.style.textColor, palette.text, theme)
     const fs = entity.style.fontSize ?? 14
     return `<g>${lines.map((line, i) =>
       `<text x="${x + 6}" y="${y + fs + 4 + i * (fs * 1.35)}" fill="${esc(color)}" font-family="${FONT}" font-size="${fs}">${esc(line)}</text>`).join('')}</g>`
   }
 
   if (entity.kind === 'sticky') {
-    const fill = entity.style.backgroundColor ?? '#2d281f'
-    const stroke = '#594f3a'
+    const fill = resolveThemeColor(entity.style.backgroundColor, palette.stickyFill, theme)
+    const stroke = palette.stickyStroke
+    const textColor = resolveThemeTextColor(entity.style.textColor, palette.stickyText, theme, fill)
     const lines = wrapLines(entity.content, Math.max(12, Math.floor((w - 24) / 6.8)), 8)
     return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>${lines.map((line, i) =>
-      `<text x="${x + 12}" y="${y + 24 + i * 17}" fill="#e4e4e7" font-family="${FONT}" font-size="12.5">${esc(line)}</text>`).join('')}</g>`
+      `<text x="${x + 12}" y="${y + 24 + i * 17}" fill="${esc(textColor)}" font-family="${FONT}" font-size="12.5">${esc(line)}</text>`).join('')}</g>`
   }
 
   if (entity.kind === 'semantic') {
-    const fill = '#1c212b'
-    const stroke = '#536278'
+    const baseFill = palette.semanticFill
+    const def = semanticDefinition(entity.semanticType)
+    const semanticAccent = adaptCanvasColor(entity.color ?? def.accent, theme)
+    const fill = mixHex(semanticAccent, baseFill, 0.1)
+    const stroke = mixHex(semanticAccent, palette.semanticStroke, 0.55)
     if (entity.semanticType === 'erd-table' && entity.data) {
       const cols = columnPortIds(entity.data)
       const rawCols = Array.isArray((entity.data as Record<string, unknown>).columns)
@@ -325,29 +361,32 @@ function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<s
         : []
       const rowH = cols.length ? Math.max(18, (h - TABLE_HEADER_HEIGHT) / cols.length) : 22
       const maxChars = Math.max(10, Math.floor((w - 130) / 6.6))
+      const headerBg = mixHex(semanticAccent, baseFill, 0.24)
+      const headerBorder = mixHex(semanticAccent, palette.semanticStroke, 0.42)
       return [
         `<g>`,
         `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`,
-        `<path d="M ${x} ${y + TABLE_HEADER_HEIGHT} L ${x + w} ${y + TABLE_HEADER_HEIGHT}" stroke="${stroke}" stroke-width="1.2"/>`,
-        `<text x="${x + 12}" y="${y + 23}" fill="#e4e4e7" font-family="${FONT}" font-size="12.5" font-weight="600">${esc(title || 'Table')}</text>`,
+        `<path d="M ${x + 0.75} ${y + 8} a 7.25 7.25 0 0 1 7.25 -7.25 h ${Math.max(0, w - 16)} a 7.25 7.25 0 0 1 7.25 7.25 v ${TABLE_HEADER_HEIGHT - 8} h ${-w + 1.5} Z" fill="${esc(headerBg)}"/>`,
+        `<path d="M ${x} ${y + TABLE_HEADER_HEIGHT} L ${x + w} ${y + TABLE_HEADER_HEIGHT}" stroke="${esc(headerBorder)}" stroke-width="1.2"/>`,
+        `<text x="${x + 12}" y="${y + 23}" fill="${esc(palette.semanticText)}" font-family="${FONT}" font-size="12.5" font-weight="600">${esc(title || 'Table')}</text>`,
         ...rawCols.slice(0, 24).map((col, idx) => {
           const rowTop = y + TABLE_HEADER_HEIGHT + idx * rowH
           const ry = rowTop + rowH * 0.65
           const isFk = Boolean(col.id && fkPorts?.has(col.id))
           const badge = [col.primaryKey ? 'PK' : col.unique ? 'UQ' : '', isFk ? 'FK' : ''].filter(Boolean).join(' ')
-          const badgeColor = col.primaryKey ? '#93c5fd' : isFk ? '#fbbf24' : '#94a3b8'
+          const badgeColor = col.primaryKey ? palette.pkBadge : isFk ? palette.fkBadge : palette.mutedBadge
           const rawName = col.name ?? col.id ?? ''
           const name = rawName.length > maxChars ? `${rawName.slice(0, Math.max(1, maxChars - 1))}…` : rawName
           const typeText = `${col.dataType ?? ''}${col.nullable ? '?' : ''}`
           const divider = idx > 0
-            ? `<path d="M ${x + 1} ${rowTop} L ${x + w - 1} ${rowTop}" stroke="#2b3444" stroke-width="0.8" opacity="0.7"/>`
+            ? `<path d="M ${x + 1} ${rowTop} L ${x + w - 1} ${rowTop}" stroke="${esc(palette.semanticDivider)}" stroke-width="0.8" opacity="0.8"/>`
             : ''
           const badgeEl = badge
             ? `<text x="${x + 12}" y="${ry}" fill="${badgeColor}" font-family="${MONO}" font-size="10" font-weight="600">${esc(badge)}</text>`
             : ''
-          const nameEl = `<text x="${x + 56}" y="${ry}" fill="#dce3ec" font-family="${MONO}" font-size="11">${esc(name)}</text>`
+          const nameEl = `<text x="${x + 56}" y="${ry}" fill="${esc(palette.semanticText)}" font-family="${MONO}" font-size="11">${esc(name)}</text>`
           const typeEl = typeText
-            ? `<text x="${x + w - 12}" y="${ry}" text-anchor="end" fill="#8b96a8" font-family="${MONO}" font-size="10.5">${esc(typeText)}</text>`
+            ? `<text x="${x + w - 12}" y="${ry}" text-anchor="end" fill="${esc(palette.semanticMuted)}" font-family="${MONO}" font-size="10.5">${esc(typeText)}</text>`
             : ''
           return `${divider}${badgeEl}${nameEl}${typeEl}`
         }),
@@ -355,44 +394,54 @@ function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<s
       ].join('')
     }
     if (entity.semanticType === 'legend') {
-      return renderLegendSvg(entity, box, title)
+      return renderLegendSvg(entity, box, title, theme, palette)
     }
+    const headerH = 46
+    const headerBg = mixHex(semanticAccent, baseFill, 0.22)
+    const headerDivider = mixHex(semanticAccent, palette.semanticDivider, 0.35)
     const body = typeof entity.data?.description === 'string' ? entity.data.description : typeof entity.data?.summary === 'string' ? entity.data.summary : ''
     const lines = body ? wrapLines(body, Math.max(14, Math.floor((w - 24) / 6.8)), 4) : []
     return [
       `<g>`,
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`,
-      `<text x="${x + 12}" y="${y + 24}" fill="#e4e4e7" font-family="${FONT}" font-size="13" font-weight="600">${esc(title || entity.semanticType)}</text>`,
-      ...lines.map((line, i) => `<text x="${x + 12}" y="${y + 44 + i * 16}" fill="#a8b3c3" font-family="${FONT}" font-size="11.5">${esc(line)}</text>`),
+      `<path d="M ${x + 0.75} ${y + 8} a 7.25 7.25 0 0 1 7.25 -7.25 h ${Math.max(0, w - 16)} a 7.25 7.25 0 0 1 7.25 7.25 v ${headerH - 8} h ${-w + 1.5} Z" fill="${esc(headerBg)}"/>`,
+      `<path d="M ${x + 1} ${y + headerH} L ${x + w - 1} ${y + headerH}" stroke="${esc(headerDivider)}" stroke-width="1"/>`,
+      `<text x="${x + 12}" y="${y + 16}" fill="${esc(semanticAccent)}" font-family="${FONT}" font-size="9.5" font-weight="600">${esc(def.name.toUpperCase())}</text>`,
+      `<text x="${x + 12}" y="${y + 34}" fill="${esc(palette.semanticText)}" font-family="${FONT}" font-size="13" font-weight="600">${esc(title || entity.semanticType)}</text>`,
+      ...lines.map((line, i) => `<text x="${x + 12}" y="${y + headerH + 18 + i * 16}" fill="${esc(palette.semanticMuted)}" font-family="${FONT}" font-size="11.5">${esc(line)}</text>`),
       `</g>`,
     ].join('')
   }
 
   if (entity.kind === 'mindmap') {
-    const fill = entity.color ?? '#252a32'
-    const stroke = '#7da5d4'
+    const toneTokens = getToneTokens(entity.tone, theme)
+    const fill = entity.color ? resolveThemeColor(entity.color, toneTokens.surface, theme) : toneTokens.surface
+    const stroke = entity.color ? resolveThemeColor(entity.color, toneTokens.border, theme) : toneTokens.border
+    const textColor = resolveThemeTextColor(undefined, palette.semanticText, theme, fill)
+    const bodyColor = resolveThemeTextColor(undefined, palette.semanticMuted, theme, fill)
     const body = entity.body ? wrapLines(entity.body, Math.max(14, Math.floor((w - 24) / 6.8)), 5) : []
     const textY = body.length ? y + 24 : y + h / 2 + 5
     return [
       `<g>`,
-      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${esc(fill)}" stroke="${stroke}" stroke-width="1.5"/>`,
-      `<text x="${x + w / 2}" y="${textY}" text-anchor="middle" fill="#e4e4e7" font-family="${FONT}" font-size="13" font-weight="600">${esc(title)}</text>`,
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`,
+      `<text x="${x + w / 2}" y="${textY}" text-anchor="middle" fill="${esc(textColor)}" font-family="${FONT}" font-size="13" font-weight="600">${esc(title)}</text>`,
       ...body.map((line, i) =>
-        `<text x="${x + 12}" y="${y + 44 + i * 16}" fill="#c7cdd8" font-family="${FONT}" font-size="11.5">${esc(line)}</text>`),
+        `<text x="${x + 12}" y="${y + 44 + i * 16}" fill="${esc(bodyColor)}" font-family="${FONT}" font-size="11.5">${esc(line)}</text>`),
       `</g>`,
     ].join('')
   }
 
   if (entity.kind === 'icon') {
-    return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="#1e2430" stroke="#414650" stroke-width="1.2"/><text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" fill="#e4e4e7" font-family="${FONT}" font-size="11">${esc(entity.label || entity.icon)}</text></g>`
+    return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${esc(palette.iconFill)}" stroke="${esc(palette.iconStroke)}" stroke-width="1.2"/><text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" fill="${esc(palette.iconText)}" font-family="${FONT}" font-size="11">${esc(entity.label || entity.icon)}</text></g>`
   }
 
   // shape
-  const fill = entity.style.fill ?? '#252a32'
-  const stroke = entity.style.borderColor ?? '#414650'
+  const fill = resolveThemeColor(entity.style.fill, palette.shapeFill, theme)
+  const stroke = resolveThemeColor(entity.style.borderColor, palette.shapeStroke, theme)
   const sw = entity.style.borderWidth ?? 1.5
   const dash = strokeDashArray(entity.style.borderPattern ?? 'solid')
-  const textColor = entity.style.textColor ?? '#e4e4e7'
+  const textColor = resolveThemeTextColor(entity.style.textColor, palette.shapeText, theme, fill)
+  const bodyColor = resolveThemeTextColor(undefined, palette.semanticMuted, theme, fill)
   const fs = entity.style.fontSize ?? 13
   let shapeEl = ''
   if (entity.shape === 'ellipse') {
@@ -429,12 +478,14 @@ function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<s
     ...titleLines.map((line, i) =>
       `<text x="${x + w / 2}" y="${startY + i * lineH}" text-anchor="middle" fill="${esc(textColor)}" font-family="${FONT}" font-size="${fs}" font-weight="600">${esc(line)}</text>`),
     ...bodyLines.map((line, i) =>
-      `<text x="${x + 16}" y="${startY + titleLines.length * lineH + 4 + i * 16}" fill="#c7cdd8" font-family="${FONT}" font-size="11.5">${esc(line)}</text>`),
+      `<text x="${x + 16}" y="${startY + titleLines.length * lineH + 4 + i * 16}" fill="${esc(bodyColor)}" font-family="${FONT}" font-size="11.5">${esc(line)}</text>`),
   ]
   return `<g>${shapeEl}${textEls.join('')}</g>`
 }
 
 export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): RenderBoardResult {
+  const theme: ResolvedTheme = options.theme ?? 'dark'
+  const palette = CANVAS_THEME_PALETTES[theme]
   const scope = options.scope ?? 'board'
   const composition = indexComposition(board)
   const graph = hierarchy(board)
@@ -542,7 +593,7 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
         sourceId: link.source,
         targetId: link.target,
         path,
-        color: link.style.color,
+        color: resolveCanvasInkColor(link.style.color, palette.hierarchyStroke, theme),
         width: link.style.width,
         opacity: link.style.opacity ?? 1,
         dash: strokeDashArray(link.style.pattern),
@@ -575,7 +626,7 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
       sourceId: src.entityId,
       targetId: dst.entityId,
       path: result.path,
-      color: snap.style.color,
+      color: resolveCanvasInkColor(snap.style.color, palette.lineStroke, theme),
       width: snap.style.width,
       opacity: snap.style.opacity ?? 1,
       dash: strokeDashArray(snap.style.pattern),
@@ -636,11 +687,11 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
   for (const edge of selectedEdges) {
     if (edge.startMarker !== 'none') {
       const id = markerId(edge.color, edge.startMarker, true)
-      if (!markers.has(id)) markers.set(id, markerDef(id, edge.color, edge.startMarker))
+      if (!markers.has(id)) markers.set(id, markerDef(id, edge.color, edge.startMarker, palette.markerHollowFill))
     }
     if (edge.endMarker !== 'none') {
       const id = markerId(edge.color, edge.endMarker, false)
-      if (!markers.has(id)) markers.set(id, markerDef(id, edge.color, edge.endMarker))
+      if (!markers.has(id)) markers.set(id, markerDef(id, edge.color, edge.endMarker, palette.markerHollowFill))
     }
   }
 
@@ -667,7 +718,7 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
     if (!box || !supportsCustomPorts(entity) || !entity.ports?.length) return []
     return entity.ports.map(port => {
       const pt = portPositionInBox(box, port.position)
-      return `<circle cx="${pt.x}" cy="${pt.y}" r="4" fill="#243f39" stroke="#b0d8c8" stroke-width="1.2"/>`
+      return `<circle cx="${pt.x}" cy="${pt.y}" r="4" fill="${esc(palette.portFill)}" stroke="${esc(palette.portStroke)}" stroke-width="1.2"/>`
     })
   }) : []
 
@@ -685,19 +736,21 @@ export function renderBoardSvg(board: Board, options: RenderBoardOptions = {}): 
     const lh = 22
     const lx = edge.labelPos.x - lw / 2
     const ly = edge.labelPos.y - lh / 2
-    return `<g><rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="7" fill="#1c2027" stroke="#414650" stroke-width="1"/><text x="${edge.labelPos.x}" y="${edge.labelPos.y + 3.5}" text-anchor="middle" fill="#e4e4e7" font-family="${FONT}" font-size="10.5" font-weight="600">${esc(text)}</text></g>`
+    const labelBg = mixHex(edge.color, palette.edgeLabelBg, 0.12)
+    const labelBorder = mixHex(edge.color, palette.edgeLabelBorder, 0.48)
+    return `<g><rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="7" fill="${esc(labelBg)}" stroke="${esc(labelBorder)}" stroke-width="1"/><text x="${edge.labelPos.x}" y="${edge.labelPos.y + 3.5}" text-anchor="middle" fill="${esc(palette.edgeLabelText)}" font-family="${FONT}" font-size="10.5" font-weight="600">${esc(text)}</text></g>`
   }).join('')
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}">`,
     `<defs>`,
-    background ? `<pattern id="dot-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#232833"/></pattern>` : '',
+    background ? `<pattern id="dot-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.15" cy="1.15" r="1.15" fill="${esc(palette.dotGrid)}"/></pattern>` : '',
     ...[...markers.values()],
     `</defs>`,
-    background ? `<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="#101216"/><rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="url(#dot-grid)"/>` : '',
-    containers.map(e => renderEntitySvg(e, boxes.get(e.id)!, foreignKeyPorts.get(e.id))).join(''),
+    background ? `<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="${esc(palette.background)}"/><rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="url(#dot-grid)"/>` : '',
+    containers.map(e => renderEntitySvg(e, boxes.get(e.id)!, theme, palette, foreignKeyPorts.get(e.id))).join(''),
     edgeSvg,
-    foreground.map(e => renderEntitySvg(e, boxes.get(e.id)!, foreignKeyPorts.get(e.id))).join(''),
+    foreground.map(e => renderEntitySvg(e, boxes.get(e.id)!, theme, palette, foreignKeyPorts.get(e.id))).join(''),
     portDots.join(''),
     labelSvg,
     `</svg>`,

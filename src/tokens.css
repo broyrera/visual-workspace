@@ -1,11 +1,131 @@
 /*
- * Application chrome design tokens.
+ * Application chrome & canvas surface design tokens.
+ * Default theme is light muted paper; dark muted mode activates via [data-theme="dark"].
  * User-authored canvas entities persist their own explicit hex colors independently of UI chrome.
  */
-:root {
-  color-scheme: dark;
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   font-synthesis: none;
+
+  /* Canvas & surfaces */
+  --ui-bg-canvas: #d4dbe6;
+  --ui-grid-dot: #9ca8ba;
+  --ui-surface-header: #eef2f7;
+  --ui-surface-panel: #eef2f7;
+  --ui-surface-elevated: #e3e8f0;
+  --ui-surface-hover: #d6dde8;
+  --ui-surface-input: #e6ebf2;
+  --ui-backdrop: rgba(15, 23, 42, 0.38);
+
+  /* Borders & dividers */
+  --ui-border-subtle: #bcc6d6;
+  --ui-border-strong: #8594ab;
+  --ui-divider: #c5cedc;
+
+  /* Text hierarchy */
+  --ui-text-primary: #111827;
+  --ui-text-secondary: #334054;
+  --ui-text-muted: #536075;
+
+  /* Selection, focus & semantic accents */
+  --ui-accent: #2b5fa3;
+  --ui-accent-surface: #cddff7;
+  --ui-accent-border: #5783bf;
+  --ui-accent-text: #143766;
+  --ui-relation-accent: #5d418f;
+  --ui-success: #246b4e;
+  --ui-success-surface: #cde7da;
+  --ui-success-border: #569c7f;
+  --ui-success-text: #164532;
+  --ui-warning: #8c5a0f;
+  --ui-warning-surface: #f2e1b6;
+  --ui-warning-border: #b88b3d;
+  --ui-warning-text: #573605;
+  --ui-danger: #9e3333;
+  --ui-danger-surface: #f5d6d6;
+  --ui-danger-border: #c47676;
+  --ui-danger-text: #6b1b1b;
+  --ui-info: #195d68;
+
+  /* Mindmap tones */
+  --tone-blue-surface: #c8daf5;
+  --tone-blue-border: #3565a8;
+  --tone-blue-accent: #1f4e8c;
+  --tone-purple-surface: #ddd0f4;
+  --tone-purple-border: #6e50a1;
+  --tone-purple-accent: #523780;
+  --tone-green-surface: #c3e3d3;
+  --tone-green-border: #2b7556;
+  --tone-green-accent: #1b593f;
+  --tone-amber-surface: #f2dc9f;
+  --tone-amber-border: #9e6918;
+  --tone-amber-accent: #7a4f0c;
+
+  /* Canvas UI tokens (zero glow, crisp borders) */
+  --canvas-edge-default: #59677d;
+  --canvas-card-bg: #eef2f7;
+  --canvas-card-border: #7d8ca3;
+  --canvas-card-accent-default: #434f63;
+  --canvas-handle-border: #eef2f7;
+  --canvas-branch-text: #1e293b;
+  --canvas-branch-hover: #434f63;
+  --canvas-note-bg: #e7dff7;
+  --canvas-note-border: #7f65ad;
+  --canvas-note-grip: #432b6e;
+  --canvas-ink: #8c5a0f;
+  --canvas-route-bg: #e2d8f5;
+  --canvas-route-border: #5d418f;
+  --canvas-route-active-bg: #5d418f;
+  --canvas-route-active-border: #3e2766;
+  --canvas-marker-hollow: #d4dbe6;
+  --canvas-category-bg: #dce5f2;
+  --canvas-category-border: #869cc0;
+  --canvas-category-text: #183d6e;
+  --canvas-code-bg: #e0e6ef;
+  --canvas-code-border: #bac5d6;
+  --canvas-code-text: #1a3f6b;
+  --canvas-rich-text: #2a3547;
+  --canvas-port-bg: #cde7da;
+  --canvas-port-border: #246b4e;
+  --canvas-port-surface-border: #6f5994;
+  --canvas-resize-bg: #cddff7;
+  --canvas-resize-border: #143766;
+  --canvas-line-grip-bg: #d1e8ec;
+  --canvas-line-grip-border: #195d68;
+  --canvas-group-active: #246b4e;
+  --canvas-shape-fill: #dfe7f4;
+  --canvas-sticky-fill: #f3dda0;
+  --canvas-sticky-border: #a8741e;
+  --canvas-container-fill: #c1cbd9;
+  --canvas-selection-bg: rgba(43, 95, 163, 0.12);
+  --canvas-selection-border: #2b5fa3;
+
+  /* Minimap */
+  --ui-minimap-container-fill: rgba(83, 96, 117, 0.18);
+  --ui-minimap-container-stroke: #66758c;
+  --ui-minimap-node-fill: #4b586e;
+  --ui-minimap-ink: #5d418f;
+  --ui-minimap-viewport-fill: rgba(43, 95, 163, 0.1);
+  --ui-minimap-viewport-stroke: #2b5fa3;
+
+  /* Radii & flat neutral elevation (chrome panels only; never on canvas objects) */
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 9px;
+  --ui-radius-lg: 12px;
+  --ui-shadow-panel: 0 2px 10px rgba(15, 23, 42, 0.1), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --ui-shadow-popover: 0 8px 22px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
+
+  /* Layout metrics */
+  --ui-header-height: 46px;
+  --ui-footer-height: 26px;
+  --ui-rail-width: 46px;
+  --ui-inspector-width: 280px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 
   /* Canvas & surfaces */
   --ui-bg-canvas: #0f1217;
@@ -15,6 +135,7 @@
   --ui-surface-elevated: #1e2430;
   --ui-surface-hover: #252c3a;
   --ui-surface-input: #101319;
+  --ui-backdrop: rgba(9, 11, 13, 0.72);
 
   /* Borders & dividers */
   --ui-border-subtle: #272d38;
@@ -33,19 +154,81 @@
   --ui-accent-text: #d3e5fa;
   --ui-relation-accent: #b4a0ce;
   --ui-success: #86b5a0;
+  --ui-success-surface: #1b3126;
+  --ui-success-border: #4e8070;
+  --ui-success-text: #8fd2ae;
   --ui-warning: #d0b078;
+  --ui-warning-surface: #1f1b14;
+  --ui-warning-border: #7c6745;
+  --ui-warning-text: #e2c58d;
   --ui-danger: #cd8c8c;
+  --ui-danger-surface: #28191b;
+  --ui-danger-border: #845a5a;
+  --ui-danger-text: #edacac;
+  --ui-info: #8ab8be;
 
-  /* Radii & elevation */
-  --ui-radius-sm: 6px;
-  --ui-radius-md: 9px;
-  --ui-radius-lg: 12px;
+  /* Mindmap tones */
+  --tone-blue-surface: #222a36;
+  --tone-blue-border: #4b668a;
+  --tone-blue-accent: #7da5d4;
+  --tone-purple-surface: #292335;
+  --tone-purple-border: #6d5b8c;
+  --tone-purple-accent: #b4a0ce;
+  --tone-green-surface: #1e2c26;
+  --tone-green-border: #4b7864;
+  --tone-green-accent: #86b5a0;
+  --tone-amber-surface: #2d261a;
+  --tone-amber-border: #7f6740;
+  --tone-amber-accent: #d0b078;
+
+  /* Canvas UI tokens */
+  --canvas-edge-default: #5a6475;
+  --canvas-card-bg: #1c2027;
+  --canvas-card-border: #414650;
+  --canvas-card-accent-default: #a1aab8;
+  --canvas-handle-border: #20232a;
+  --canvas-branch-text: #c8cdd5;
+  --canvas-branch-hover: #9da6b5;
+  --canvas-note-bg: #211e2a;
+  --canvas-note-border: #524861;
+  --canvas-note-grip: #d5c4ec;
+  --canvas-ink: #d0b078;
+  --canvas-route-bg: #332b3d;
+  --canvas-route-border: #d4bee9;
+  --canvas-route-active-bg: #d4bee9;
+  --canvas-route-active-border: #eee3f8;
+  --canvas-marker-hollow: #101216;
+  --canvas-category-bg: #1a1f27;
+  --canvas-category-border: #3c4554;
+  --canvas-category-text: #9ab3cf;
+  --canvas-code-bg: #161920;
+  --canvas-code-border: #303642;
+  --canvas-code-text: #b7d7e8;
+  --canvas-rich-text: #c7cdd8;
+  --canvas-port-bg: #243f39;
+  --canvas-port-border: #b0d8c8;
+  --canvas-port-surface-border: #80708f;
+  --canvas-resize-bg: #293648;
+  --canvas-resize-border: #e4e4e7;
+  --canvas-line-grip-bg: #1c282b;
+  --canvas-line-grip-border: #8ab8be;
+  --canvas-group-active: #7cc4a8;
+  --canvas-shape-fill: #1e2531;
+  --canvas-sticky-fill: #2d281f;
+  --canvas-sticky-border: #594f3a;
+  --canvas-container-fill: #171b23;
+  --canvas-selection-bg: rgba(125, 165, 212, 0.12);
+  --canvas-selection-border: #7da5d4;
+
+  /* Minimap */
+  --ui-minimap-container-fill: rgba(60, 68, 82, 0.25);
+  --ui-minimap-container-stroke: #5b6370;
+  --ui-minimap-node-fill: #8993a3;
+  --ui-minimap-ink: #b4a0ce;
+  --ui-minimap-viewport-fill: rgba(141, 180, 227, 0.12);
+  --ui-minimap-viewport-stroke: #9cb9df;
+
+  /* Elevation */
   --ui-shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.42);
   --ui-shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.55);
-
-  /* Layout metrics */
-  --ui-header-height: 46px;
-  --ui-footer-height: 26px;
-  --ui-rail-width: 46px;
-  --ui-inspector-width: 280px;
 }

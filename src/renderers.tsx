@@ -34,6 +34,15 @@ import { clampResize, pointToSegmentDistance } from './geometry'
 import { ICONS } from './icons'
 import { getEffectivePresentation, getEntityTypography, getShapeInteriorFactors } from './text-layout'
 import {
+  CANVAS_THEME_PALETTES,
+  adaptCanvasColor,
+  getToneTokens,
+  resolveCanvasInkColor,
+  resolveThemeColor,
+  resolveThemeTextColor,
+} from '@visual-workspace/document-engine/render/theme'
+import { useResolvedTheme } from './theme'
+import {
   moveRouteCorner,
   moveRouteSegment,
   normalizeRoute,
@@ -241,16 +250,16 @@ export function MarkerSvgDef({
       <path d="M 2 2 L 10.5 6 L 2 10" fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     )}
     {marker === 'triangle' && (
-      <path d="M 1.5 1.5 L 10.5 6 L 1.5 10.5 Z" fill="#101216" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M 1.5 1.5 L 10.5 6 L 1.5 10.5 Z" fill="var(--canvas-marker-hollow)" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" strokeLinejoin="round" />
     )}
     {marker === 'diamond' && (
-      <path d="M 1 6 L 6 2 L 11 6 L 6 10 Z" fill="#101216" stroke={color} strokeOpacity={opacity} strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M 1 6 L 6 2 L 11 6 L 6 10 Z" fill="var(--canvas-marker-hollow)" stroke={color} strokeOpacity={opacity} strokeWidth="1.5" strokeLinejoin="round" />
     )}
     {marker === 'filled-diamond' && (
       <path d="M 1 6 L 6 2 L 11 6 L 6 10 Z" fill={color} fillOpacity={opacity} />
     )}
     {marker === 'circle' && (
-      <circle cx="6" cy="6" r="3.4" fill="#101216" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" />
+      <circle cx="6" cy="6" r="3.4" fill="var(--canvas-marker-hollow)" stroke={color} strokeOpacity={opacity} strokeWidth="1.6" />
     )}
     {marker === 'filled-circle' && (
       <circle cx="6" cy="6" r="3.8" fill={color} fillOpacity={opacity} />
@@ -260,7 +269,7 @@ export function MarkerSvgDef({
     )}
     {erd && <g fill="none" stroke={color} strokeOpacity={opacity} strokeWidth="1.3">
       {marker.includes('zero')
-        ? <circle cx="3" cy="6" r="2.2" fill="#101216" />
+        ? <circle cx="3" cy="6" r="2.2" fill="var(--canvas-marker-hollow)" />
         : <path d="M 4 2 V 10" />}
       {marker.endsWith('many')
         ? <path d="M 6 6 L 12 2 M 6 6 L 12 10 M 6 6 H 12" />
@@ -467,6 +476,7 @@ function ParentGrip({ title, connect }: { title: string; connect: (id?: string) 
 }
 
 export function CardNode({ data, selected }: NodeProps<Card>) {
+  const theme = useResolvedTheme()
   const [near, setNear] = useState(false)
   const [keyboard, setKeyboard] = useState(false)
   const zoom = useDetailZoom()
@@ -478,11 +488,21 @@ export function CardNode({ data, selected }: NodeProps<Card>) {
     ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
     : ''
   const isRichCard = Boolean(entity?.body || entity?.category || entity?.sizing || entity?.size || data.title.includes('\n'))
+  const toneKey = (data.tone === 'blue' || data.tone === 'purple' || data.tone === 'green' || data.tone === 'amber') ? data.tone : undefined
+  const toneTokens = !data.color && toneKey ? getToneTokens(toneKey, theme) : undefined
+  const cardAccent = data.color
+    ? adaptCanvasColor(data.color, theme)
+    : toneTokens?.accent
+  const cardSurfaceStyle = toneTokens
+    ? { '--card-surface': toneTokens.surface, '--card-border': toneTokens.border } as CSSProperties
+    : undefined
 
   return <div onPointerEnter={() => setNear(true)} onPointerLeave={() => setNear(false)}
     onFocus={() => setKeyboard(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setKeyboard(false) }}
+    data-tone={toneKey}
     style={{
-      ...(data.color ? { '--accent': data.color } as CSSProperties : {}),
+      ...cardSurfaceStyle,
+      ...(cardAccent ? { '--accent': cardAccent } as CSSProperties : {}),
       padding: isRichCard ? `8px ${typo.padding}px` : undefined,
       textAlign: entity?.textStyle?.textAlign ?? 'left',
       fontFamily: fontFamilyCss(typo.fontFamily),
@@ -516,12 +536,16 @@ export function CardNode({ data, selected }: NodeProps<Card>) {
 }
 
 export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
   const { width, height } = size
   const strokeW = style.borderWidth
   const focusedOnly = focused && !selected
-  const activeStroke = focusedOnly ? '#7da5d4' : style.borderColor
+  const fill = resolveThemeColor(style.fill, palette.shapeFill, theme)
+  const borderColor = resolveThemeColor(style.borderColor, palette.shapeStroke, theme)
+  const activeStroke = focusedOnly ? palette.accent : borderColor
   const activeStrokeW = focusedOnly ? strokeW + 0.75 : strokeW
   const pad = Math.max(1, activeStrokeW / 2)
   const innerW = Math.max(2, width - pad * 2)
@@ -542,7 +566,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           width={innerW}
           height={innerH}
           rx={entity.shape === 'rounded-rectangle' ? radius : Math.min(4, radius)}
-          fill={style.fill}
+          fill={fill}
           stroke={activeStroke}
           strokeWidth={activeStrokeW}
           strokeDasharray={dash}
@@ -554,7 +578,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           cy={height / 2}
           rx={innerW / 2}
           ry={innerH / 2}
-          fill={style.fill}
+          fill={fill}
           stroke={activeStroke}
           strokeWidth={activeStrokeW}
           strokeDasharray={dash}
@@ -565,7 +589,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           cx={width / 2}
           cy={height / 2}
           r={Math.min(innerW, innerH) / 2}
-          fill={style.fill}
+          fill={fill}
           stroke={activeStroke}
           strokeWidth={activeStrokeW}
           strokeDasharray={dash}
@@ -574,7 +598,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
       {entity.shape === 'diamond' && (
         <polygon
           points={`${width / 2},${pad} ${width - pad},${height / 2} ${width / 2},${height - pad} ${pad},${height / 2}`}
-          fill={style.fill}
+          fill={fill}
           stroke={activeStroke}
           strokeWidth={activeStrokeW}
           strokeDasharray={dash}
@@ -584,7 +608,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
       {entity.shape === 'cylinder' && <>
         <path
           d={`M ${pad} ${pad + capRy} L ${pad} ${height - pad - capRy} A ${innerW / 2} ${capRy} 0 0 0 ${width - pad} ${height - pad - capRy} L ${width - pad} ${pad + capRy} Z`}
-          fill={style.fill}
+          fill={fill}
           stroke={activeStroke}
           strokeWidth={activeStrokeW}
           strokeDasharray={dash}
@@ -594,7 +618,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
           cy={pad + capRy}
           rx={innerW / 2}
           ry={capRy}
-          fill={style.fill}
+          fill={fill}
           stroke={activeStroke}
           strokeWidth={activeStrokeW}
           strokeDasharray={dash}
@@ -602,7 +626,7 @@ export function ShapeNode({ data, selected }: NodeProps<ShapeNodeData>) {
       </>}
     </svg>
     {(entity.text || entity.body || entity.category || (getEffectivePresentation(entity) === 'expanded' && entity.notes)) && (
-      <ShapeTextContent entity={entity} width={width} height={height} capRy={capRy} selected={Boolean(selected)} focused={focused} />
+      <ShapeTextContent entity={entity} width={width} height={height} capRy={capRy} selected={Boolean(selected)} focused={focused} resolvedFill={fill} />
     )}
     {selected && resize && (
       <ResizeGrips kind="shape" position={entity.position} size={size} aspectLocked={entity.shape === 'circle'} resize={resize} />
@@ -617,6 +641,7 @@ function ShapeTextContent({
   capRy,
   selected,
   focused,
+  resolvedFill,
 }: {
   entity: ShapeEntity
   width: number
@@ -624,9 +649,13 @@ function ShapeTextContent({
   capRy: number
   selected: boolean
   focused: boolean
+  resolvedFill: string
 }) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const zoom = useDetailZoom()
   const { style } = entity
+  const textColor = resolveThemeTextColor(style.textColor, palette.shapeText, theme, resolvedFill)
   const presentation = getEffectivePresentation(entity)
   const showBody = shouldShowBody(zoom, Math.max(11, style.fontSize - 1), presentation, selected, focused)
   const bodySource = presentation !== 'compact'
@@ -640,7 +669,7 @@ function ShapeTextContent({
     <div
       className="entity-text shape-text"
       style={{
-        color: style.textColor,
+        color: textColor,
         fontSize: style.fontSize,
         fontFamily: fontFamilyCss(style.fontFamily),
         fontWeight: style.fontWeight,
@@ -664,15 +693,18 @@ function ShapeTextContent({
 }
 
 export function TextNode({ data, selected }: NodeProps<TextNodeData>) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
   const isMarkdown = entity.contentFormat === 'markdown'
+  const textColor = resolveCanvasInkColor(style.textColor, palette.text, theme)
   return <div
     className={`entity-box text-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
     style={{
       width: size.width,
       height: size.height,
-      color: style.textColor,
+      color: textColor,
       fontSize: style.fontSize,
       fontFamily: fontFamilyCss(style.fontFamily),
       fontWeight: style.fontWeight,
@@ -689,6 +721,8 @@ export function TextNode({ data, selected }: NodeProps<TextNodeData>) {
 }
 
 export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const { entity, size, dim, focused, resize } = data
   const { style } = entity
   const zoom = useDetailZoom()
@@ -698,14 +732,16 @@ export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
     ? [entity.body, presentation === 'expanded' ? entity.notes : undefined].filter(s => s && s.trim()).join('\n\n')
     : ''
   const isMarkdown = entity.contentFormat === 'markdown'
+  const bg = resolveThemeColor(style.backgroundColor, palette.stickyFill, theme)
+  const textColor = resolveThemeTextColor(style.textColor, palette.stickyText, theme, bg)
 
   return <div
     className={`entity-box sticky-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
     style={{
       width: size.width,
       height: size.height,
-      backgroundColor: style.backgroundColor,
-      color: style.textColor,
+      backgroundColor: bg,
+      color: textColor,
       fontSize: style.fontSize,
       fontFamily: fontFamilyCss(style.fontFamily),
       fontWeight: style.fontWeight,
@@ -726,15 +762,18 @@ export function StickyNode({ data, selected }: NodeProps<StickyNodeData>) {
 }
 
 export function IconNode({ data, selected }: NodeProps<IconNodeData>) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const { entity, size, dim, focused, resize } = data
   const Icon = ICONS[entity.icon]
   const glyphSize = Math.max(18, Math.round(Math.min(size.width, size.height) * 0.64))
+  const iconColor = resolveCanvasInkColor(entity.color, palette.iconColor, theme)
   return <div
     className={`entity-box icon-entity ${selected || focused ? 'active' : ''} ${dim ? 'dim' : ''}`}
     style={{ width: size.width, height: size.height }}
   >
-    <div className="icon-glyph" style={{ color: entity.color }}>
-      <Icon size={glyphSize} color={entity.color} strokeWidth={1.75} />
+    <div className="icon-glyph" style={{ color: iconColor }}>
+      <Icon size={glyphSize} color={iconColor} strokeWidth={1.75} />
     </div>
     {entity.label && <span className="icon-caption">{entity.label}</span>}
     {selected && resize && (
@@ -744,10 +783,15 @@ export function IconNode({ data, selected }: NodeProps<IconNodeData>) {
 }
 
 export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const { entity, size, dim, focused, dropTarget, activeGroup, resize } = data
   const { style } = entity
   const dash = strokeDashArray(style.borderPattern)
   const focusedOnly = focused && !selected
+  const fill = style.fill === '#00000000' ? style.fill : resolveThemeColor(style.fill, palette.containerFill, theme)
+  const borderColor = resolveThemeColor(style.borderColor, palette.containerStroke, theme)
+  const titleColor = resolveThemeTextColor(style.titleColor, palette.containerTitle, theme, fill === '#00000000' ? palette.background : fill)
   return <div
     className={`entity-box container-entity ${selected ? 'active' : ''} ${focusedOnly ? 'is-focused' : ''} ${dropTarget ? 'drop-target' : ''} ${activeGroup ? 'active-group' : ''} ${dim ? 'dim' : ''}`}
     style={{ width: size.width, height: size.height }}
@@ -759,14 +803,14 @@ export function ContainerNode({ data, selected }: NodeProps<ContainerNodeData>) 
         width={Math.max(4, size.width - style.borderWidth)}
         height={Math.max(4, size.height - style.borderWidth)}
         rx={style.cornerRadius}
-        fill={style.fill}
+        fill={fill}
         fillOpacity={dropTarget ? 0.8 : 0.62}
-        stroke={dropTarget || activeGroup ? '#7cc4a8' : focusedOnly ? '#7da5d4' : style.borderColor}
+        stroke={dropTarget || activeGroup ? 'var(--canvas-group-active)' : focusedOnly ? palette.accent : borderColor}
         strokeWidth={dropTarget || focusedOnly || activeGroup ? style.borderWidth + 0.75 : style.borderWidth}
         strokeDasharray={dash}
       />
     </svg>
-    <div className="container-header" style={{ color: style.titleColor }}>
+    <div className="container-header" style={{ color: titleColor }}>
       {entity.category && <span className="node-category">{entity.category}</span>}
       <div className="container-title">{entity.title}</div>
       {entity.body && (entity.presentation ?? 'standard') !== 'compact' && (
@@ -788,12 +832,17 @@ export const HierarchyLine = memo(function HierarchyLine({
   showLabel: boolean
   hovered?: boolean
 }) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const data = edge.data!
   const { x, y } = data.label
   const hasTitle = data.title.trim().length > 0
   const visible = (showLabel && hasTitle) || hovered
+  const rawStroke = typeof edge.style?.stroke === 'string' ? edge.style.stroke : undefined
+  const stroke = data.focused ? palette.accent : resolveCanvasInkColor(rawStroke, palette.hierarchyStroke, theme)
+  const resolvedStyle = edge.style ? { ...edge.style, stroke } : { stroke }
   return <>
-    <BaseEdge id={edge.id} path={data.path} style={edge.style} />
+    <BaseEdge id={edge.id} path={data.path} style={resolvedStyle} />
     {visible && <EdgeLabelRenderer>
       <button className={`hierarchy-label nodrag nopan ${hasTitle ? '' : 'is-placeholder'}`} data-relation={edge.id}
         aria-label={`Edit child link label: ${data.title || 'Add label'}`}
@@ -914,6 +963,8 @@ function placeClearPlaceholderLabel(
 export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart, markerEnd, showLabel, hovered = false }: {
   id: string; data: ConnectorEdgeData | undefined; markerStart?: string; markerEnd?: string; showLabel: boolean; hovered?: boolean
 }) {
+  const theme = useResolvedTheme()
+  const palette = CANVAS_THEME_PALETTES[theme]
   const flow = useReactFlow()
   const handles = useContext(RouteHandleContext)
   const zoom = useStore(state => data?.editable && (data.focused || data.selected) ? state.transform[2] : 1)
@@ -1207,6 +1258,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
   })
   const dash = strokeDashArray(connector.style.pattern)
   const opacity = (dim ? 0.27 : 1) * (connector.style.opacity ?? 1)
+  const edgeColor = resolveCanvasInkColor(connector.style.color, palette.lineStroke, theme)
   const isLine = connector.representation === 'line'
   const showEndpointGrips = showPathGrips && !!data.dragEndpoint && connector.kind !== 'hierarchy'
   return <>
@@ -1233,7 +1285,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       }}
     />
     <BaseEdge id={id} path={route.path} interactionWidth={0} markerStart={markerStart} markerEnd={markerEnd} style={{
-      stroke: connector.style.color,
+      stroke: edgeColor,
       strokeWidth: connector.style.width + (activeHighlight ? 1 : 0),
       strokeDasharray: dash,
       strokeLinecap: 'round',
@@ -1258,7 +1310,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
               if (!suppressLabelClick.current) data.select(event.shiftKey)
               suppressLabelClick.current = false
             }}
-              style={{ '--accent': connector.style.color } as CSSProperties}
+              style={{ '--accent': edgeColor } as CSSProperties}
               title={data.proxy ? 'Relationship to a hidden node' : 'Drag to move label along the line'}
               {...handlers('label', original.label)}>
               {connector.title || (isLine ? 'Line' : 'Add label')}{data.proxy ? ' · proxy' : ''}
@@ -1361,8 +1413,9 @@ export function renderNotes(source: string) {
 
 function SemanticNode({ data, selected }: NodeProps<SemanticNodeData>) {
   const overview = useDetailZoom() < 0.45
+  const focusedOnly = Boolean(data.focused && !selected)
   return (
-    <div className={`semantic-node ${selected || data.focused ? 'is-selected' : ''} ${data.dim ? 'is-dim' : ''}`}>
+    <div className={`semantic-node ${selected ? 'is-selected' : ''} ${focusedOnly ? 'is-focused' : ''} ${data.dim ? 'is-dim' : ''}`}>
       <SemanticCard entity={data.entity} overview={overview && !selected && !data.focused} edit={data.edit} progress={data.progress} foreignKeyPorts={data.foreignKeyPorts} />
       {selected && data.resize && <ResizeGrips kind="semantic" position={data.position} size={data.size} resize={data.resize} />}
     </div>

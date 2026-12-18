@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import { ViewportPortal, useViewport } from '@xyflow/react'
 import type { createCollaboration, Peer } from './collaboration'
+import { adaptCanvasColor } from '@visual-workspace/document-engine/render/theme'
+import { useResolvedTheme } from '../theme'
 
 type Collaboration = ReturnType<typeof createCollaboration>
 
@@ -31,6 +33,7 @@ export function RemoteCursors({
   collaboration: Collaboration
   resolveTarget?: (id: string) => { x: number; y: number; width: number; height: number } | undefined
 }) {
+  const theme = useResolvedTheme()
   const { peers, agentActivity } = useSyncExternalStore(collaboration.subscribe, collaboration.getSnapshot)
   const { zoom } = useViewport()
   const agentBoxes = agentActivity && resolveTarget
@@ -52,11 +55,11 @@ export function RemoteCursors({
         aria-label={`AI agent ${agentActivity.agentName}`}
         style={{
           transform: `translate(${agentFocus.x + agentFocus.width * 0.72}px, ${agentFocus.y + agentFocus.height * 0.35}px) scale(${1 / zoom})`,
-          color: '#8ab8be',
+          color: adaptCanvasColor('#8ab8be', theme),
         }}
       >
         <svg viewBox="0 0 12 16" width="12" height="16" aria-hidden="true">
-          <path d="M1 1L11 9L6.5 9.5L4 14Z" fill="currentColor" stroke="#141820" />
+          <path d="M1 1L11 9L6.5 9.5L4 14Z" fill="currentColor" stroke="var(--ui-surface-panel)" />
         </svg>
         <span>AI · {agentActivity.agentName}</span>
       </div>
@@ -64,9 +67,9 @@ export function RemoteCursors({
     {peers.filter(peer => peer.cursor).map(peer => {
       const cursor = peer.cursor!
       return <div key={peer.connectionId} className="remote-cursor" aria-label={`${peer.displayName}'s cursor`}
-        style={{ transform: `translate(${cursor.x}px, ${cursor.y}px) scale(${1 / zoom})`, color: color(peer) }}>
+        style={{ transform: `translate(${cursor.x}px, ${cursor.y}px) scale(${1 / zoom})`, color: adaptCanvasColor(color(peer), theme) }}>
         <svg viewBox="0 0 12 16" width="12" height="16" aria-hidden="true">
-          <path d="M1 1L11 9L6.5 9.5L4 14Z" fill="currentColor" stroke="#141820" />
+          <path d="M1 1L11 9L6.5 9.5L4 14Z" fill="currentColor" stroke="var(--ui-surface-panel)" />
         </svg>
         <span>{peer.displayName}</span>
       </div>

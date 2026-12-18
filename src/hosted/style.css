@@ -108,7 +108,7 @@
 }
 .agent-highlight {
   position: absolute;
-  border: 1.5px solid #8ab8be;
+  border: 1.5px solid var(--ui-info);
   border-radius: 8px;
   pointer-events: none;
   z-index: 2790;

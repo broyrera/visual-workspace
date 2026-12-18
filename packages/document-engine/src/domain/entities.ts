@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CANVAS_THEME_PALETTES, type ResolvedTheme } from '../render/theme.ts'
 import { semanticDataSchema, semanticDefinition, semanticTitle, semanticTypeSchema, validateSemanticPayload, type SemanticData, type SemanticType } from '../semantic/registry.ts'
 
 export const pointSchema = z.object({ x: z.number(), y: z.number() }).strict()
@@ -944,8 +945,10 @@ export function createDefaultEntity(
     title?: string
     tone?: Tone
     color?: string
+    theme?: ResolvedTheme
   },
 ): VisualEntity {
+  const palette = CANVAS_THEME_PALETTES[options?.theme ?? 'dark']
   switch (kind) {
     case 'semantic': return createSemanticEntity('task', id, position)
     case 'mindmap':
@@ -975,6 +978,9 @@ export function createDefaultEntity(
         text: options?.title ?? (shape === 'diamond' ? 'Decision?' : shape === 'cylinder' ? 'Store' : 'Shape'),
         style: {
           ...DEFAULT_SHAPE_STYLE,
+          fill: palette.shapeFill,
+          borderColor: palette.shapeStroke,
+          textColor: palette.shapeText,
           ...(shape === 'rounded-rectangle' ? { cornerRadius: 18 } : shape === 'rectangle' ? { cornerRadius: 4 } : {}),
         },
       }
@@ -986,7 +992,7 @@ export function createDefaultEntity(
         position,
         size: DEFAULT_ENTITY_SIZES.text,
         content: options?.title ?? 'Text note',
-        style: { ...DEFAULT_TEXT_STYLE },
+        style: { ...DEFAULT_TEXT_STYLE, textColor: palette.text },
       }
     case 'sticky':
       return {
@@ -995,7 +1001,7 @@ export function createDefaultEntity(
         position,
         size: DEFAULT_ENTITY_SIZES.sticky,
         content: options?.title ?? 'Sticky note',
-        style: { ...DEFAULT_STICKY_STYLE },
+        style: { ...DEFAULT_STICKY_STYLE, backgroundColor: palette.stickyFill, textColor: palette.stickyText },
       }
     case 'line':
       return {
@@ -1004,7 +1010,7 @@ export function createDefaultEntity(
         start: { kind: 'free', point: position },
         end: { kind: 'free', point: options?.end ?? { x: position.x + 180, y: position.y } },
         ...(options?.title ? { label: options.title } : {}),
-        style: { ...DEFAULT_LINE_STYLE },
+        style: { ...DEFAULT_LINE_STYLE, color: palette.lineStroke },
       }
     case 'icon':
       return {
@@ -1013,7 +1019,7 @@ export function createDefaultEntity(
         position,
         size: DEFAULT_ENTITY_SIZES.icon,
         icon: options?.icon ?? 'box',
-        color: options?.color ?? '#7da5d4',
+        color: options?.color ?? palette.iconColor,
         label: options?.title ?? 'Component',
       }
     case 'container':
@@ -1024,7 +1030,12 @@ export function createDefaultEntity(
         size: DEFAULT_ENTITY_SIZES.container,
         title: options?.title ?? 'Section',
         padding: DEFAULT_CONTAINER_PADDING,
-        style: { ...DEFAULT_CONTAINER_STYLE },
+        style: {
+          ...DEFAULT_CONTAINER_STYLE,
+          fill: palette.containerFill,
+          borderColor: palette.containerStroke,
+          titleColor: palette.containerTitle,
+        },
       }
     case 'group':
       return {

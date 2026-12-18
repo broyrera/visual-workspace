@@ -99,6 +99,8 @@ import { Drawing } from './drawing'
 import { LIBRARY_DRAG_MIME, Toolbar, type LibraryDragPayload } from './toolbar'
 import { useCanvasBridge } from './integration/bridge-context'
 import { IntegrationStatus } from './integration/integration-status'
+import { CANVAS_THEME_PALETTES } from '@visual-workspace/document-engine/render/theme'
+import { ThemeContext, ThemeSwitch, useResolvedTheme, useTheme } from './theme'
 
 type Initial = Awaited<ReturnType<typeof openBoard>>
 type MenuTarget = { point: Point; node?: string; edge?: string; waypoint?: number; bend?: number }
@@ -159,6 +161,7 @@ function PrimitiveCreator({
   commitConnector: (start: ConnectorEndpoint, end: ConnectorEndpoint) => void
   cancel: () => void
 }) {
+  const theme = useResolvedTheme()
   const flow = useReactFlow()
   const [draft, setDraft] = useState<{ start: Point; end: Point; snap: AttachmentCandidate | null } | null>(null)
   const [hoverSnap, setHoverSnap] = useState<AttachmentCandidate | null>(null)
@@ -259,7 +262,7 @@ function PrimitiveCreator({
       return
     }
 
-    const base = createDefaultEntity(kind, id, current.start, { shape: shapeKind }) as Exclude<
+    const base = createDefaultEntity(kind, id, current.start, { shape: shapeKind, theme }) as Exclude<
       VisualEntity,
       { kind: 'line' } | { kind: 'freehand' }
     >
@@ -289,8 +292,13 @@ function PrimitiveCreator({
   const rawPreviewH = draft ? Math.max(4, Math.abs(draft.end.y - draft.start.y)) : 0
   const previewW = lockSquarePreview ? Math.max(rawPreviewW, rawPreviewH) : rawPreviewW
   const previewH = lockSquarePreview ? Math.max(rawPreviewW, rawPreviewH) : rawPreviewH
-  const previewStroke = kind === 'sticky' ? '#d0b078' : kind === 'line' ? '#8ab8be' : '#7da5d4'
-  const previewFill = kind === 'sticky' ? '#2d281f66' : kind === 'container' ? '#171b234d' : '#7da5d41a'
+  const palette = CANVAS_THEME_PALETTES[theme]
+  const previewStroke = kind === 'sticky' ? palette.stickyStroke : kind === 'line' ? palette.lineStroke : palette.accent
+  const previewFill = kind === 'sticky'
+    ? (theme === 'light' ? 'rgba(250, 243, 220, 0.7)' : '#2d281f66')
+    : kind === 'container'
+      ? (theme === 'light' ? 'rgba(238, 241, 246, 0.6)' : '#171b234d')
+      : (theme === 'light' ? 'rgba(61, 109, 168, 0.1)' : '#7da5d41a')
   const showDimensions = draft && Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) >= 12
 
   const renderShapePreview = () => {
@@ -445,14 +453,15 @@ function PrimitiveCreator({
 type HostedView = { doc: HostedDocument; accountId: string; drafts: Draft[]; offline?: boolean }
 
 export function Workspace(props: { storageMode?: 'local' } | { storageMode: 'hosted'; hosted: HostedView }) {
+  const { resolved } = useTheme()
   const mode: StorageMode = props.storageMode ?? 'local'
   if (mode === 'hosted' && props.storageMode === 'hosted') {
     const { hosted } = props
     const initial: Initial = { board: hosted.doc.board, metadata: hosted.doc.metadata,
       viewport: initialViewport, revision: 0, restored: true, error: false }
-    return <ReactFlowProvider><BoardView initial={initial} hosted={hosted} /></ReactFlowProvider>
+    return <ThemeContext.Provider value={resolved}><ReactFlowProvider><BoardView initial={initial} hosted={hosted} /></ReactFlowProvider></ThemeContext.Provider>
   }
-  return <LocalWorkspace />
+  return <ThemeContext.Provider value={resolved}><LocalWorkspace /></ThemeContext.Provider>
 }
 
 function LocalWorkspace() {
@@ -473,6 +482,7 @@ function LocalWorkspace() {
 }
 
 function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView }) {
+  const resolvedTheme = useResolvedTheme()
   const [canvasModel] = useState(createCanvasProjection)
   const [notice, setNotice] = useState('')
   const [showDrafts, setShowDrafts] = useState(false)
@@ -1063,7 +1073,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     const createKind = payload.tool as Exclude<CreateKind, 'line'>
     const id = crypto.randomUUID()
     const defaultSize = DEFAULT_ENTITY_SIZES[createKind]
-    const base = createDefaultEntity(createKind, id, at, { shape: payload.shape ?? shapeKind }) as Exclude<
+    const base = createDefaultEntity(createKind, id, at, { shape: payload.shape ?? shapeKind, theme: resolvedTheme }) as Exclude<
       VisualEntity,
       { kind: 'line' } | { kind: 'freehand' }
     >
@@ -1970,6 +1980,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           <Layers size={13} /> Layers
         </button>
         <button type="button" className="topbar-btn" onClick={() => setDialog({ kind: 'exchange', tab: 'export' })}>{hosted ? 'Export' : 'Import / Export'}</button>
+        <ThemeSwitch compact />
         <button className="icon" aria-label="Help" onClick={() => setHelp(!help)}><CircleHelp size={18} /></button>
       </div>
     </header>
@@ -2083,7 +2094,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           const previous = editor.getState().viewport
           if (next.x !== previous.x || next.y !== previous.y || next.zoom !== previous.zoom) set({ viewport: next })
         }}
-        colorMode="dark" nodesConnectable={false} deleteKeyCode={null} selectionKeyCode={null} panActivationKeyCode={null}
+        colorMode={resolvedTheme} nodesConnectable={false} deleteKeyCode={null} selectionKeyCode={null} panActivationKeyCode={null}
         panOnScroll
         nodesDraggable={!portEditor && !hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]} snapToGrid={gridSnap} snapGrid={[22, 22]}
         onNodeDragStart={() => {

@@ -16,6 +16,7 @@ import {
 import { CanvasDetailZoom, nodeTypes } from './renderers'
 import { contains, detailAt, padBox, worldView, type Detail } from './viewport'
 import { SceneIndex } from './viewport-scene'
+import { ThemeContext, getResolvedTheme } from './theme'
 
 const MAX_SCENE_ITEMS = 500
 const DEFAULT_MAX_DIMENSION = 1600
@@ -110,21 +111,24 @@ export async function renderCanvas(request: CanvasRenderRequest, state: CanvasRe
   const abort = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   let frame: number | undefined
+  const theme = getResolvedTheme()
   try {
     flushSync(() => root.render(
-      <section className="canvas" data-detail={scene.detail} style={{ width: '100%', height: '100%' }}>
-        <ReactFlowProvider initialWidth={scene.width} initialHeight={scene.height}>
-          <CanvasDetailZoom.Provider value={scene.detailZoom}>
-            <ReactFlow id="canvas-render" nodes={scene.nodes} nodeTypes={nodeTypes} defaultViewport={scene.viewport} viewport={scene.viewport} minZoom={scene.viewport.zoom}
-              maxZoom={scene.viewport.zoom} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-              colorMode="dark" proOptions={{ hideAttribution: true }} style={{ background: background ? undefined : 'transparent' }}>
-              <EdgeLayer edges={scene.edges} select={noop} detail={scene.detail} sparse={scene.nodes.length < 40} />
-              <ViewportPortal>{scene.ports.map(({ entity, box }) => <PortDots key={entity.id} entity={entity} box={box} />)}</ViewportPortal>
-              {background && <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="var(--ui-grid-dot)" />}
-            </ReactFlow>
-          </CanvasDetailZoom.Provider>
-        </ReactFlowProvider>
-      </section>,
+      <ThemeContext.Provider value={theme}>
+        <section className="canvas" data-detail={scene.detail} style={{ width: '100%', height: '100%' }}>
+          <ReactFlowProvider initialWidth={scene.width} initialHeight={scene.height}>
+            <CanvasDetailZoom.Provider value={scene.detailZoom}>
+              <ReactFlow id="canvas-render" nodes={scene.nodes} nodeTypes={nodeTypes} defaultViewport={scene.viewport} viewport={scene.viewport} minZoom={scene.viewport.zoom}
+                maxZoom={scene.viewport.zoom} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+                colorMode={theme} proOptions={{ hideAttribution: true }} style={{ background: background ? undefined : 'transparent' }}>
+                <EdgeLayer edges={scene.edges} select={noop} detail={scene.detail} sparse={scene.nodes.length < 40} />
+                <ViewportPortal>{scene.ports.map(({ entity, box }) => <PortDots key={entity.id} entity={entity} box={box} />)}</ViewportPortal>
+                {background && <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="var(--ui-grid-dot)" />}
+              </ReactFlow>
+            </CanvasDetailZoom.Provider>
+          </ReactFlowProvider>
+        </section>
+      </ThemeContext.Provider>,
     ))
 
     const timedOut = new Promise<never>((_, reject) => {

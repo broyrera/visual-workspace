@@ -19,16 +19,51 @@ import {
 import { browserElkLayoutProvider } from './layout'
 import { preparePatchTransaction } from './patch'
 import { commitTransaction } from './transactions'
+import { renderBoardSvg, RenderScopeError } from '@visual-workspace/document-engine/render/svg-render'
+import { useResolvedTheme, type ResolvedTheme } from './theme'
 
 export type ExchangeTab = 'export' | 'import' | 'patch' | 'context'
 
-function downloadJson(filename: string, payload: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' }))
+function downloadBlob(filename: string, blob: Blob) {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = filename
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function downloadJson(filename: string, payload: unknown) {
+  downloadBlob(filename, new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' }))
+}
+
+async function svgToPngBlob(svg: string, width: number, height: number): Promise<Blob> {
+  const scale = width * 2 <= 4096 && height * 2 <= 4096 ? 2 : 1
+  const outW = Math.max(1, Math.round(width * scale))
+  const outH = Math.max(1, Math.round(height * scale))
+  const svgUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => resolve(image)
+      image.onerror = () => reject(new Error('Could not render SVG into an image.'))
+      image.src = svgUrl
+    })
+    const canvas = document.createElement('canvas')
+    canvas.width = outW
+    canvas.height = outH
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas 2D context is unavailable.')
+    ctx.drawImage(img, 0, 0, outW, outH)
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob)
+        else reject(new Error('Could not encode PNG image.'))
+      }, 'image/png')
+    })
+  } finally {
+    URL.revokeObjectURL(svgUrl)
+  }
 }
 
 function slug(title: string) {
@@ -106,9 +141,13 @@ export function ExchangeDialog({
   onApplied: (message: string, viewport?: Viewport) => void
   close: () => void
 }) {
+  const resolvedTheme = useResolvedTheme()
   const [tab, setTab] = useState<ExchangeTab>(initialTab)
   const [fingerprint, setFingerprint] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
+  const [exportError, setExportError] = useState('')
+  const [exportTheme, setExportTheme] = useState<ResolvedTheme>(resolvedTheme)
+  const [exportBackground, setExportBackground] = useState(true)
 
   // Import state
   const [mode, setMode] = useState<'append' | 'replace'>('append')
@@ -287,7 +326,39 @@ export function ExchangeDialog({
   function handleExportCompact() {
     const payload = exportCompactExchange(snapshot.board, snapshot.metadata)
     downloadJson(`${slug(snapshot.metadata.title)}.exchange.json`, payload)
+    setExportError('')
     setStatusMessage('Compact AI exchange JSON downloaded.')
+  }
+
+  function handleExportSvg() {
+    setExportError('')
+    try {
+      const rendered = renderBoardSvg(snapshot.board, {
+        scope: 'board',
+        theme: exportTheme,
+        background: exportBackground,
+      })
+      downloadBlob(`${slug(snapshot.metadata.title)}.svg`, new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' }))
+      setStatusMessage(`SVG downloaded (${exportTheme} theme).`)
+    } catch (error) {
+      setExportError(error instanceof RenderScopeError ? error.message : 'Failed to export SVG.')
+    }
+  }
+
+  async function handleExportPng() {
+    setExportError('')
+    try {
+      const rendered = renderBoardSvg(snapshot.board, {
+        scope: 'board',
+        theme: exportTheme,
+        background: exportBackground,
+      })
+      const blob = await svgToPngBlob(rendered.svg, rendered.metadata.width, rendered.metadata.height)
+      downloadBlob(`${slug(snapshot.metadata.title)}.png`, blob)
+      setStatusMessage(`PNG downloaded (${exportTheme} theme).`)
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Failed to export PNG.')
+    }
   }
 
   async function handleCopyContext() {
@@ -333,6 +404,20 @@ export function ExchangeDialog({
         <div><dt>Fingerprint</dt><dd className="mono" title={fingerprint}>{fingerprint ? `${fingerprint.slice(0, 16)}…` : 'Computing…'}</dd></div>
         <div><dt>Content</dt><dd>{board.entities.filter(e => e.kind !== 'freehand').length} items · {board.connections.length} links · {board.entities.filter(e => e.kind === 'freehand').length} strokes</dd></div>
       </dl>
+      <div className="fields">
+        <label>Image export theme
+          <select aria-label="Image export theme" value={exportTheme} onChange={event => setExportTheme(event.target.value as ResolvedTheme)}>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <div className="checkbox-stack">
+          <label className="inline-check">
+            <input type="checkbox" checked={exportBackground} onChange={event => setExportBackground(event.target.checked)} />
+            Include background
+          </label>
+        </div>
+      </div>
       <div className="dialog-actions">
         <button type="button" className="primary" onClick={() => void handleExportFull()}>
           <Download size={14} /> Export full JSON
@@ -340,10 +425,17 @@ export function ExchangeDialog({
         <button type="button" onClick={handleExportCompact}>
           <Download size={14} /> Export compact AI JSON
         </button>
+        <button type="button" onClick={handleExportSvg}>
+          <Download size={14} /> Export SVG
+        </button>
+        <button type="button" onClick={() => void handleExportPng()}>
+          <Download size={14} /> Export PNG
+        </button>
       </div>
+      {exportError && <p className="exchange-issues" role="alert">{exportError}</p>}
       <p className="exchange-hint">
         Full JSON is a lossless backup (positions, routing, notes, strokes, collapse, open notes, and viewport).
-        Compact JSON omits strokes and manual routing geometry for AI editing.
+        Compact JSON omits strokes and manual routing geometry for AI editing. SVG and PNG render using the chosen theme.
       </p>
     </div>}
 

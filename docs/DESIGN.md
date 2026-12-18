@@ -1,21 +1,21 @@
 # Design and interaction v0.1
 ## Visual direction
-Dark, muted, readable. Charcoal surfaces, off-white text, semantic accents, restrained borders. No neon, glow, glass effects or decorative gradients. Inter or Geist. Use color plus shape/line style to communicate state; verify contrast and keyboard accessibility.
+Muted, readable, crisp borders—with **Light** as the default theme and user-selectable **Light / Dark / System** modes. Light mode uses dimmed cool-slate paper (`#d4dbe6`), soft off-white chrome (`#eef2f7`), tinted object bases (`#dfe7f4`, `#c8daf5`, `#c3e3d3`, `#ddd0f4`, `#f3dda0`), high-contrast ink (`#111827`), and deeper semantic accents for WCAG AA contrast; Dark mode uses charcoal surfaces (`#101216`–`#252a32`) and off-white text (`#e4e4e7`). No neon, glow, glass effects or decorative gradients on canvas objects. Inter or Geist. Use color plus shape/line style to communicate state; verify contrast and keyboard accessibility.
 
-| Token | Proposed value |
-|---|---|
-| Canvas | #101216 |
-| Surface | #191C21 |
-| Node | #252A32 |
-| Border | #414650 |
-| Text | #E4E4E7 |
-| Secondary text | #A1A1AA |
-| Blue | #7DA5D4 |
-| Green | #86B5A0 |
-| Purple | #B4A0CE |
-| Amber | #D0B078 |
-| Red | #CD8C8C |
-| Teal | #8AB8BE |
+| Token | Light (default) | Dark |
+|---|---|---|
+| Canvas | #D4DBE6 | #0F1217 |
+| Surface | #EEF2F7 | #171B23 |
+| Node | #DFE7F4 | #252A32 |
+| Border | #8594AB | #414650 |
+| Text | #111827 | #E4E4E7 |
+| Secondary text | #334054 | #ADB5C4 |
+| Blue | #2B5FA3 | #7DA5D4 |
+| Green | #246B4E | #86B5A0 |
+| Purple | #5D418F | #B4A0CE |
+| Amber | #8C5A0F | #D0B078 |
+| Red | #9E3333 | #CD8C8C |
+| Teal | #195D68 | #8AB8BE |
 
 ## Workspace
 Canvas dominates viewport. Compact toolbar for select, pan, mindmap, connection, shapes, text and freehand. Board navigation and inspector can be collapsed. Zoom controls and optional minimap. Subtle dot grid. Avoid permanent large panels. Contextual controls should not obscure graph.

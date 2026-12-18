@@ -54,11 +54,11 @@ export const BoardMinimap = memo(function BoardMinimap({ items }: { items: Minim
         event.preventDefault()
         void flow.setCenter(viewport.x + viewport.width * (.5 + .25 * step[0]), viewport.y + viewport.height * (.5 + .25 * step[1]), { zoom })
       }}>
-      {paths.containers && <path d={paths.containers} fill="#3c445240" stroke="#5b6370" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
-      <path data-testid="minimap-nodes" d={paths.cards} fill="#8993a3" />
-      <path d={paths.ink} fill="#b4a0ce" />
-      {paths.connectors && <path d={paths.connectors} fill="none" stroke="#b4a0ce" vectorEffect="non-scaling-stroke" />}
-      <rect {...viewport} fill="#8db4e31f" stroke="#9cb9df" strokeWidth={1.25} vectorEffect="non-scaling-stroke" />
+      {paths.containers && <path d={paths.containers} fill="var(--ui-minimap-container-fill)" stroke="var(--ui-minimap-container-stroke)" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+      <path data-testid="minimap-nodes" d={paths.cards} fill="var(--ui-minimap-node-fill)" />
+      <path d={paths.ink} fill="var(--ui-minimap-ink)" />
+      {paths.connectors && <path d={paths.connectors} fill="none" stroke="var(--ui-minimap-ink)" vectorEffect="non-scaling-stroke" />}
+      <rect {...viewport} fill="var(--ui-minimap-viewport-fill)" stroke="var(--ui-minimap-viewport-stroke)" strokeWidth={1.25} vectorEffect="non-scaling-stroke" />
     </svg>
   </Panel>
 })
