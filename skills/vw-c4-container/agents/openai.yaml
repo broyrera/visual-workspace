@@ -1,0 +1,4 @@
+interface:
+  display_name: "C4 Level 2 · Container"
+  short_description: "Petakan aplikasi, penyimpanan data, dan integrasi"
+  default_prompt: "Gunakan $vw-c4-container untuk petakan sistem pemesanan dan integrasi pembayarannya pada level container."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "C4 Level 4 · Code"
+  short_description: "Lacak simbol dan relasi kode dalam satu komponen"
+  default_prompt: "Gunakan $vw-c4-code untuk telusuri implementasi Order Repository dari kode yang tersedia."

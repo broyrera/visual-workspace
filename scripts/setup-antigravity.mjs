@@ -9,6 +9,10 @@ const __dirname = path.dirname(__filename)
 
 export const MCP_SERVER_NAME = 'visual-workspace'
 export const SKILL_NAME = 'visual-workspace'
+const specialistSkills = [
+  'vw-c4-container', 'vw-c4-component', 'vw-c4-code', 'vw-erd',
+  'vw-flowchart', 'vw-mindmap', 'vw-product-map',
+]
 
 async function pathExists(targetPath) {
   try {
@@ -232,6 +236,11 @@ export async function runAntigravitySetup(options = {}) {
   const skillResults = []
   for (const skillTargetDir of targets.skillTargetDirs) {
     skillResults.push(await syncSkillDirectory(verified.skillSourceDir, skillTargetDir, { dryRun }))
+    for (const name of specialistSkills) {
+      const source = path.join(repoRoot, 'skills', name)
+      const target = path.join(path.dirname(skillTargetDir), name)
+      skillResults.push(await syncSkillDirectory(source, target, { dryRun }))
+    }
   }
 
   return {

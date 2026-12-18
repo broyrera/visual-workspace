@@ -1,0 +1,4 @@
+interface:
+  display_name: "Entity Relationship Diagram"
+  short_description: "Petakan tabel, kunci, dan kardinalitas relasi"
+  default_prompt: "Gunakan $vw-erd untuk buat ERD dari migrasi database dan tandai relasi yang belum punya constraint."

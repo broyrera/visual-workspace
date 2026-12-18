@@ -130,6 +130,20 @@ Export `VISUAL_WORKSPACE_AGENT_TOKEN` in the shell that launches Codex. Keep the
 
 If the connection fails, check the `/mcp` URL, token scope and expiry. Use `check_canvas` for diagnostics and `get_canvas_render` for a headless PNG. [Hosted MCP operations](skills/visual-workspace/references/hosted-operations.md)
 
+## Visual Workspace skills
+
+The Antigravity setup above installs the general skill and seven specialists. For Codex, copy the desired folders from [skills](skills/) into `~/.codex/skills/`. Each specialist can also draft a diagram without a connected board.
+
+| Skill | Example request |
+|---|---|
+| [`$vw-c4-container`](skills/vw-c4-container/SKILL.md) | Petakan sistem pemesanan dan integrasi pembayarannya pada level container. |
+| [`$vw-c4-component`](skills/vw-c4-component/SKILL.md) | Uraikan komponen Order API untuk proses checkout. |
+| [`$vw-c4-code`](skills/vw-c4-code/SKILL.md) | Telusuri implementasi Order Repository dari kode yang tersedia. |
+| [`$vw-erd`](skills/vw-erd/SKILL.md) | Buat ERD dari migrasi database dan tandai relasi yang belum punya constraint. |
+| [`$vw-flowchart`](skills/vw-flowchart/SKILL.md) | Gambarkan alur checkout termasuk pembayaran gagal dan batas percobaan. |
+| [`$vw-mindmap`](skills/vw-mindmap/SKILL.md) | Susun mindmap strategi peluncuran produk dengan cabang yang dapat dilipat. |
+| [`$vw-product-map`](skills/vw-product-map/SKILL.md) | Bahas MVP checkout, lalu petakan epic, feature, user story, dan task. |
+
 ## Edit connector routes through MCP
 
 1. Call `get_canvas_capabilities` and check for `connectorRouting`.

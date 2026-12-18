@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mindmap Terstruktur"
+  short_description: "Susun ide menjadi cabang yang bisa dilipat"
+  default_prompt: "Gunakan $vw-mindmap untuk susun mindmap strategi peluncuran produk dengan cabang yang dapat dilipat."

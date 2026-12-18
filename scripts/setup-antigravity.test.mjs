@@ -41,6 +41,13 @@ test('setup:antigravity preserves existing MCP servers, creates backup, installs
 
     // Verify skill & references installed
     assert.equal(first.skillResults[0].status, 'installed')
+    assert.equal(first.skillResults.length, 8)
+    for (const { targetDir } of first.skillResults.slice(1)) {
+      const name = path.basename(targetDir)
+      assert.equal(await fs.readFile(path.join(targetDir, 'SKILL.md'), 'utf8'),
+        await fs.readFile(new URL('../skills/' + name + '/SKILL.md', import.meta.url), 'utf8'))
+      await fs.access(path.join(targetDir, 'agents', 'openai.yaml'))
+    }
     const skillDir = path.join(tmpDir, 'skills', 'visual-workspace')
     await fs.access(path.join(skillDir, 'SKILL.md'))
     await fs.access(path.join(skillDir, 'references', 'visual-reasoning.md'))
@@ -52,7 +59,7 @@ test('setup:antigravity preserves existing MCP servers, creates backup, installs
     const second = await runAntigravitySetup(options)
     assert.equal(second.mcpResults[0].status, 'unchanged')
     assert.equal(second.mcpResults[0].backupPath, null)
-    assert.equal(second.skillResults[0].status, 'unchanged')
+    assert.ok(second.skillResults.every(item => item.status === 'unchanged'))
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true })
   }

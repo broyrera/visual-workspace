@@ -1,0 +1,4 @@
+interface:
+  display_name: "C4 Level 3 · Component"
+  short_description: "Uraikan komponen dan kontrak dalam satu aplikasi"
+  default_prompt: "Gunakan $vw-c4-component untuk uraikan komponen Order API untuk proses checkout."

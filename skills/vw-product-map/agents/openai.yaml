@@ -1,0 +1,4 @@
+interface:
+  display_name: "Peta Produk Software"
+  short_description: "Bahas epic, feature, user story, dan task"
+  default_prompt: "Gunakan $vw-product-map untuk bahas MVP checkout, lalu petakan epic, feature, user story, dan task."

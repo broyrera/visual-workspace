@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flowchart"
+  short_description: "Gambarkan proses, percabangan, dan jalur gagal"
+  default_prompt: "Gunakan $vw-flowchart untuk gambarkan alur checkout termasuk pembayaran gagal dan batas percobaan."
