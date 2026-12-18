@@ -18,6 +18,16 @@ curl -fsS http://127.0.0.1:8080/readyz
 
 Open the [local canvas](http://127.0.0.1:8080/) for IndexedDB or [hosted workspaces](http://127.0.0.1:8080/hosted) for accounts and PostgreSQL. Run `docker compose logs --tail=100 workspace postgres` for startup errors. Run `docker compose down` to stop the stack and keep the database volume.
 
+### Open the local canvas from another device
+
+Set `VISUAL_WORKSPACE_LAN_IP` in `.env` to the server's LAN address, for example `192.168.20.167`, then run:
+
+```sh
+docker compose up -d --wait
+```
+
+This starts PostgreSQL and waits for it before starting the app. From another device on the same network, open `http://192.168.20.167:8080/` using your server's address and configured port. Each browser stores its own local board. Use the HTTPS deployment below for shared hosted documents and Remote MCP.
+
 ### Production on a Linux VPS
 
 1. Point the public domain at the VPS and allow inbound TCP ports 80 and 443. Caddy serves HTTPS.
@@ -42,7 +52,6 @@ Open the [local canvas](http://127.0.0.1:8080/) for IndexedDB or [hosted workspa
    ```
 
    The API runs as UID 1000 and needs read access to `database_url`. Both files are created with mode `0600`. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) · [Node image user](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile)
-
 4. Validate and start. Replace the example domain in the health check.
 
    ```sh
@@ -78,13 +87,14 @@ Open the arrow beside **Shape tool** to search for product, documentation, datab
 
 Lines and relationships share the same routing controls. Use **Line** to draw between two canvas points or drop an endpoint on a shape or ERD column to attach it. Use **Connect** to link existing entities. Select the connector and open **Line routing** in its contextual toolbar, or press `I` and look under **Stroke & routing** in the relationship inspector.
 
-| Mode | When to use it |
-| --- | --- |
-| **Straight** | A direct connection between nearby items. |
-| **Curved** | A smooth relationship path or a visual distinction from orthogonal links. |
-| **Automatic orthogonal** | A right-angle route that adapts when nearby objects move. |
-| **Manual orthogonal** | An exact right-angle path that you arrange yourself. |
-| **Freeform polyline** | A custom path that can include diagonal legs. |
+
+| Mode                     | When to use it                                                            |
+| -------------------------- | --------------------------------------------------------------------------- |
+| **Straight**             | A direct connection between nearby items.                                 |
+| **Curved**               | A smooth relationship path or a visual distinction from orthogonal links. |
+| **Automatic orthogonal** | A right-angle route that adapts when nearby objects move.                 |
+| **Manual orthogonal**    | An exact right-angle path that you arrange yourself.                      |
+| **Freeform polyline**    | A custom path that can include diagonal legs.                             |
 
 ### Shape a route on the canvas
 
