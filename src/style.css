@@ -980,3 +980,24 @@ summary { cursor: pointer; }
 .route-grip.segment-grip.vertical::after { width: 5px; height: 12px; }
 .route-grip.corner-grip { z-index: 2521; }
 .route-grip.corner-grip::after { width: 7px; height: 7px; transform: translate(-50%, -50%) rotate(45deg); }
+
+.route-grip.segment-grip.is-secondary:not(:hover):not(:focus-visible):not(.is-selected)::after { opacity: .26; }
+.route-grip.segment-grip.is-selected::after, .route-grip.corner-grip.is-selected::after { background: #d4bee9; border-color: #eee3f8; }
+
+.custom-port-dot, .port-placement-surface { position: absolute; pointer-events: auto; touch-action: none; }
+.port-placement-surface { z-index: 2530; border: 1px dashed #80708f; background: transparent; cursor: crosshair; }
+.custom-port-dot { z-index: 2531; top: 0; left: 0; width: 20px; height: 20px; border: 0; padding: 0; background: transparent; cursor: crosshair; }
+.custom-port-dot::after { content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 8px; height: 8px; border: 1px solid #b0d8c8; border-radius: 50%; background: #243f39; }
+.custom-port-dot[aria-pressed="true"]::after, .custom-port-dot:hover::after { background: #b0d8c8; }
+.custom-port-dot.passive { pointer-events: none; }
+.editing-ports .resize-grip { visibility: hidden; }
+.editing-ports .react-flow__edgelabel-renderer, .connecting-ports .react-flow__edgelabel-renderer { z-index: 5000; }
+.connecting-ports .react-flow__edgelabel-renderer .custom-port-dot:not(.passive) { pointer-events: auto; }
+.port-editor label, .port-editor form { display: grid; gap: 8px; margin-block: 10px; }
+.port-editor fieldset { display: grid; gap: 8px; min-width: 0; }
+.port-editor button {
+  padding: 4px 8px; border: 1px solid var(--ui-border-strong); border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-elevated); color: var(--ui-text-primary);
+}
+.port-editor button:hover:not(:disabled) { background: var(--ui-surface-hover); }
+.port-editor .insp-row { display: flex; flex-wrap: wrap; gap: 4px; }

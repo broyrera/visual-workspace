@@ -97,6 +97,7 @@ export function ContextBar({
   selectedEntities,
   activeLink,
   edgePoint,
+  routeBounds,
   resolveEntityBox,
   viewport,
   canvasSize,
@@ -109,6 +110,7 @@ export function ContextBar({
   onUpdateEntity,
   onUpdateLink,
   onRouting,
+  onClearBends,
   onReverseLink,
   onStartConnect,
   onFocusEntity,
@@ -129,6 +131,7 @@ export function ContextBar({
 }: {
   selectedEntities: VisualEntity[]
   activeLink?: Link
+  routeBounds?: Box
   edgePoint?: { x: number; y: number }
   resolveEntityBox?: (entityId: string) => Box | undefined
   viewport: Viewport
@@ -142,6 +145,7 @@ export function ContextBar({
   onUpdateEntity: (id: string, changes: EntityPatch) => void
   onUpdateLink: (id: string, patch: { style?: Partial<Link['style']>; semantics?: Partial<Link['semantics']> }) => void
   onRouting: (id: string, mode: ConnectorRoutingMode) => void
+  onClearBends: (id: string) => void
   onReverseLink: (id: string, representationOnly?: boolean) => void
   onStartConnect: (id: string) => void
   onFocusEntity: (id: string) => void
@@ -234,9 +238,9 @@ export function ContextBar({
   if (hidden || canvasSize.width < 120 || canvasSize.height < 120) return null
   if (!activeLink && !selectedEntities.length) return null
 
-  const worldTarget: Box | undefined = (activeLink || selectedEntities.length === 1 && selectedEntities[0].kind === 'line') && edgePoint
+  const worldTarget: Box | undefined = routeBounds ?? ((activeLink || selectedEntities.length === 1 && selectedEntities[0].kind === 'line') && edgePoint
     ? { x: edgePoint.x - 42, y: edgePoint.y - 16, width: 84, height: 32 }
-    : unionBoxes(selectedEntities.map(e => getEntityBounds(e, sizes.get(e.id), resolveEntityBox)))
+    : unionBoxes(selectedEntities.map(e => getEntityBounds(e, sizes.get(e.id), resolveEntityBox))))
   if (!worldTarget) return null
 
   const sx = worldTarget.x * viewport.zoom + viewport.x
@@ -249,7 +253,7 @@ export function ContextBar({
   const safeMaxRight = Math.max(leftMin + barDims.width, canvasSize.width - rightMargin)
   const minCenter = leftMin + barDims.width / 2
   const maxCenter = Math.max(minCenter, safeMaxRight - barDims.width / 2)
-  const centerX = Math.max(minCenter, Math.min(maxCenter, sx + sw / 2))
+  let centerX = Math.max(minCenter, Math.min(maxCenter, sx + sw / 2))
 
   // Place above selection with grip clearance; flip below if near top header.
   const minTop = 12
@@ -258,6 +262,16 @@ export function ContextBar({
   let top = sy - barDims.height - 16
   if (top < minTop) {
     top = sy + sh + 16
+  }
+  if (routeBounds && (top > maxTop || top < minTop)) {
+    const left = sx - barDims.width / 2 - 20
+    const right = sx + sw + barDims.width / 2 + 20
+    if (left >= minCenter || right <= maxCenter) {
+      centerX = left >= minCenter ? left : right
+      top = Math.max(minTop, Math.min(maxTop, sy + sh / 2 - barDims.height / 2))
+    } else {
+      top = sy - minTop > bottomSafe - sy - sh ? minTop : maxTop
+    }
   }
   top = Math.max(minTop, Math.min(maxTop, top))
 
@@ -376,6 +390,8 @@ export function ContextBar({
                 </button>
               ))}
               <button type="button" role="menuitem" onClick={() => { onRouting(activeLink.id, 'orthogonal'); setPopover(null) }}>Reset to automatic</button>
+              <button type="button" role="menuitem" onClick={() => { onRouting(activeLink.id, 'straight'); setPopover(null) }}>Reset to straight</button>
+              <button type="button" role="menuitem" onClick={() => { onClearBends(activeLink.id); setPopover(null) }}>Remove all manual bends</button>
             </div>
           )}
 
@@ -828,6 +844,8 @@ export function ContextBar({
                 </button>
               ))}
               <button type="button" role="menuitem" onClick={() => { onRouting(single.id, 'orthogonal'); setPopover(null) }}>Reset to automatic</button>
+              <button type="button" role="menuitem" onClick={() => { onRouting(single.id, 'straight'); setPopover(null) }}>Reset to straight</button>
+              <button type="button" role="menuitem" onClick={() => { onClearBends(single.id); setPopover(null) }}>Remove all manual bends</button>
             </div>
           )}
 

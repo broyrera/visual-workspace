@@ -480,6 +480,7 @@ export function EntityInspector({
   resize,
   openNotes,
   onDetachEndpoint,
+  onEditPorts,
   onRouting,
   compositionParents = [],
   onSetParent,
@@ -504,6 +505,7 @@ export function EntityInspector({
   resize?: (size: Size) => void
   openNotes?: () => void
   onRouting?: (mode: ConnectorRoutingMode) => void
+  onEditPorts?: () => void
   onDetachEndpoint?: (handle: 'start' | 'end') => void
   compositionParents?: Array<{ id: string; label: string }>
   onSetParent?: (parentId: string | null) => void
@@ -538,6 +540,7 @@ export function EntityInspector({
           <button type="button" className="icon" aria-label="Close inspector" onClick={close}><X size={16} /></button>
         </div>
       </header>
+      {onEditPorts && <button type="button" onClick={onEditPorts}>Edit ports</button>}
 
       {entity.kind === 'semantic' && semanticUpdate && (
         <fieldset className="semantic-inspector-main" disabled={semanticLocked}>
