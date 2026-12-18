@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import { savedBoard } from './storage'
+import { seed } from '../src/seed'
 
 const origin = process.env.PLAYWRIGHT_HOSTED_URL
 const password = 'workspace-test-password'
 
 async function register(page: Page) {
   const email = `hosted-${crypto.randomUUID()}@example.test`
-  await page.goto(origin + '/hosted')
+  await page.goto(origin + '/')
   await page.getByRole('button', { name: 'Create an account' }).click()
   await page.getByLabel('Display name').fill('Acceptance tester')
   await page.getByLabel('Email').fill(email)
@@ -33,14 +33,21 @@ test.describe('hosted workspaces', () => {
   test.skip(!origin, 'Set PLAYWRIGHT_HOSTED_URL to the running hosted application.')
 
   test('registers, persists a canvas edit through sign-out, and imports the local board as a copy', async ({ page }) => {
-    await page.goto(origin + '/')
-    await page.locator('.react-flow__pane').click({ button: 'right', position: { x: 225, y: 315 } })
-    await page.getByRole('menuitem', { name: /Add root node/ }).click()
-    await page.getByLabel('Node title').fill('Local preservation marker')
-    await page.getByRole('button', { name: 'Create node' }).click()
-    const originalLocal = await savedBoard(page)
-    expect(JSON.stringify(originalLocal.board)).toContain('Local preservation marker')
     const email = await register(page)
+    const originalLocal = { ...seed, entities: seed.entities.map(entity => entity.id === 'workspace' && entity.kind === 'mindmap'
+      ? { ...entity, title: 'Local preservation marker' } : entity) }
+    await page.evaluate(board => new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('visual-workspace', 2)
+      open.onupgradeneeded = () => { open.result.createObjectStore('boards', { keyPath: 'id' }) }
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const tx = db.transaction('boards', 'readwrite')
+        tx.objectStore('boards').put({ id: 'local-board', board, viewport: { x: 0, y: 0, zoom: 1 } })
+        tx.oncomplete = () => { db.close(); resolve() }
+        tx.onerror = () => { db.close(); reject(tx.error) }
+      }
+    }), originalLocal)
     await page.getByRole('button', { name: 'Create workspace' }).click()
     await page.getByLabel('Workspace name').fill('Architecture team')
     await page.getByLabel('Description').fill('Diagrams for the team')
@@ -83,11 +90,20 @@ test.describe('hosted workspaces', () => {
     await page.getByRole('button', { name: 'Import local board' }).click()
     await expect(page.getByText('Saved to workspace', { exact: true })).toBeVisible()
     await expect(page.getByText('Local preservation marker', { exact: true })).toBeVisible()
-    await page.goto(origin + '/')
-    expect(await savedBoard(page)).toEqual(originalLocal)
+    const retained = await page.evaluate(() => new Promise<unknown>((resolve, reject) => {
+      const open = indexedDB.open('visual-workspace')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const get = db.transaction('boards').objectStore('boards').get('local-board')
+        get.onsuccess = () => { db.close(); resolve(get.result.board) }
+        get.onerror = () => { db.close(); reject(get.error) }
+      }
+    }))
+    expect(retained).toEqual(originalLocal)
   })
 
-  test('preserves offline drafts and rejects edits against a newer server revision', async ({ page, context }) => {
+  test('keeps unsaved edits in memory and rejects edits against a newer server revision', async ({ page, context }) => {
     await register(page)
     await createDocument(page, 'Draft baseline')
     const boardUrl = page.url()
@@ -96,19 +112,57 @@ test.describe('hosted workspaces', () => {
     await expect(second.getByText('Saved to workspace', { exact: true })).toBeVisible()
     await page.route('**/api/v1/documents/*/mutations', route => route.abort('internetdisconnected'))
     await renameBoard(page, 'Offline draft title')
-    await expect(page.getByText('Offline · draft pending')).toBeVisible()
+    await expect(page.getByText('Offline · unsaved changes')).toBeVisible()
 
     await renameBoard(second, 'Server title')
     await expect(second.getByText('Saved to workspace', { exact: true })).toBeVisible()
     await page.unroute('**/api/v1/documents/*/mutations')
     await page.getByRole('button', { name: 'Retry hosted save' }).click()
-    await expect(page.getByText('Conflict · draft pending')).toBeVisible()
-    await page.getByRole('button', { name: 'Recover drafts' }).click()
+    await expect(page.getByText('Conflict · unsaved changes')).toBeVisible()
+    await page.getByRole('button', { name: 'Unsaved changes' }).click()
     const [download] = await Promise.all([page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Download draft' }).click()])
-    expect(download.suggestedFilename()).toBe('Offline-draft-title-draft.json')
+      page.getByRole('button', { name: 'Download unsaved document' }).click()])
+    expect(download.suggestedFilename()).toBe('Offline-draft-title-unsaved.json')
+    await page.getByRole('button', { name: 'Close' }).click()
+    let warned = false
+    page.once('dialog', dialog => { warned = true; void dialog.accept() })
     await page.reload()
+    expect(warned).toBe(true)
     await expect(page.getByText('Server title', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Recover drafts' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Unsaved changes' })).toHaveCount(0)
+  })
+
+  test('invalid local import leaves the source and hosted document intact', async ({ page }) => {
+    await register(page)
+    await page.evaluate(() => localStorage.setItem('visual-workspace:poc:v1', 'invalid-json'))
+    await createDocument(page, 'Existing hosted board')
+    await page.getByRole('link', { name: /Library/ }).click()
+    await page.getByRole('button', { name: 'Import local board' }).click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Existing hosted board' })).toBeVisible()
+    expect(await page.evaluate(() => localStorage.getItem('visual-workspace:poc:v1'))).toBe('invalid-json')
+  })
+
+  test('retry after a lost acknowledgement keeps one server revision', async ({ page }) => {
+    await register(page)
+    await createDocument(page, 'Receipt baseline')
+    const path = '/api/v1' + new URL(page.url()).pathname
+    const before = await (await page.request.get(origin + path)).json() as { data: { revision: string } }
+    let intercepted = false
+    await page.route('**/api/v1/documents/*/mutations', async route => {
+      if (intercepted) { await route.continue(); return }
+      intercepted = true
+      const response = await route.fetch()
+      expect(response.ok()).toBe(true)
+      await route.abort('internetdisconnected')
+    })
+    await renameBoard(page, 'Committed despite lost reply')
+    await expect(page.getByText('Offline · unsaved changes')).toBeVisible()
+    await page.unroute('**/api/v1/documents/*/mutations')
+    await page.getByRole('button', { name: 'Retry hosted save' }).click()
+    await expect(page.getByText('Saved to workspace', { exact: true })).toBeVisible()
+    const after = await (await page.request.get(origin + path)).json() as { data: { revision: string; metadata: { title: string } } }
+    expect(BigInt(after.data.revision)).toBe(BigInt(before.data.revision) + 1n)
+    expect(after.data.metadata.title).toBe('Committed despite lost reply')
   })
 })

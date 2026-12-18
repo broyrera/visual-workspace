@@ -4,10 +4,10 @@ Always inspect `get_canvas_capabilities` or the MCP schema resources (`visual-wo
 
 ## 1. Reading State & Context
 
-1. Call `get_canvas_state` first to confirm `connected: true` and obtain:
+1. Call `get_document` with an explicit `documentId` to obtain:
    - `documentId`
-   - `editorRevision` (pass as `expectedRevision` on writes)
-   - `contentFingerprint` (required as `baseFingerprint` in `DocumentPatch` v2)
+   - `revision` (pass as the decimal-string `expectedRevision` on writes)
+   - `fingerprint` (required as `baseFingerprint` in `DocumentPatch` v2)
 2. Call `get_canvas_context` with `scope: "board"` (or `"selection"`, `"subtree"`, `"neighborhood"`) to inspect existing entity IDs, titles, bodies, and connections before patching.
 
 ## 2. Creating Diagrams (`import_diagram`)
@@ -55,7 +55,7 @@ Use **Compact Exchange v3** (`format: "visual-workspace"`, `version: 3`):
 ```
 
 - On a non-empty board, `import_diagram` defaults to `mode: "append"`, placing the new diagram in non-overlapping free space.
-- `mode: "replace"` on a non-empty board requires `confirmReplace: true` and automatically saves a recovery backup.
+- `mode: "replace"` on a non-empty board requires explicit confirmation and saves a server recovery record.
 
 ## 3. Incremental Updates (`apply_canvas_patch`)
 
@@ -65,8 +65,8 @@ Use **DocumentPatch v2** (`format: "visual-workspace-patch"`, `version: 2`):
 {
   "format": "visual-workspace-patch",
   "version": 2,
-  "documentId": "<from get_canvas_state>",
-  "baseFingerprint": "<contentFingerprint from get_canvas_state>",
+  "documentId": "<from get_document>",
+  "baseFingerprint": "<fingerprint from get_document>",
   "operations": [
     {
       "op": "entity.update",

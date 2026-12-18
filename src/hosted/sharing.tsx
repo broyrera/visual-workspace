@@ -111,7 +111,7 @@ export function ShareDialog({ workspaceId, accountId, close, changed }: {
       {!owner && !data.workspace.personal && <button type="button" disabled={busy} onClick={() => {
         if (confirm(`Leave ${data.workspace.name}?`)) void action(async () => {
           await api(path + '/members/' + accountId, 'DELETE')
-          location.assign('/hosted')
+          location.assign('/')
         })
       }}>Leave workspace</button>}
     </div>}
@@ -129,7 +129,7 @@ export function AcceptInvite({ account, signedOut }: { account: Account; signedO
     finally { setBusy(false) }
   }
   return <main className="hosted-auth"><section>
-    <a href="/hosted">← Workspaces</a>
+    <a href="/">← Workspaces</a>
     <h1>Workspace invitation</h1>
     <p>Signed in as {account.email}.</p>
     {!token && <p role="alert">Open a complete invitation link to join a workspace.</p>}
@@ -137,7 +137,7 @@ export function AcceptInvite({ account, signedOut }: { account: Account; signedO
     <footer>
       <button type="button" className="primary" disabled={busy || !token} onClick={() => void perform(async () => {
         const workspace = await api<HostedWorkspace>('/invitations/accept', 'POST', { token })
-        location.replace('/hosted?workspace=' + encodeURIComponent(workspace.id))
+        location.replace('/?workspace=' + encodeURIComponent(workspace.id))
       })}>Accept invitation</button>
       <button type="button" disabled={busy} onClick={() => void perform(async () => {
         await api('/auth/logout', 'POST')

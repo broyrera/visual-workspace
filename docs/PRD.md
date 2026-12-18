@@ -1,4 +1,6 @@
 # Visual Workspace — PRD v0.1
+
+> Historical MVP requirements. The current product uses authenticated hosted workspaces and PostgreSQL as its document source of truth. See the [fully hosted transition](FULLY-HOSTED-TRANSITION.md) for the removal of local editing and browser document storage.
 ## Vision
 A personal, offline-first visual knowledge workspace combining flexible mindmaps, graph relationships and simple Excalidraw-like drawing in one infinite canvas. Useful for brainstorming, repository mapping, system architecture and personal notes. Simple visually, deep informationally. No separate editing modes or canvases required for different object types; tools may change interaction behavior.
 

@@ -42,6 +42,9 @@ func (c Config) DatabaseConfig() (*pgxpool.Config, error) {
 		return pool, nil
 	}
 	cfg := pool.ConnConfig
+	if c.InternalDatabase && cfg.Host == "postgres" && cfg.Port == 5432 && cfg.TLSConfig == nil && len(cfg.Fallbacks) == 0 {
+		return pool, nil
+	}
 	if !secureDatabaseTransport(cfg.Host, cfg.TLSConfig) {
 		return nil, errors.New("production PostgreSQL requires sslmode=verify-full with a trusted CA, or a Unix socket")
 	}

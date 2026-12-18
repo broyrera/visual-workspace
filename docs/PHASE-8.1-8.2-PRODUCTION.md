@@ -1,5 +1,9 @@
 # Phase 8.1–8.2 — Release Readiness & Production Guide
 
+> This records the Phase 8.1–8.2 release baseline. The current application has since moved to the [fully hosted transition](FULLY-HOSTED-TRANSITION.md); use the [README](../README.md) for current runtime and MCP instructions.
+
+The production Compose stack now sets `VISUAL_WORKSPACE_INTERNAL_DATABASE=1` for its private `postgres:5432` connection. The API accepts that exact internal endpoint without TLS; external PostgreSQL still requires verified TLS or a Unix socket. Its readiness probe sends the configured public Host with Node's HTTP client.
+
 **Branch:** `phase-8.1-8.2/production-readiness`  
 **Base commit:** `1f19e1af74b0ab5e88bd1b9091043b7a87977d7a` (Phase 7.6)
 

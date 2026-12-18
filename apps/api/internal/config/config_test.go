@@ -31,6 +31,22 @@ func TestProductionRequiresVerifiedDatabaseTransport(t *testing.T) {
 	}
 }
 
+func TestInternalDockerDatabaseExceptionIsNarrow(t *testing.T) {
+	for _, tc := range []struct {
+		dsn string
+		ok  bool
+	}{
+		{"postgres://db.example/workspace?sslmode=disable", false},
+		{"postgres://postgres:5433/workspace?sslmode=disable", false},
+		{"postgres://postgres:5432/workspace?sslmode=disable", true},
+	} {
+		_, err := (Config{DatabaseURL: tc.dsn, InternalDatabase: true}).DatabaseConfig()
+		if (err == nil) != tc.ok {
+			t.Fatalf("internal database config %q valid = %t, error = %v", tc.dsn, tc.ok, err)
+		}
+	}
+}
+
 func TestLoadProductionSecret(t *testing.T) {
 	t.Setenv("VISUAL_WORKSPACE_DEV", "")
 	t.Setenv("VISUAL_WORKSPACE_ORIGIN", "https://workspace.example")

@@ -41,4 +41,4 @@ Use muted, purposeful fills to distinguish **category or state**, never random d
 | "What happens if the token expires?" | `apply_canvas_patch` adding a branch node + dashed `relation` edge from the validation node |
 | "Compare this with session cookies" | `import_diagram` (`mode: "append"`) creating an adjacent comparison container without touching the existing diagram |
 | "Move risks into a separate section" | `apply_canvas_patch` creating a `container`, setting `parentId` on risk nodes, then `layout_canvas` (`scope: "container"`) |
-| "Focus on the refresh flow" | `focus_canvas` with the relevant `entityIds` |
+| "Focus on the refresh flow" | `get_canvas_context` and `get_canvas_render` with the relevant `entityIds` |

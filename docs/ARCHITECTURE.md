@@ -1,5 +1,11 @@
 # Architecture
 
+## Current product architecture
+
+The web application opens the authenticated workspace at `/`. PostgreSQL is the only durable document store; the Go API serves the web app, `/api/v1`, WebSocket collaboration, and HTTP `/mcp`. The Node worker applies validated document operations and renders headless PNGs. The browser keeps pending edits in memory and offers an explicit JSON download while the tab remains open. The sole IndexedDB reader is the user-initiated legacy board importer; it never writes to the old database. See the [fully hosted transition](FULLY-HOSTED-TRANSITION.md) for cutover and verification work.
+
+The historical local and hosted rollout notes below describe earlier phases and do not define the current product target.
+
 See [Phase 4](PHASE-4.md), [Phase 4.1](PHASE-4.1.md), [Phase 4.2](PHASE-4.2.md), [Phase 7.1](PHASE-7.1.md), [Phase 7.2](PHASE-7.2.md), [Phase 5.1](PHASE-5.1.md), [Phase 5.1-R](PHASE-5.1-R.md), [Phase 5.2](PHASE-5.2.md), [Phase 5.2-R](PHASE-5.2-R.md), [Live Canvas MVP](PHASE-7.3-7.4.md), and [Roadmap](ROADMAP.md) for implementation status and sequencing.
 
 ## Current baseline (Live Canvas MVP)

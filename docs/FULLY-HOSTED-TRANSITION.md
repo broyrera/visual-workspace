@@ -8,12 +8,16 @@ There will be no offline editing mode, IndexedDB snapshot cache, or IndexedDB dr
 
 The existing local board and local MCP companion are migration inputs, not supported product modes after cutover. No migration may delete or overwrite the original browser data on failure.
 
-## Current baseline
+## Baseline before implementation
 
 - The Go router already serves built web assets and mounts `/api/v1` and `/mcp` on one origin (`apps/api/internal/http/router.go`). Production Compose currently places Caddy in front of that origin.
 - The hosted MCP handler already exposes `get_canvas_render`, and the worker implements `render_canvas` using `renderBoardSvg` and `@resvg/resvg-js` (`apps/api/internal/remotemcp/tools.go`, `apps/engine-worker/src/handlers.ts`). The older Phase 7.6 guide and README still describe hosted PNG rendering as unavailable; verify the complete HTTP MCP response and update those guides during implementation.
 - `/` still opens a local IndexedDB board, while `/hosted` opens the account-backed app (`src/main.tsx`). Hosted editing still uses `src/hosted/cache.ts` for snapshots and drafts. `src/hosted/editor.ts` writes pending mutations to that store before sending them; `src/hosted/shell.tsx` can open a cached document after a server failure.
 - Production is documented with Caddy and a public HTTPS origin. A Cloudflare Tunnel deployment needs its own tested origin, Host, cookie, WebSocket, and MCP transport configuration. It is an optional deployment path, not a prerequisite for the application transition.
+
+## Implementation record
+
+The hosted-only entry point, read-only legacy importer, in-memory unsaved edit flow, local MCP removal, hosted Antigravity adapter, and tunnel Compose overlay are implemented. The local browser database is never automatically deleted. The Docker test stack verified hosted browser editing, migration, conflict handling, idempotent retries, collaboration, headless PNG rendering, hierarchy, focus, and offscreen edge culling. A separate production-configured stack verified readiness, static serving, exact Host enforcement, HSTS, and secure session cookies. The public Cloudflare route still requires checks with a real hostname and credentials. The active browser suite uses authenticated hosted documents; older local-only cases remain in the repository as historical references and are not selected by Playwright.
 
 ## Implementation sequence
 

@@ -20,7 +20,8 @@ test('setup:antigravity preserves existing MCP servers, creates backup, installs
     )
 
     // First run: updates config with backup and installs skill + references
-    const first = await runAntigravitySetup({ overrideDir: tmpDir })
+    const options = { overrideDir: tmpDir, url: 'http://127.0.0.1:8080/mcp', token: 'vw_agent_test' }
+    const first = await runAntigravitySetup(options)
     assert.equal(first.mcpResults.length, 1)
     assert.equal(first.mcpResults[0].status, 'updated')
     assert.ok(first.mcpResults[0].backupPath)
@@ -30,7 +31,8 @@ test('setup:antigravity preserves existing MCP servers, creates backup, installs
     assert.equal(updated.mcpServers['visual-workspace'].command, process.execPath)
     assert.equal(updated.mcpServers['visual-workspace'].args[0], '--experimental-strip-types')
     assert.ok(path.isAbsolute(updated.mcpServers['visual-workspace'].args[1]))
-    assert.ok(updated.mcpServers['visual-workspace'].args[1].endsWith(path.join('server', 'mcp-server.ts')))
+    assert.ok(updated.mcpServers['visual-workspace'].args[1].endsWith(path.join('server', 'remote-mcp-stdio.ts')))
+    assert.equal(updated.mcpServers['visual-workspace'].env.VISUAL_WORKSPACE_MCP_URL, options.url)
 
     // Verify backup preserved original content
     const backup = JSON.parse(await fs.readFile(first.mcpResults[0].backupPath, 'utf8'))
@@ -47,7 +49,7 @@ test('setup:antigravity preserves existing MCP servers, creates backup, installs
     await fs.access(path.join(skillDir, 'references', 'examples.md'))
 
     // Second run: strictly idempotent (unchanged, no extra backup)
-    const second = await runAntigravitySetup({ overrideDir: tmpDir })
+    const second = await runAntigravitySetup(options)
     assert.equal(second.mcpResults[0].status, 'unchanged')
     assert.equal(second.mcpResults[0].backupPath, null)
     assert.equal(second.skillResults[0].status, 'unchanged')

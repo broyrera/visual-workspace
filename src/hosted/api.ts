@@ -1,7 +1,6 @@
 import type { Board, DocumentMetadata } from '../domain'
 import type { DocumentCommand } from '../command-types'
 
-export type StorageMode = 'local' | 'hosted'
 export type Role = 'owner' | 'editor' | 'viewer'
 export type Account = { id: string; displayName: string; email: string }
 export type HostedWorkspace = { id: string; name: string; description: string; personal: boolean; role: Role; shared: boolean }

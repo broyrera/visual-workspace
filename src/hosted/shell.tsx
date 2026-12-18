@@ -1,14 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { FilePlus, Folder, LayoutGrid, Plus, Search, Upload } from 'lucide-react'
 import { Dialog } from '../editor-ui'
-import { exportDocument } from '../exchange'
-import { readLocalBoardForImport } from '../storage'
+import { computeBoardFingerprint, exportDocument } from '../exchange'
+import { readLocalBoardForImport } from './legacy-import'
 import { Workspace } from '../workspace'
 import {
   ApiError, api, documentPath, downloadJson, workspacePath,
   type Account, type DocumentSummary, type HostedDocument, type HostedWorkspace, type MutationResult,
 } from './api'
-import { cacheDocument, documentScope, getCachedDocument, getDocumentDrafts, getDrafts, type Draft } from './cache'
 import { AcceptInvite, ShareDialog } from './sharing'
 import { AgentIntegrations } from './agent-integrations'
 import { ThemeContext, ThemeSwitch, useTheme } from '../theme'
@@ -34,7 +33,7 @@ export function HostedShell() {
   }, [])
 
   if (error) return <ThemeContext.Provider value={resolved}><main className="hosted-auth"><section><h1>Hosted workspace</h1>
-    <p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry</button> <a href="/">Open local board</a>
+    <p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry</button>
   </section></main></ThemeContext.Provider>
   if (account === undefined) return <ThemeContext.Provider value={resolved}><main className="loading">Checking your session…</main></ThemeContext.Provider>
   if (!account) return <ThemeContext.Provider value={resolved}><Authentication onSignedIn={setAccount} invitation={location.pathname === '/invite'} /></ThemeContext.Provider>
@@ -74,7 +73,7 @@ function Authentication({ onSignedIn, invitation }: { onSignedIn: (account: Acco
     </form>
     <footer><button type="button" className="hosted-text-button" disabled={busy}
       onClick={() => { setRegister(!register); setError('') }}>{register ? 'Back to sign in' : 'Create an account'}</button>
-      <a href="/">Open local board</a></footer>
+      </footer>
   </section></main>
 }
 
@@ -86,11 +85,11 @@ function AccountSettings({ account }: { account: Account }) {
     setBusy(true)
     try {
       await api('/auth/logout', 'POST')
-      location.assign('/hosted')
+      location.assign('/')
     } catch (error) { setError(message(error)); setBusy(false) }
   }
   return <main className="hosted-auth"><section>
-    <a href="/hosted">← Workspaces</a><h1>Account settings</h1>
+    <a href="/">← Workspaces</a><h1>Account settings</h1>
     <dl><dt>Display name</dt><dd>{account.displayName}</dd><dt>Email</dt><dd>{account.email}</dd></dl>
     {error && <p className="hosted-error" role="alert">{error}</p>}
     <div className="hosted-actions">
@@ -102,43 +101,20 @@ function AccountSettings({ account }: { account: Account }) {
 }
 
 function HostedBoard({ account, id }: { account: Account; id: string }) {
-  const [loaded, setLoaded] = useState<{ doc: HostedDocument; drafts: Draft[]; offline?: boolean }>()
+  const [loaded, setLoaded] = useState<HostedDocument>()
   const [error, setError] = useState('')
-  const [recovery, setRecovery] = useState<Draft[]>([])
   useEffect(() => {
     let active = true
-    async function load() {
-      let doc: HostedDocument
-      let offline = false
-      try {
-        doc = await api<HostedDocument>(documentPath(id))
-        void cacheDocument(account.id, doc).catch(() => undefined)
-      } catch (error) {
-        if (error instanceof ApiError && error.status < 500) throw error
-        const cached = await getCachedDocument(account.id, id).catch(() => undefined)
-        if (!cached) throw error
-        doc = cached
-        offline = true
-      }
-      const drafts = await getDrafts(documentScope(account.id, doc)).catch(() => [])
-      if (active) setLoaded({ doc, drafts, offline })
-    }
-    void load().catch(async error => {
-      const drafts = await getDocumentDrafts(account.id, id).catch(() => [])
-      if (active) { setRecovery(drafts); setError(message(error)) }
-    })
+    void api<HostedDocument>(documentPath(id)).then(doc => {
+      if (active) setLoaded(doc)
+    }).catch(error => { if (active) setError(message(error)) })
     return () => { active = false }
   }, [account.id, id])
-  if (error) return <main className="hosted-auth"><section><a href="/hosted">← Workspaces</a>
-    <h1>Document unavailable</h1><p role="alert">{error}</p>
-    {recovery.map(draft => <div key={draft.id} className="dialog-actions">
-      <span>{displayDate(new Date(draft.updatedAt).toISOString())}</span>
-      <button type="button" onClick={() => void exportDocument(draft.snapshot).then(value =>
-        downloadJson(draft.snapshot.metadata.title + '-draft', value))}>Download draft</button>
-    </div>)}
+  if (error) return <main className="hosted-auth"><section><a href="/">← Workspaces</a>
+    <h1>Document unavailable</h1><p role="alert">{error}</p><button onClick={() => location.reload()}>Retry</button>
   </section></main>
   if (!loaded) return <main className="loading">Opening hosted document…</main>
-  return <Workspace key={id} storageMode="hosted" hosted={{ ...loaded, accountId: account.id }} />
+  return <Workspace key={id} hosted={{ doc: loaded, accountId: account.id }} />
 }
 
 type LibraryDialog = { kind: 'workspace'; workspace?: HostedWorkspace } |
@@ -203,6 +179,20 @@ function Dashboard({ account }: { account: Account }) {
     location.assign(documentPath(doc.id))
   }
 
+  async function importLocalBoard() {
+    if (!current) return
+    const snapshot = await readLocalBoardForImport()
+    const fingerprint = await computeBoardFingerprint(snapshot.board)
+    const created = await api<HostedDocument>(workspacePath(current.id) + '/documents', 'POST', {
+      exchange: await exportDocument(snapshot),
+    })
+    const persisted = await api<HostedDocument>(documentPath(created.id))
+    if (persisted.fingerprint !== fingerprint) {
+      throw new Error('The imported board could not be verified. The browser original is unchanged; inspect the new hosted document before retrying.')
+    }
+    location.assign(documentPath(created.id))
+  }
+
   function mutate(doc: DocumentSummary, kind: 'rename' | 'archive' | 'restore' | 'import', values: object = {}) {
     const suffix = kind === 'rename' ? '' : '/' + kind
     return api<MutationResult>(documentPath(doc.id) + suffix, kind === 'rename' ? 'PATCH' : 'POST', {
@@ -219,7 +209,7 @@ function Dashboard({ account }: { account: Account }) {
     setSelected(id)
     setSearch('')
     setShowArchive(false)
-    history.replaceState(null, '', '/hosted?workspace=' + encodeURIComponent(id))
+    history.replaceState(null, '', '/?workspace=' + encodeURIComponent(id))
   }
 
   function openDialog(dialog: LibraryDialog) {
@@ -256,7 +246,7 @@ function Dashboard({ account }: { account: Account }) {
 
   return <main className="hosted-shell">
     <aside className="hosted-sidebar">
-      <a className="hosted-brand" href="/hosted"><LayoutGrid size={19} /> Visual Workspace</a>
+      <a className="hosted-brand" href="/"><LayoutGrid size={19} /> Visual Workspace</a>
       <nav aria-label="Workspaces">
         <div className="hosted-sidebar-title"><span>Workspaces</span>
           <button type="button" aria-label="Create workspace" title="Create workspace" disabled={busy}
@@ -266,7 +256,7 @@ function Dashboard({ account }: { account: Account }) {
           aria-current={item.id === currentId ? 'page' : undefined}
           onClick={() => chooseWorkspace(item.id)}><Folder size={16} /> {item.name}</button>)}
       </nav>
-      <footer><ThemeSwitch compact /><a href="/">Open local board</a><a href="/account">{account.displayName} · Account</a></footer>
+      <footer><ThemeSwitch compact /><a href="/account">{account.displayName} · Account</a></footer>
     </aside>
     <section className="hosted-library" aria-label="Document library">
       <header>
@@ -293,7 +283,7 @@ function Dashboard({ account }: { account: Account }) {
           </button>
           {canEdit && <div className="hosted-actions">
             <button type="button" disabled={busy} onClick={() => void action(async () => {
-              await createDocument(await exportDocument(await readLocalBoardForImport()))
+              await importLocalBoard()
             })}>Import local board</button>
             <label className="hosted-file-button"><Upload size={15} /> Import JSON
               <input type="file" aria-label="Import JSON" accept=".json,application/json" disabled={busy} onChange={event => {

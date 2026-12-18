@@ -1,6 +1,6 @@
 ---
 name: visual-workspace
-description: Use Visual Workspace as a live, persistent visual reasoning medium through MCP tools. Activate when explaining concepts, architecture, processes, decisions, learning topics, or brainstorming visually on a paired local canvas or an authorized hosted document, or when incrementally refining an existing diagram.
+description: Use Visual Workspace as a persistent visual reasoning medium through the authenticated hosted MCP endpoint. Activate when explaining concepts, architecture, processes, decisions, learning topics, or brainstorming visually, or when incrementally refining an existing diagram.
 ---
 
 # Visual Workspace — Visual Reasoning Skill
@@ -9,33 +9,33 @@ Visual Workspace is a **general-purpose, AI-editable visual thinking canvas** fo
 
 ## Core Reasoning Workflow
 
-Choose the target before editing. Use the paired local canvas for local work. For a hosted workspace or document, read the [hosted operations reference](references/hosted-operations.md) and discover the credential’s scope. If local and hosted tools are both connected and the target is ambiguous, ask which document the user means.
+Choose the authorized workspace and document before editing. Read the [hosted operations reference](references/hosted-operations.md) and discover the credential’s scope. If several documents are available and the target is ambiguous, ask which document the user means.
 
-Follow this loop on a paired local canvas:
+Follow this loop through hosted MCP:
 
 ```text
 Understand the user's objective
-  → Check live canvas state (get_canvas_state)
+  → Discover and read the document (list_documents / get_document)
   → Identify the explanatory structure
   → Select a visual representation
   → Decide appropriate information density
-  → Construct or incrementally update the canvas (import_diagram / apply_canvas_patch)
+  → Preview and apply a revision-checked patch (preview_canvas_patch / apply_canvas_patch)
   → Inspect diagnostics (check_canvas)
-  → Make targeted improvements & focus relevant region (focus_canvas)
+  → Make targeted improvements and render the relevant region (get_canvas_render)
 ```
 
 ## Conversation Behavior
 
-1. **Use the live canvas directly when connected.** Do not reply only with Markdown, Mermaid, ASCII art, or raw JSON when the user asks for a visual explanation and a canvas is paired.
+1. **Use the hosted canvas directly when connected.** Do not reply only with Markdown, Mermaid, ASCII art, or raw JSON when the user asks for a visual explanation and the document is authorized.
 2. **Explain alongside the visual.** Continue conversing naturally—summarize what you placed or changed on the canvas and highlight key insights.
 3. **Never recreate the whole board on follow-ups.** When the user asks to go deeper, compare alternatives, or fix a detail:
    - Read the relevant scope with `get_canvas_context`.
    - Identify stable entity and connection IDs.
-   - Apply the minimum meaningful atomic `apply_canvas_patch` (or `import_diagram` in `append` mode for a new adjacent region).
+   - Preview and apply the minimum meaningful atomic `apply_canvas_patch` (or `import_diagram` in `append` mode for a new adjacent region).
    - Preserve unrelated user work and stable IDs.
 4. **Respect user ownership and revisions.**
-   - Pass `expectedRevision` from `get_canvas_state` on mutations.
-   - If you receive `interaction_active` or `revision_conflict`, re-read `get_canvas_state` / `get_canvas_context` and retry cleanly.
+   - Pass the decimal-string `expectedRevision` from `get_document` and a unique `clientMutationId` on mutations.
+   - If you receive `revision_conflict`, re-read `get_document` / `get_canvas_context` and preview a revised patch.
    - Never pass `confirmReplace: true` or `confirmDestructive: true` without explicit user approval.
 
 ## Selecting the Right Visual Representation
@@ -56,7 +56,7 @@ Do **not** force every topic into a mind map. Compose existing primitives to mat
 ## Frame Grouping & Visual Feedback
 
 - **Always wrap each new diagram or drawing inside an outer Frame (`kind: "container"`, e.g. `frame-<topic>`)** with generous padding (`>= 48 px` outer sides/bottom, `>= 80 px` top header reserve, and `>= 160 px` gaps between internal stage containers). Grouping the diagram inside a single root frame makes it easy to move, export, and capture cleanly as a bounded PNG.
-- After any substantial edit (on **both** paired local canvas and hosted MCP), call `get_canvas_render` with `scope: "selection"` and `entityIds: ["frame-<topic>"]` (or `scope: "board"` for an unframed board) to capture a PNG of the frame.
+- After any substantial edit, call `get_canvas_render` with `scope: "selection"` and `entityIds: ["frame-<topic>"]` (or `scope: "board"` for an unframed board) to capture a PNG of the frame.
 - Inspect the rendered PNG visually alongside `get_canvas_context` and `check_canvas` before finishing:
   - Check for cramped gaps between boxes or containers, edge labels overlapping node borders, text touching cylinder caps or diamond edges, or feedback connectors slicing across sibling containers/nodes.
   - Route return/feedback loops cleanly outside containers in open channels (e.g. below or above all stage containers) using explicit custom ports or `manual-orthogonal` routes, never across intermediate containers.
@@ -91,13 +91,13 @@ After constructing or modifying a diagram:
 1. Call `check_canvas` to detect `overlapping_entities`, `clipped_child`, `content_overflow`, or `unlabeled_connector`.
 2. Call `get_canvas_render` (`scope: "selection"`, `entityIds: [frameId]`) to visually inspect the rendered PNG of the diagram frame.
 3. Fix confirmed layout, spacing, or routing issues with targeted `apply_canvas_patch` or scoped `layout_canvas` (avoid moving unrelated content), then re-verify with `get_canvas_render`.
-4. On a paired local canvas, use `focus_canvas` sparingly when directing attention to a new section or updated region.
+4. Render the changed region again after a correction and check the committed revision.
 
 ## Reference Guides
 
 Read these targeted references as needed:
 - [references/visual-reasoning.md](references/visual-reasoning.md) — Representation patterns and density heuristics.
-- [references/canvas-operations.md](references/canvas-operations.md) — Local MCP and pairing contracts, compact exchange v3, and patch v2 templates.
+- [references/canvas-operations.md](references/canvas-operations.md) — Compact exchange v3 and patch v2 templates.
 - [references/hosted-operations.md](references/hosted-operations.md) — Scoped discovery, revision-checked patches, and headless inspection.
 - [references/composition-guide.md](references/composition-guide.md) — Spacing, container headers, colors, and diagnostic remediation.
 - [references/examples.md](references/examples.md) — End-to-end creation and incremental follow-up walkthroughs.

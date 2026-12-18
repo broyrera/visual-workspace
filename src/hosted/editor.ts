@@ -1,13 +1,15 @@
 import type { CommandExecutionContext, DocumentCommand } from '../command-types'
 import { sha256SyncHex } from '../crypto-compat'
-import type { Viewport } from '../domain'
+import type { DocumentSnapshot, Viewport } from '../domain'
 import { createEditor } from '../editor-state'
-import { ApiError, api, documentPath, type HostedDocument, type MutationResult } from './api'
-import { cacheDocument, clearDraft, documentScope, forgetCachedDocument, saveDraft, type Draft } from './cache'
+import { ApiError, api, documentPath, type CommandMutation, type HostedDocument, type MutationResult } from './api'
 import { createCollaboration } from './collaboration'
 
-export type HostedStatus = 'Saving…' | 'Saved to workspace' | 'Offline · draft pending' |
-  'Conflict · draft pending' | 'Save paused · draft pending' | 'Draft storage unavailable' | 'Read only' | 'Access revoked'
+export type HostedStatus = 'Saving…' | 'Saved to workspace' | 'Offline · unsaved changes' |
+  'Conflict · unsaved changes' | 'Save paused · unsaved changes' | 'Read only' | 'Access revoked'
+
+type PendingMutation = Omit<CommandMutation, 'expectedRevision'> & { expectedRevision?: string }
+export type UnsavedDraft = { baseRevision: string; snapshot: DocumentSnapshot; pending: PendingMutation[] }
 
 const encoder = new TextEncoder()
 const sha = (input: string) => sha256SyncHex(encoder.encode(input))
@@ -30,16 +32,13 @@ export function createHostedEditor(
   const original = editor.getState()
   let readOnly = initial.role === 'viewer' || !!initial.archivedAt
   let revoked = false
-  const draftId = crypto.randomUUID()
-  const scope = documentScope(accountId, initial)
-  const pending: Draft['pending'] = []
+  const pending: PendingMutation[] = []
   let canonical = initial
   let blocked = false
   let confirmationRequired = false
   let running = false
   let detached = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let draftWrites = Promise.resolve()
   let latestRevision = BigInt(initial.revision)
   let resyncRequested = false
   let fetching = false
@@ -60,7 +59,7 @@ export function createHostedEditor(
   function setAccess(value: boolean) {
     if (readOnly === value || revoked) return
     readOnly = value
-    if (pending.length) status('Save paused · draft pending', value ? 'Your access changed. Download your draft or retry when editing is restored.' : 'Editing is available. Retry your pending changes.')
+    if (pending.length) status('Save paused · unsaved changes', value ? 'Your access changed. Download the unsaved document before leaving.' : 'Editing is available. Retry your pending changes.')
     else status(value ? 'Read only' : 'Saved to workspace')
   }
 
@@ -87,7 +86,6 @@ export function createHostedEditor(
       if (BigInt(doc.revision) > BigInt(canonical.revision)) {
         canonical = doc
         needsApply = true
-        void cacheDocument(accountId, doc).catch(() => undefined)
         applyCanonical()
       }
     }).catch(error => {
@@ -128,26 +126,16 @@ export function createHostedEditor(
       readOnly = true
       status('Access revoked', code === 'session_expired' ?
         'Your session ended. Sign in again to continue.' : 'Your workspace access ended.')
-      void forgetCachedDocument(accountId, canonical).catch(() => undefined)
     },
   })
 
-  function draft(): Draft {
+  function draft(): UnsavedDraft {
     const current = editor.getState()
     return {
-      id: draftId, scope, baseRevision: canonical.revision,
+      baseRevision: canonical.revision,
       snapshot: { ...current.history.present, viewport: current.viewport },
-      pending: pending.map(item => ({ ...item })), updatedAt: Date.now(),
+      pending: pending.map(item => ({ ...item })),
     }
-  }
-
-  function persistDraft() {
-    const record = draft()
-    const write = draftWrites.catch(() => undefined).then(() =>
-      record.pending.length ? saveDraft(record).then(() => undefined) : clearDraft(draftId))
-    draftWrites = write
-    void write.catch(() => status('Draft storage unavailable', 'Download the recovery copy to keep your draft.'))
-    return write
   }
 
   async function flush() {
@@ -159,15 +147,12 @@ export function createHostedEditor(
         status('Saving…')
         const item = pending[0]
         item.expectedRevision ??= canonical.revision
-        await persistDraft()
         const saved = await api<MutationResult>(documentPath(initial.id) + '/mutations', 'POST', item)
         if (revoked) return
         canonical = saved.document
         pending.shift()
         needsApply = true
-        void cacheDocument(accountId, canonical).catch(() => undefined)
         applyCanonical()
-        await persistDraft()
       }
       if (!revoked && !pending.length) status(readOnly ? 'Read only' : 'Saved to workspace')
     } catch (error) {
@@ -184,11 +169,11 @@ export function createHostedEditor(
         const conflict = error.code === 'revision_conflict'
         confirmationRequired = error.code === 'confirmation_required'
         blocked = error.status < 500 && error.status !== 429
-        status(conflict ? 'Conflict · draft pending' : 'Save paused · draft pending', error.message)
+        status(conflict ? 'Conflict · unsaved changes' : 'Save paused · unsaved changes', error.message)
       } else if (error instanceof TypeError || error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name)) {
-        status('Offline · draft pending', 'The server could not be reached. Retry when connected.')
+        status('Offline · unsaved changes', 'The server could not be reached. Retry while this tab remains open.')
       } else {
-        status('Draft storage unavailable', 'Download the recovery copy before leaving.')
+        status('Save paused · unsaved changes', 'Download the unsaved document before leaving.')
       }
     } finally {
       running = false
@@ -208,7 +193,7 @@ export function createHostedEditor(
   function prepare(commands: DocumentCommand[]) {
     if (readOnly || blocked || pending.length >= 256) {
       const message = readOnly ? 'This hosted document is read only.' :
-        blocked ? 'Resolve the paused save or recover the draft before editing.' : 'Wait for the pending saves to finish.'
+        blocked ? 'Resolve the paused save or download the unsaved document before editing.' : 'Wait for the pending saves to finish.'
       return { ok: false as const, issues: [{ code: 'invalid_precondition' as const, path: 'commands', message }] }
     }
     const destructive = commands.some(command => command.type === 'deleteEntities' || command.type === 'deleteConnections' ||
@@ -218,9 +203,8 @@ export function createHostedEditor(
       context: previewContext(initial.id, accountId, clientMutationId) }
   }
 
-  function enqueue(item: Draft['pending'][number]) {
+  function enqueue(item: PendingMutation) {
     pending.push(item)
-    void persistDraft().catch(() => undefined)
     status('Saving…')
     clearTimeout(timer)
     timer = setTimeout(() => void flush(), 120)
@@ -257,7 +241,7 @@ export function createHostedEditor(
     get readOnly() { return readOnly },
     get revoked() { return revoked },
     get revision() { return canonical.revision },
-    get hasDraft() { return pending.length > 0 },
+    get hasUnsavedChanges() { return pending.length > 0 },
     get needsConfirmation() { return confirmationRequired },
     get canRetry() { return !readOnly && !revoked && pending.length > 0 && (!blocked || confirmationRequired) },
     attach() {

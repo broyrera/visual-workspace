@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-export const DEFAULT_BRIDGE_PORT = '47832'
 export const MCP_SERVER_NAME = 'visual-workspace'
 export const SKILL_NAME = 'visual-workspace'
 
@@ -26,28 +24,13 @@ export function detectRepoRoot(fromDir = __dirname) {
 }
 
 export async function verifyMcpEntrypoint(repoRoot, nodeExecPath = process.execPath) {
-  const entrypoint = path.join(repoRoot, 'server', 'mcp-server.ts')
+  const entrypoint = path.join(repoRoot, 'server', 'remote-mcp-stdio.ts')
   if (!(await pathExists(entrypoint))) {
     throw new Error(`MCP server entrypoint not found at ${entrypoint}`)
   }
   const skillFile = path.join(repoRoot, 'skills', SKILL_NAME, 'SKILL.md')
   if (!(await pathExists(skillFile))) {
     throw new Error(`Visual Workspace skill not found at ${skillFile}`)
-  }
-
-  // Verify the actual Node executable supports --experimental-strip-types and parses the entrypoint
-  try {
-    execFileSync(nodeExecPath, ['--experimental-strip-types', '--check', entrypoint], {
-      stdio: 'pipe',
-      cwd: repoRoot,
-    })
-  } catch (error) {
-    const stderr = error && typeof error === 'object' && 'stderr' in error
-      ? String(error.stderr ?? '').trim()
-      : ''
-    throw new Error(
-      `Node executable (${nodeExecPath}) failed to validate ${entrypoint}.${stderr ? `\n${stderr}` : ''}`,
-    )
   }
 
   return {
@@ -128,6 +111,9 @@ export async function upsertMcpConfig(configPath, entry, { dryRun = false } = {}
       : {}),
     ...entry.env,
   }
+  delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_HOST
+  delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_PORT
+  delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_TOKEN
 
   const nextEntry = {
     command: entry.command,
@@ -214,10 +200,14 @@ export async function syncSkillDirectory(sourceDir, targetDir, { dryRun = false 
 
 export async function runAntigravitySetup(options = {}) {
   const repoRoot = options.repoRoot ?? detectRepoRoot()
-  const host = options.host ?? process.env.VISUAL_WORKSPACE_BRIDGE_HOST ?? undefined
-  const port = String(options.port ?? process.env.VISUAL_WORKSPACE_BRIDGE_PORT ?? DEFAULT_BRIDGE_PORT)
-  const token = options.token ?? process.env.VISUAL_WORKSPACE_BRIDGE_TOKEN ?? undefined
+  const url = options.url ?? process.env.VISUAL_WORKSPACE_MCP_URL
+  const token = options.token ?? process.env.VISUAL_WORKSPACE_AGENT_TOKEN
   const dryRun = Boolean(options.dryRun)
+  if (!url || !/^https:\/\//.test(url) && !/^http:\/\/127\.0\.0\.1(?::\d+)?\//.test(url)) {
+    throw new Error('Set --url to the HTTPS hosted /mcp endpoint (or a loopback HTTP endpoint).')
+  }
+  if (new URL(url).pathname !== '/mcp') throw new Error('The hosted MCP URL must end in /mcp.')
+  if (!token) throw new Error('Set VISUAL_WORKSPACE_AGENT_TOKEN or pass --token with a scoped agent credential.')
 
   const verified = await verifyMcpEntrypoint(repoRoot, options.nodeExecPath)
   const targets = await detectAntigravityTargets({
@@ -229,9 +219,8 @@ export async function runAntigravitySetup(options = {}) {
     command: verified.nodeExecPath,
     args: ['--experimental-strip-types', verified.entrypoint],
     env: {
-      ...(host ? { VISUAL_WORKSPACE_BRIDGE_HOST: host } : {}),
-      VISUAL_WORKSPACE_BRIDGE_PORT: port,
-      ...(token ? { VISUAL_WORKSPACE_BRIDGE_TOKEN: token } : {}),
+      VISUAL_WORKSPACE_MCP_URL: url,
+      VISUAL_WORKSPACE_AGENT_TOKEN: token,
     },
   }
 
@@ -247,7 +236,7 @@ export async function runAntigravitySetup(options = {}) {
 
   return {
     repoRoot,
-    port,
+    url,
     dryRun,
     verified,
     mcpResults,
@@ -260,8 +249,7 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--dry-run') opts.dryRun = true
-    else if (arg === '--host' && argv[i + 1]) opts.host = argv[++i]
-    else if (arg === '--port' && argv[i + 1]) opts.port = argv[++i]
+    else if (arg === '--url' && argv[i + 1]) opts.url = argv[++i]
     else if (arg === '--token' && argv[i + 1]) opts.token = argv[++i]
     else if (arg === '--dir' && argv[i + 1]) opts.overrideDir = argv[++i]
   }
@@ -277,7 +265,7 @@ async function main() {
   console.log(`Repository:   ${result.repoRoot}`)
   console.log(`Node binary:  ${result.verified.nodeExecPath}`)
   console.log(`MCP entry:    ${result.verified.entrypoint}`)
-  console.log(`Bridge port:  ${result.port}`)
+  console.log(`MCP URL:      ${result.url}`)
 
   console.log('\nMCP Server Registration:')
   for (const item of result.mcpResults) {
@@ -292,15 +280,9 @@ async function main() {
 
   console.log('\nNext Steps:')
   console.log('  1. Restart or reload Google Antigravity so it discovers the visual-workspace MCP server & skill.')
-  console.log(`  2. Start Visual Workspace in this repo:\n       cd "${result.repoRoot}" && npm run dev`)
-  console.log('  3. Once Antigravity starts the visual-workspace MCP server, check the pairing token in:')
-  console.log(`       ${path.join(result.repoRoot, '.visual-workspace-bridge.json')}`)
-  console.log('  4. Click the "Agent offline" pill in the Visual Workspace top bar, paste the token, and click Connect.')
-  console.log('     (Or open the Quick pair URL printed by the MCP server.)')
+  console.log('  2. Open the hosted workspace and confirm the credential is active under AI Integrations.')
   console.log('\nTroubleshooting:')
-  console.log('  - Verify the server starts standalone: npm run mcp')
-  console.log('  - If you want a stable pairing token across restarts, re-run with:')
-  console.log('      npm run setup:antigravity -- --token <your-secret-token>')
+  console.log('  - Check the hosted /mcp URL, credential scope, and expiry.')
   console.log('  - In Antigravity, inspect MCP status under Additional Options (...) > MCP Servers.\n')
 }
 

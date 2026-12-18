@@ -13,11 +13,11 @@ Suppose the user already has `technical-concept.json` (Database Transaction Isol
 
 > "Add PostgreSQL's MVCC note to Repeatable Read, and show how Serializable Snapshot Isolation (SSI) detects write skew."
 
-1. Call `get_canvas_state` → get `documentId`, `editorRevision`, `contentFingerprint`.
+1. Call `get_document` → get `documentId`, `revision`, `fingerprint`.
 2. Call `get_canvas_context` (`scope: "board"`) → find `iso-repeatable` and `iso-serializable`.
-3. Call `apply_canvas_patch` with `expectedRevision` and two atomic operations:
+3. Call `preview_canvas_patch`, then `apply_canvas_patch` with `expectedRevision`, `clientMutationId`, and two atomic operations:
    - `entity.update` on `iso-repeatable` appending the PostgreSQL snapshot detail to `body`.
    - `entity.create` adding a compact explanatory card `ssi-mechanism` ("SSI Conflict Detection") + `connection.create` linking `iso-serializable` → `ssi-mechanism` (`title: "Tracks rw-antidependencies"`).
 4. Call `check_canvas` → confirm 0 overlaps or clipping.
-5. Call `focus_canvas` (`entityIds: ["iso-repeatable", "iso-serializable", "ssi-mechanism"]`) so the user sees the exact update.
+5. Call `get_canvas_render` for the changed region to inspect the result.
 6. Reply concisely explaining the addition without dumping raw JSON.

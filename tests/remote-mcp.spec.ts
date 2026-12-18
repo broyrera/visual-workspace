@@ -60,6 +60,10 @@ test('the hosted agent credential works over the stdio relay and broadcasts edit
     expect(result?.createdIds).toEqual(['agent-created-node'])
     await expect(page.getByText('Persisted by hosted agent', { exact: true })).toBeVisible()
     await expect(page.getByTitle('Last edit by AI agent Acceptance agent')).toBeVisible()
+    const rendered = await relay.callTool({ name: 'get_canvas_render', arguments: { documentId, scope: 'board', maxWidth: 640 } })
+    expect(rendered.isError ?? false).toBe(false)
+    const content = rendered.content as { type: string; mimeType?: string; data?: string }[]
+    expect(content.some(item => item.type === 'image' && item.mimeType === 'image/png' && (item.data?.length ?? 0) > 100)).toBe(true)
     await page.reload()
     await expect(page.getByText('Persisted by hosted agent', { exact: true })).toBeVisible()
   } finally {

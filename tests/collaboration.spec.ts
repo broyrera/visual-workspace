@@ -1,5 +1,4 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
-import { savedBoard } from './storage'
 
 const origin = process.env.PLAYWRIGHT_HOSTED_URL
 const password = 'workspace-sharing-password'
@@ -27,7 +26,7 @@ async function addNode(page: Page, title: string, x: number, y: number) {
   await page.getByRole('button', { name: 'Create node' }).click()
 }
 
-test('two authenticated editors share live changes and presence, recover drafts, and lose access on removal', async ({ browser }) => {
+test('two authenticated editors share live changes and presence, expose unsaved edits, and lose access on removal', async ({ browser }) => {
   test.skip(!origin, 'Set PLAYWRIGHT_HOSTED_URL to the running hosted application.')
   test.setTimeout(85_000)
   const contextA = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -110,16 +109,17 @@ test('two authenticated editors share live changes and presence, recover drafts,
     await rename(owner, 'Winning owner revision')
     await expect(owner.getByText('Saved to workspace', { exact: true })).toBeVisible()
     releaseWrite()
-    await expect(peer.getByText('Conflict · draft pending', { exact: true })).toBeVisible()
+    await expect(peer.getByText('Conflict · unsaved changes', { exact: true })).toBeVisible()
     await expect(peer.getByText('Rejected peer draft', { exact: true })).toBeVisible()
-    await peer.getByRole('button', { name: 'Recover drafts' }).click()
+    await peer.getByRole('button', { name: 'Unsaved changes' }).click()
     const [draft] = await Promise.all([peer.waitForEvent('download'),
-      peer.getByRole('button', { name: 'Download draft' }).click()])
-    expect(draft.suggestedFilename()).toBe('Rejected-peer-draft-draft.json')
+      peer.getByRole('button', { name: 'Download unsaved document' }).click()])
+    expect(draft.suggestedFilename()).toBe('Rejected-peer-draft-unsaved.json')
     await peer.unroute(mutationPath)
+    peer.once('dialog', dialog => void dialog.accept())
     await peer.reload()
     await expect(peer.getByText('Winning owner revision', { exact: true })).toBeVisible()
-    await expect(peer.getByRole('button', { name: 'Recover drafts' })).toBeVisible()
+    await expect(peer.getByRole('button', { name: 'Unsaved changes' })).toHaveCount(0)
     await expect(peer.getByText('Live · Shared', { exact: true })).toBeVisible()
 
     disconnected = true
@@ -149,13 +149,11 @@ test('two authenticated editors share live changes and presence, recover drafts,
     owner.once('dialog', dialog => dialog.accept())
     await owner.getByRole('button', { name: 'Remove Workspace Editor' }).click()
     await expect(peer.getByRole('heading', { name: 'Document access ended' })).toBeVisible()
-    await expect(peer.getByRole('button', { name: 'Download draft' })).toBeVisible()
     expect((await contextB.request.get(apiUrl)).status()).toBe(404)
     await peer.reload()
     await expect(peer.getByRole('heading', { name: 'Document unavailable' })).toBeVisible()
-    await expect(peer.getByRole('button', { name: 'Download draft' })).toBeVisible()
     await peer.goto(app() + '/')
-    expect((await savedBoard(peer)).board.entities.length).toBeGreaterThan(0)
+    await expect(peer.getByRole('heading', { name: 'Personal' })).toBeVisible()
   } finally {
     await Promise.all([contextA.close(), contextB.close()])
   }

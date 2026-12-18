@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { decode, hierarchy, incidentIndex, project } from './domain.ts'
 import { makeLink, reparent } from './commands.ts'
-import { createSaveQueue } from './save-queue.ts'
 import { BoxIndex } from './spatial.ts'
 import { seed } from './seed.ts'
 
@@ -39,30 +38,4 @@ test('spatial lookup covers negative cells, large drawings and endpoint exclusio
   assert.equal(index.intersects({ x: -250, y: -105, width: 0, height: 0 }), true)
   assert.equal(index.intersects({ x: -250, y: -105, width: 0, height: 0 }, 3, box => box === card), false)
   assert.equal(index.intersects({ x: 11000, y: 11000, width: 1, height: 1 }), true)
-})
-
-test('save queue serializes an in-flight write, coalesces newer edits and can recover after failure', async () => {
-  const writes: number[] = []
-  const statuses: unknown[] = []
-  let release!: () => void
-  const wait = new Promise<void>(resolve => { release = resolve })
-  const queue = createSaveQueue<number>(async value => {
-    writes.push(value)
-    if (value === 2) await wait
-    if (value === 5) throw new Error('quota')
-  }, error => statuses.push(error), 1000)
-  queue.schedule(1); queue.schedule(2)
-  const pending = queue.flush()
-  await Promise.resolve()
-  queue.schedule(3); queue.schedule(4)
-  release()
-  await pending
-  assert.deepEqual(writes, [2, 4])
-  assert.deepEqual(statuses, [undefined])
-  queue.schedule(5)
-  await queue.flush()
-  assert.match(String(statuses.at(-1)), /quota/)
-  queue.schedule(6)
-  await queue.flush()
-  assert.equal(statuses.at(-1), undefined)
 })

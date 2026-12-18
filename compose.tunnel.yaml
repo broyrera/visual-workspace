@@ -1,0 +1,7 @@
+# Use with compose.production.yaml when cloudflared runs on the Docker host.
+services:
+  caddy:
+    profiles: [direct-https]
+  workspace:
+    ports:
+      - "127.0.0.1:${VISUAL_WORKSPACE_TUNNEL_PORT:-8080}:8080"

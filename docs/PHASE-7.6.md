@@ -1,5 +1,7 @@
 # Phase 7.6 — Remote MCP and hosted AI collaboration
 
+> Historical phase record. The current application is fully hosted at `/`, local MCP pairing has been removed, and hosted `get_canvas_render` returns a headless PNG. Use the [current README](../README.md) for setup.
+
 ## Start the hosted API
 
 Run from the repository root.

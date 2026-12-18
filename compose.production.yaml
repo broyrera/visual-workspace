@@ -38,6 +38,7 @@ services:
       VISUAL_WORKSPACE_API_ADDR: 0.0.0.0:8080
       VISUAL_WORKSPACE_ORIGIN: ${VISUAL_WORKSPACE_ORIGIN:?Set the public HTTPS origin}
       VISUAL_WORKSPACE_DATABASE_URL_FILE: /run/secrets/database_url
+      VISUAL_WORKSPACE_INTERNAL_DATABASE: "1"
       VISUAL_WORKSPACE_TRUSTED_PROXY: ${VISUAL_WORKSPACE_TRUSTED_PROXY:-}
       GOMEMLIMIT: 384MiB
     secrets: [database_url]
@@ -45,7 +46,7 @@ services:
       - edge
       - backend
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/readyz', {headers: {host: new URL(process.env.VISUAL_WORKSPACE_ORIGIN).host}}).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "require('node:http').get({hostname:'127.0.0.1',port:8080,path:'/readyz',headers:{Host:new URL(process.env.VISUAL_WORKSPACE_ORIGIN).host}},r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))"]
       interval: 5s
       timeout: 3s
       retries: 12

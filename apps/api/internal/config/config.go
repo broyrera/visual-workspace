@@ -9,15 +9,16 @@ import (
 )
 
 type Config struct {
-	Address        string
-	NodeBinary     string
-	WorkerEntry    string
-	DatabaseURL    string
-	Origin         string
-	WebDirectory   string
-	Development    bool
-	ProductionHost string
-	TrustedProxy   netip.Addr
+	Address          string
+	NodeBinary       string
+	WorkerEntry      string
+	DatabaseURL      string
+	Origin           string
+	WebDirectory     string
+	Development      bool
+	InternalDatabase bool
+	ProductionHost   string
+	TrustedProxy     netip.Addr
 }
 
 func env(key, fallback string) string {
@@ -33,9 +34,10 @@ func Load() (Config, error) {
 		NodeBinary:  env("VISUAL_WORKSPACE_NODE", "node"),
 		WorkerEntry: env("VISUAL_WORKSPACE_ENGINE_ENTRY", "../engine-worker/src/main.ts"),
 
-		Origin:       os.Getenv("VISUAL_WORKSPACE_ORIGIN"),
-		WebDirectory: os.Getenv("VISUAL_WORKSPACE_WEB_DIR"),
-		Development:  os.Getenv("VISUAL_WORKSPACE_DEV") == "1",
+		Origin:           os.Getenv("VISUAL_WORKSPACE_ORIGIN"),
+		WebDirectory:     os.Getenv("VISUAL_WORKSPACE_WEB_DIR"),
+		Development:      os.Getenv("VISUAL_WORKSPACE_DEV") == "1",
+		InternalDatabase: os.Getenv("VISUAL_WORKSPACE_INTERNAL_DATABASE") == "1",
 	}
 	var err error
 	cfg.DatabaseURL, err = loadDatabaseURL()

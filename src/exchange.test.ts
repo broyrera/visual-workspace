@@ -16,7 +16,6 @@ import {
 import type { LayoutProvider } from './layout.ts'
 import { patchSchema } from './patch.ts'
 import { seed } from './seed.ts'
-import { openBoardWithStore, storageKey, type BoardStoreAdapter, type StoredSnapshot } from './storage.ts'
 
 const sampleMeta = createMetadata(
   'Product foundations',
@@ -502,61 +501,6 @@ test('layout provider warnings propagate and incomplete or invalid provider plan
   const posB = entityPos(incompleteRes.board, 'b')!
   const posC = entityPos(incompleteRes.board, 'c')!
   assert.notDeepEqual(posB, posC)
-})
-
-test('storage migration normalizes latest concurrent record inside transaction', async () => {
-  let row: StoredSnapshot | undefined = {
-    id: storageKey,
-    board: seed,
-    viewport: { x: 0, y: 0, zoom: 1 },
-    revision: 1,
-  }
-  const newerBoard: Board = {
-    ...seed,
-    entities: seed.entities.map(n => n.id === 'workspace' ? { ...(n as MindmapEntity), title: 'Concurrent Newer Title' } : n),
-  }
-  const newerViewport = { x: 120, y: 80, zoom: 1.25 }
-  let mutatedBetweenReads = false
-
-  const store: BoardStoreAdapter = {
-    async get() { return row },
-    async add(record) { row = record },
-    async put(record) { row = record },
-    async runMigration(fn) {
-      if (!mutatedBetweenReads) {
-        mutatedBetweenReads = true
-        row = { id: storageKey, board: newerBoard, viewport: newerViewport, revision: 2 }
-      }
-      return fn()
-    },
-    isConstraintError: () => false,
-  }
-
-  const opened = await openBoardWithStore(store, () => null)
-  assert.equal(opened.revision, 2)
-  assert.deepEqual(opened.viewport, newerViewport)
-  assert.equal((opened.board.entities.find(n => n.id === 'workspace') as MindmapEntity | undefined)?.title, 'Concurrent Newer Title')
-  assert.equal((row?.board.entities.find(n => n.id === 'workspace') as MindmapEntity | undefined)?.title, 'Concurrent Newer Title')
-  assert.ok(row?.metadata?.id)
-
-  const existingMeta = createMetadata('Shared Title', 'concurrent-doc-id')
-  let reads = 0
-  const raceStore: BoardStoreAdapter = {
-    async get() {
-      reads++
-      return reads === 1
-        ? { id: storageKey, board: seed, viewport: { x: 0, y: 0, zoom: 1 }, revision: 1 }
-        : { id: storageKey, metadata: existingMeta, board: newerBoard, viewport: newerViewport, revision: 3 }
-    },
-    async add() {},
-    async put() { assert.fail('Should not overwrite concurrent migrated record') },
-    async runMigration(fn) { return fn() },
-    isConstraintError: () => false,
-  }
-  const raced = await openBoardWithStore(raceStore, () => null)
-  assert.equal(raced.metadata.id, 'concurrent-doc-id')
-  assert.equal(raced.revision, 3)
-  assert.equal((raced.board.entities.find(n => n.id === 'workspace') as MindmapEntity | undefined)?.title, 'Concurrent Newer Title')
 })
 
 test('context export exposes internal hierarchy connection IDs, labels, notes, and styles', async () => {
