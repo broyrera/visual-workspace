@@ -97,3 +97,84 @@ test('manual routes retain ERD ports, semantics and geometry through moves, undo
   assert.equal(dispatchCommand({ type: 'moveEntities', moves: [{ id: 'a', delta: { x: 0, y: 25 } }] }).ok, true)
   assert.ok(visible().vertices!.some(point => point.y === -65 + delta.y))
 })
+
+test('draw.io orthogonal routing uses symmetric face midpoints, clean L-bends, port wrap-around, and staggered obstacle corridors', () => {
+  const orth = { ...defaultStyle, routing: 'orthogonal' as const }
+  // 1. Overlapping Y row: exits East center, enters West center at exact midpoint regardless of ID
+  const boxA = { x: 100, y: 100, width: 120, height: 60 }
+  const boxB = { x: 320, y: 120, width: 120, height: 60 }
+  const row1 = routeConnector({ id: 'edge-alpha', source: boxA, target: boxB, style: orth, title: '', lane: 0, proxy: false, obstacles: [] })
+  const row2 = routeConnector({ id: 'edge-zeta-999', source: boxA, target: boxB, style: orth, title: '', lane: 0, proxy: false, obstacles: [] })
+  assert.deepEqual(row1.vertices, [
+    { x: 220, y: 130 },
+    { x: 270, y: 130 },
+    { x: 270, y: 150 },
+    { x: 320, y: 150 },
+  ])
+  assert.deepEqual(row1.vertices, row2.vertices)
+
+  // 2. Diagonal boxes with clear gaps produce a clean 1-bend L-route at cardinal midpoints
+  const diagTarget = { x: 320, y: 240, width: 120, height: 60 }
+  const diag = routeConnector({ id: 'diag', source: boxA, target: diagTarget, style: orth, title: '', lane: 0, proxy: false, obstacles: [] })
+  assert.equal(diag.vertices?.length, 3)
+  assert.deepEqual(diag.vertices, [
+    { x: 220, y: 130 },
+    { x: 380, y: 130 },
+    { x: 380, y: 240 },
+  ])
+
+  // 3. Free point to vertically stacked boxes never grazes target borders
+  const origin = { x: 50, y: 220, width: 0, height: 0 }
+  const upper = { x: 220, y: 60, width: 120, height: 60 }
+  const lower = { x: 190, y: 340, width: 120, height: 60 }
+  const rUpper = routeConnector({ id: 'u1', source: origin, target: upper, style: orth, title: '', lane: 0, proxy: false, obstacles: [] })
+  const rLower = routeConnector({ id: 'l2', source: origin, target: lower, style: orth, title: '', lane: 0, proxy: false, obstacles: [] })
+  assert.deepEqual(rUpper.vertices, [{ x: 50, y: 220 }, { x: 50, y: 90 }, { x: 220, y: 90 }])
+  assert.deepEqual(rLower.vertices, [{ x: 50, y: 220 }, { x: 50, y: 370 }, { x: 190, y: 370 }])
+
+  // 4. Backward fixed port exits outward and wraps around sourceBox without slicing through it
+  const sourceWithEastPort = createSemanticEntity('erd-table', 'src', { x: 240, y: 120 }, {
+    name: 'src', columns: [{ id: 'c1', name: 'id', dataType: 'uuid', nullable: false, primaryKey: true }],
+  })
+  const portSourceEntity = {
+    kind: 'shape' as const,
+    shape: 'rectangle' as const,
+    ports: [{ id: 'out-e', position: { mode: 'perimeter' as const, edge: 'right' as const, offset: 0.5 } }],
+  }
+  const behindTarget = { x: 40, y: 120, width: 120, height: 60 }
+  const wrap = routeConnector({
+    id: 'wrap',
+    source: { x: 240, y: 120, width: 120, height: 60 },
+    target: behindTarget,
+    sourceEntity: portSourceEntity,
+    sourceAnchor: { mode: 'port', portId: 'out-e' },
+    style: orth,
+    title: '',
+    lane: 0,
+    proxy: false,
+    obstacles: [],
+  })
+  void sourceWithEastPort
+  assert.ok(wrap.vertices && wrap.vertices.length >= 4)
+  assert.ok(wrap.vertices[1].x > wrap.vertices[0].x, 'must leave East port rightward before wrapping')
+  assert.ok(wrap.segments.slice(1).every(seg =>
+    seg.end.x <= 240 || seg.start.x >= 360 || seg.start.y <= 120 || seg.start.y >= 180,
+  ), 'interior segments must not cut through sourceBox')
+
+  // 5. Staggered obstacles requiring multi-turn corridor search
+  const s = { x: 0, y: 100, width: 60, height: 40 }
+  const t = { x: 400, y: 100, width: 60, height: 40 }
+  const obs1 = { x: 140, y: 40, width: 60, height: 140 }
+  const obs2 = { x: 260, y: 100, width: 60, height: 160 }
+  const multi = routeConnector({ id: 'multi', source: s, target: t, style: orth, title: '', lane: 0, proxy: false, obstacles: [obs1, obs2] })
+  assert.ok(multi.vertices && multi.vertices.length >= 4)
+  assert.ok(multi.segments.every(seg => seg.orientation !== 'diagonal'))
+  for (const seg of multi.segments) {
+    const minX = Math.min(seg.start.x, seg.end.x), maxX = Math.max(seg.start.x, seg.end.x)
+    const minY = Math.min(seg.start.y, seg.end.y), maxY = Math.max(seg.start.y, seg.end.y)
+    for (const obs of [obs1, obs2]) {
+      const hits = maxX >= obs.x - 12 && minX <= obs.x + obs.width + 12 && maxY >= obs.y - 12 && minY <= obs.y + obs.height + 12
+      assert.equal(hits, false, `segment (${seg.start.x},${seg.start.y})->(${seg.end.x},${seg.end.y}) hit padded obstacle`)
+    }
+  }
+})

@@ -1,5 +1,5 @@
 import { normalizeRoute, rebaseRoute, repairRouteEndpoints, routeSegments } from './editable-route.ts'
-import { automaticOrthogonalRoute } from './obstacle-route.ts'
+import { automaticOrthogonalRoute, oppositeDirection, type CardinalDirection } from './obstacle-route.ts'
 export * from './editable-route.ts'
 import type { CustomConnectionPort, EditableRoute } from '../domain/entities.ts'
 import type { AnchorSpec, ConnectionLabel, Link, LinkStyle, Point, VisualEntity } from '../domain/domain.ts'
@@ -112,10 +112,243 @@ function roundedElbowPath(polyline: Point[], radius = 8): string {
   return parts.join(' ')
 }
 
-function elbowChannelOffset(id: string): number {
-  let hash = 0
-  for (let i = 0; i < id.length; i++) hash = ((hash << 5) - hash + id.charCodeAt(i)) | 0
-  return ((Math.abs(hash) % 5) - 2) * 12
+function hasBoxSize(box: Box): boolean {
+  return box.width > 0 && box.height > 0
+}
+
+function nearestEdgeDirection(nx: number, ny: number): CardinalDirection {
+  const distances: Array<[CardinalDirection, number]> = [
+    ['W', Math.abs(nx)],
+    ['E', Math.abs(1 - nx)],
+    ['N', Math.abs(ny)],
+    ['S', Math.abs(1 - ny)],
+  ]
+  distances.sort((u, v) => u[1] - v[1])
+  return distances[0][0]
+}
+
+function resolveFixedDirection(
+  entity: AnchorEntityHint | undefined,
+  box: Box,
+  anchor: AnchorSpec | undefined,
+  resolvedPoint: Point,
+): CardinalDirection | undefined {
+  if (!hasBoxSize(box) || !anchor) return undefined
+  if (anchor.mode === 'port') {
+    const port = entity?.ports?.find(item => item.id === anchor.portId)
+    if (port) {
+      if (port.position.mode === 'perimeter') {
+        return port.position.edge === 'top' ? 'N'
+          : port.position.edge === 'right' ? 'E'
+          : port.position.edge === 'bottom' ? 'S'
+          : 'W'
+      }
+      return nearestEdgeDirection(port.position.x, port.position.y)
+    }
+    return resolvedPoint.x <= box.x + box.width / 2 ? 'W' : 'E'
+  }
+  if (anchor.mode === 'perimeter') {
+    return nearestEdgeDirection(anchor.nx, anchor.ny)
+  }
+  return undefined
+}
+
+function faceAnchorPoint(
+  entity: AnchorEntityHint | undefined,
+  box: Box,
+  dir: CardinalDirection,
+  lane: number,
+): Point {
+  if (!hasBoxSize(box)) return boxCenter(box)
+  const center = boxCenter(box)
+  const spread = (span: number, centerCoord: number, origin: number) => {
+    if (lane === 0 || span <= 24) return centerCoord
+    const min = origin + span * 0.25
+    const max = origin + span * 0.75
+    return Math.max(min, Math.min(max, centerCoord + lane))
+  }
+  const target: Point = dir === 'N' ? { x: spread(box.width, center.x, box.x), y: box.y }
+    : dir === 'S' ? { x: spread(box.width, center.x, box.x), y: box.y + box.height }
+    : dir === 'E' ? { x: box.x + box.width, y: spread(box.height, center.y, box.y) }
+    : { x: box.x, y: spread(box.height, center.y, box.y) }
+  return resolveAnchor(entity, box, target)
+}
+
+function pickFreeBoxDirection(point: Point, box: Box): CardinalDirection {
+  const center = boxCenter(box)
+  const gapRight = box.x - point.x
+  const gapLeft = point.x - (box.x + box.width)
+  const gapDown = box.y - point.y
+  const gapUp = point.y - (box.y + box.height)
+  const insideY = point.y >= box.y - 12 && point.y <= box.y + box.height + 12
+  const insideX = point.x >= box.x - 12 && point.x <= box.x + box.width + 12
+  if (insideY && (gapRight > 0 || gapLeft > 0)) return point.x <= center.x ? 'W' : 'E'
+  if (insideX && (gapDown > 0 || gapUp > 0)) return point.y <= center.y ? 'N' : 'S'
+  const gapX = Math.max(gapRight, gapLeft)
+  const gapY = Math.max(gapDown, gapUp)
+  if (gapX >= gapY) return point.x <= center.x ? 'W' : 'E'
+  return point.y <= center.y ? 'N' : 'S'
+}
+
+function pickComplementaryDirection(
+  fixedDir: CardinalDirection,
+  fixedBox: Box,
+  fixedPoint: Point,
+  otherBox: Box,
+): CardinalDirection {
+  const otherCenter = boxCenter(otherBox)
+  const dx = otherCenter.x - fixedPoint.x
+  const dy = otherCenter.y - fixedPoint.y
+  if (fixedDir === 'E') {
+    if (otherBox.x >= fixedPoint.x + 28) {
+      if (otherBox.y >= fixedPoint.y + 28 && dx <= 2.5 * dy) return 'N'
+      if (otherBox.y + otherBox.height <= fixedPoint.y - 28 && dx <= 2.5 * Math.abs(dy)) return 'S'
+      return 'W'
+    }
+    if (otherBox.y >= fixedBox.y + fixedBox.height + 24) return 'N'
+    if (otherBox.y + otherBox.height <= fixedBox.y - 24) return 'S'
+    return 'E'
+  }
+  if (fixedDir === 'W') {
+    if (otherBox.x + otherBox.width <= fixedPoint.x - 28) {
+      if (otherBox.y >= fixedPoint.y + 28 && Math.abs(dx) <= 2.5 * dy) return 'N'
+      if (otherBox.y + otherBox.height <= fixedPoint.y - 28 && Math.abs(dx) <= 2.5 * Math.abs(dy)) return 'S'
+      return 'E'
+    }
+    if (otherBox.y >= fixedBox.y + fixedBox.height + 24) return 'N'
+    if (otherBox.y + otherBox.height <= fixedBox.y - 24) return 'S'
+    return 'W'
+  }
+  if (fixedDir === 'S') {
+    if (otherBox.y >= fixedPoint.y + 28) {
+      if (otherBox.x >= fixedPoint.x + 28 && dy <= 2.5 * dx) return 'W'
+      if (otherBox.x + otherBox.width <= fixedPoint.x - 28 && dy <= 2.5 * Math.abs(dx)) return 'E'
+      return 'N'
+    }
+    if (otherBox.x >= fixedBox.x + fixedBox.width + 24) return 'W'
+    if (otherBox.x + otherBox.width <= fixedBox.x - 24) return 'E'
+    return 'S'
+  }
+  // fixedDir === 'N'
+  if (otherBox.y + otherBox.height <= fixedPoint.y - 28) {
+    if (otherBox.x >= fixedPoint.x + 28 && Math.abs(dy) <= 2.5 * dx) return 'W'
+    if (otherBox.x + otherBox.width <= fixedPoint.x - 28 && Math.abs(dy) <= 2.5 * Math.abs(dx)) return 'E'
+    return 'S'
+  }
+  if (otherBox.x >= fixedBox.x + fixedBox.width + 24) return 'W'
+  if (otherBox.x + otherBox.width <= fixedBox.x - 24) return 'E'
+  return 'N'
+}
+
+function chooseOrthogonalDirections(
+  source: Box,
+  target: Box,
+  fixedDirA: CardinalDirection | undefined,
+  fixedDirB: CardinalDirection | undefined,
+  fixedPointA: Point | undefined,
+  fixedPointB: Point | undefined,
+  lane: number,
+): { dirA?: CardinalDirection; dirB?: CardinalDirection } {
+  const sHas = hasBoxSize(source)
+  const tHas = hasBoxSize(target)
+  if (!sHas && !tHas) return {}
+  if (!sHas && tHas) {
+    return { dirB: fixedDirB ?? pickFreeBoxDirection(boxCenter(source), target) }
+  }
+  if (sHas && !tHas) {
+    return { dirA: fixedDirA ?? pickFreeBoxDirection(boxCenter(target), source) }
+  }
+  if (fixedDirA && fixedDirB) return { dirA: fixedDirA, dirB: fixedDirB }
+  if (fixedDirA && !fixedDirB) {
+    return { dirA: fixedDirA, dirB: pickComplementaryDirection(fixedDirA, source, fixedPointA ?? boxCenter(source), target) }
+  }
+  if (!fixedDirA && fixedDirB) {
+    return { dirA: pickComplementaryDirection(fixedDirB, target, fixedPointB ?? boxCenter(target), source), dirB: fixedDirB }
+  }
+
+  const sc = boxCenter(source)
+  const tc = boxCenter(target)
+  const dx = tc.x - sc.x
+  const dy = tc.y - sc.y
+  const gapRight = target.x - (source.x + source.width)
+  const gapLeft = source.x - (target.x + target.width)
+  const gapDown = target.y - (source.y + source.height)
+  const gapUp = source.y - (target.y + target.height)
+  const overlapX = gapRight < 0 && gapLeft < 0
+  const overlapY = gapDown < 0 && gapUp < 0
+
+  if (overlapY && !overlapX) {
+    const dirA: CardinalDirection = dx >= 0 ? 'E' : 'W'
+    return { dirA, dirB: oppositeDirection(dirA) }
+  }
+  if (overlapX && !overlapY) {
+    const dirA: CardinalDirection = dy >= 0 ? 'S' : 'N'
+    return { dirA, dirB: oppositeDirection(dirA) }
+  }
+  if (overlapX && overlapY) {
+    const normX = Math.abs(dx) / Math.max(1, source.width + target.width)
+    const normY = Math.abs(dy) / Math.max(1, source.height + target.height)
+    const dirA: CardinalDirection = normX >= normY ? (dx >= 0 ? 'E' : 'W') : (dy >= 0 ? 'S' : 'N')
+    return { dirA, dirB: oppositeDirection(dirA) }
+  }
+
+  const gapX = Math.max(gapRight, gapLeft)
+  const gapY = Math.max(gapDown, gapUp)
+  if (gapX >= 28 && gapY >= 28 && lane === 0) {
+    if (Math.abs(dx) > 2.5 * Math.abs(dy)) {
+      const dirA: CardinalDirection = dx >= 0 ? 'E' : 'W'
+      return { dirA, dirB: oppositeDirection(dirA) }
+    }
+    if (Math.abs(dy) > 2.5 * Math.abs(dx)) {
+      const dirA: CardinalDirection = dy >= 0 ? 'S' : 'N'
+      return { dirA, dirB: oppositeDirection(dirA) }
+    }
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      return { dirA: dx >= 0 ? 'E' : 'W', dirB: dy >= 0 ? 'N' : 'S' }
+    }
+    return { dirA: dy >= 0 ? 'S' : 'N', dirB: dx >= 0 ? 'W' : 'E' }
+  }
+
+  if (gapX >= gapY) {
+    const dirA: CardinalDirection = dx >= 0 ? 'E' : 'W'
+    return { dirA, dirB: oppositeDirection(dirA) }
+  }
+  const dirA: CardinalDirection = dy >= 0 ? 'S' : 'N'
+  return { dirA, dirB: oppositeDirection(dirA) }
+}
+
+function buildPreferredOrthogonal(
+  a: Point,
+  b: Point,
+  dirA: CardinalDirection | undefined,
+  dirB: CardinalDirection | undefined,
+  lane: number,
+): Point[] {
+  const horizA = dirA === 'E' || dirA === 'W'
+  const vertA = dirA === 'N' || dirA === 'S'
+  const horizB = dirB === 'E' || dirB === 'W'
+  const vertB = dirB === 'N' || dirB === 'S'
+
+  if ((horizA && vertB) || (vertA && horizB)) {
+    const corner = horizA ? { x: b.x, y: a.y } : { x: a.x, y: b.y }
+    return [a, corner, b]
+  }
+  if (!dirA && dirB && lane === 0) {
+    if (horizB && Math.abs(b.y - a.y) >= 24) return [a, { x: a.x, y: b.y }, b]
+    if (vertB && Math.abs(b.x - a.x) >= 24) return [a, { x: b.x, y: a.y }, b]
+  }
+  if (dirA && !dirB && lane === 0) {
+    if (horizA && Math.abs(b.y - a.y) >= 24) return [a, { x: b.x, y: a.y }, b]
+    if (vertA && Math.abs(b.x - a.x) >= 24) return [a, { x: a.x, y: b.y }, b]
+  }
+
+  const preferHorizontal = horizA || horizB || (!dirA && !dirB && Math.abs(b.x - a.x) >= Math.abs(b.y - a.y))
+  if (preferHorizontal) {
+    const midX = (a.x + b.x) / 2 + lane * 12
+    return [a, { x: midX, y: a.y }, { x: midX, y: b.y }, b]
+  }
+  const midY = (a.y + b.y) / 2 + lane * 12
+  return [a, { x: a.x, y: midY }, { x: b.x, y: midY }, b]
 }
 
 export function routeConnector({
@@ -172,7 +405,8 @@ export function routeConnector({
     ? rebaseRoute(editable, startDelta) : editable
   const manualMode = mode === 'manual'
   const degenerateZero = !self && rawLength <= 1e-6 && !geometry?.control && !waypoints.length
-  const candidates = self || manualMode || orthogonal || mode === 'polyline' || geometry?.control || waypoints.length || degenerateZero
+  const autoOrthogonalMode = (mode === 'elbow' || mode === 'orthogonal') && !self && !frame && !geometry?.control && !waypoints.length
+  const candidates = self || manualMode || orthogonal || mode === 'polyline' || autoOrthogonalMode || geometry?.control || waypoints.length || degenerateZero
     ? [0] : choice ? [choice.extra] : [0, 65, -65, 140, -140, 250, -250, 370, -370]
 
   const options = candidates.map(extra => {
@@ -184,7 +418,7 @@ export function routeConnector({
     const vertical = choice?.vertical ?? (Math.abs(vector.y) > Math.abs(vector.x))
     const lateral = vertical ? control.x - middle.x : control.y - middle.y
     const side = choice?.side ?? Math.sign(lateral)
-    const detour = choice?.detour ?? (!self && !direct && !manualMode && !waypoints.length && Math.abs(lateral) >
+    const detour = choice?.detour ?? (!self && !direct && !manualMode && !waypoints.length && !autoOrthogonalMode && Math.abs(lateral) >
       (vertical ? Math.abs(vector.x) / 2 + 20 : Math.abs(vector.y) / 2 + 20))
     const sideAnchor = (box: Box, otherCenter: Point, entity?: AnchorEntityHint, anchor?: AnchorSpec) => {
       if (anchor?.mode === 'perimeter') return resolveAnchor(entity, box, boxCenter(box), anchor)
@@ -197,22 +431,41 @@ export function routeConnector({
     const elbowDirect = (mode === 'elbow' || orthogonal) && !waypoints.length && !self
     const referenceToward = (point: Point, center: Point, nextCenter: Point, otherCenter: Point) =>
       Math.hypot(point.x - center.x, point.y - center.y) < 1e-7 ? otherCenter : add(nextCenter, subtract(point, center))
-    const a = frame
-      ? resolveAnchor(sourceEntity, source, referenceToward(frame.vertices[0], frame.sourceCenter, start, end), effectiveSourceAnchor)
-      : self
-      ? resolveAnchor(sourceEntity, source, { x: start.x + source.width, y: start.y }, effectiveSourceAnchor)
-      : effectiveSourceAnchor?.mode === 'perimeter'
-        ? resolveAnchor(sourceEntity, source, end, effectiveSourceAnchor)
-        : detour ? sideAnchor(source, end, sourceEntity, effectiveSourceAnchor)
-          : resolveAnchor(sourceEntity, source, direct || elbowDirect ? end : points[0], effectiveSourceAnchor)
-    const b = frame
-      ? resolveAnchor(targetEntity, target, referenceToward(frame.vertices.at(-1)!, frame.targetCenter, end, start), effectiveTargetAnchor)
-      : self
-      ? resolveAnchor(targetEntity, target, { x: start.x, y: target.y - target.height }, effectiveTargetAnchor)
-      : effectiveTargetAnchor?.mode === 'perimeter'
-        ? resolveAnchor(targetEntity, target, start, effectiveTargetAnchor)
-        : detour ? sideAnchor(target, start, targetEntity, effectiveTargetAnchor)
-          : resolveAnchor(targetEntity, target, direct || elbowDirect ? start : points.at(-1)!, effectiveTargetAnchor)
+
+    let a: Point
+    let b: Point
+    let orthDirA: CardinalDirection | undefined
+    let orthDirB: CardinalDirection | undefined
+    if (autoOrthogonalMode) {
+      const fixedA = effectiveSourceAnchor?.mode === 'port' || effectiveSourceAnchor?.mode === 'perimeter'
+        ? resolveAnchor(sourceEntity, source, end, effectiveSourceAnchor) : undefined
+      const fixedB = effectiveTargetAnchor?.mode === 'port' || effectiveTargetAnchor?.mode === 'perimeter'
+        ? resolveAnchor(targetEntity, target, start, effectiveTargetAnchor) : undefined
+      const fixedDirA = fixedA ? resolveFixedDirection(sourceEntity, source, effectiveSourceAnchor, fixedA) : undefined
+      const fixedDirB = fixedB ? resolveFixedDirection(targetEntity, target, effectiveTargetAnchor, fixedB) : undefined
+      const dirs = chooseOrthogonalDirections(source, target, fixedDirA, fixedDirB, fixedA, fixedB, lane)
+      orthDirA = dirs.dirA
+      orthDirB = dirs.dirB
+      a = fixedA ?? (orthDirA ? faceAnchorPoint(sourceEntity, source, orthDirA, lane) : start)
+      b = fixedB ?? (orthDirB ? faceAnchorPoint(targetEntity, target, orthDirB, lane) : end)
+    } else {
+      a = frame
+        ? resolveAnchor(sourceEntity, source, referenceToward(frame.vertices[0], frame.sourceCenter, start, end), effectiveSourceAnchor)
+        : self
+        ? resolveAnchor(sourceEntity, source, { x: start.x + source.width, y: start.y }, effectiveSourceAnchor)
+        : effectiveSourceAnchor?.mode === 'perimeter'
+          ? resolveAnchor(sourceEntity, source, end, effectiveSourceAnchor)
+          : detour ? sideAnchor(source, end, sourceEntity, effectiveSourceAnchor)
+            : resolveAnchor(sourceEntity, source, direct || elbowDirect ? end : points[0], effectiveSourceAnchor)
+      b = frame
+        ? resolveAnchor(targetEntity, target, referenceToward(frame.vertices.at(-1)!, frame.targetCenter, end, start), effectiveTargetAnchor)
+        : self
+        ? resolveAnchor(targetEntity, target, { x: start.x, y: target.y - target.height }, effectiveTargetAnchor)
+        : effectiveTargetAnchor?.mode === 'perimeter'
+          ? resolveAnchor(targetEntity, target, start, effectiveTargetAnchor)
+          : detour ? sideAnchor(target, start, targetEntity, effectiveTargetAnchor)
+            : resolveAnchor(targetEntity, target, direct || elbowDirect ? start : points.at(-1)!, effectiveTargetAnchor)
+    }
 
     let path: string
     let samples: Point[]
@@ -241,15 +494,12 @@ export function routeConnector({
           { x: source.x + source.width + 32 + lane, y: source.y - 32 - lane },
           { x: b.x, y: source.y - 32 - lane }, b,
         )
+      } else if (autoOrthogonalMode) {
+        polyline = buildPreferredOrthogonal(a, b, orthDirA, orthDirB, lane)
       } else if ((mode === 'elbow' || orthogonal) && !waypoints.length && !self) {
         const crosswise = detour === vertical
-        const channel = elbowChannelOffset(id) + lane * 12
-        const sameSideX = Math.abs(a.x - b.x) < 28
-        const onLeftEdge = a.x <= source.x + 2 && b.x <= target.x + 2
-        const x = detour ? control.x
-          : sameSideX ? (onLeftEdge ? Math.min(a.x, b.x) - 36 - Math.abs(channel) : Math.max(a.x, b.x) + 36 + Math.abs(channel))
-          : (a.x + b.x) / 2 + channel
-        const y = detour ? control.y : (a.y + b.y) / 2 + (Math.abs(a.y - b.y) < 28 ? channel : 0)
+        const x = detour ? control.x : (a.x + b.x) / 2 + lane * 12
+        const y = detour ? control.y : (a.y + b.y) / 2 + lane * 12
         polyline.push(...(crosswise
           ? [{ x, y: a.y }, { x, y: b.y }, b]
           : [{ x: a.x, y }, { x: b.x, y }, b]))
@@ -262,9 +512,15 @@ export function routeConnector({
           polyline.push(next)
         }
       }
-      if (orthogonal || mode === 'polyline') polyline = normalizeRoute(polyline, orthogonal)
-      if (mode === 'orthogonal' && !self) {
-        polyline = automaticOrthogonalRoute(a, b, polyline, obstacles, obstacleSegment)
+      if (orthogonal || mode === 'polyline' || autoOrthogonalMode) polyline = normalizeRoute(polyline, orthogonal || autoOrthogonalMode)
+      if ((mode === 'orthogonal' || (mode === 'elbow' && autoOrthogonalMode)) && !self) {
+        polyline = automaticOrthogonalRoute(a, b, polyline, obstacles, obstacleSegment, {
+          startDir: orthDirA,
+          endDir: orthDirB,
+          sourceBox: source,
+          targetBox: target,
+          lane,
+        })
       }
       vertices = polyline
       const radius = style.cornerRadius ?? (mode === 'elbow' || orthogonal ? 8 : 0)
