@@ -1074,7 +1074,8 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       stroke="transparent"
       strokeWidth={Math.max(14, connector.style.width + 10)}
       vectorEffect="non-scaling-stroke"
-      style={{ pointerEvents: 'stroke', cursor: data.moveBody && !connector.locked ? 'grab' : 'pointer' }}
+      className="react-flow__edge-interaction"
+      style={{ cursor: data.moveBody && !connector.locked ? 'grab' : 'pointer' }}
       {...bodyPointer}
       onDoubleClick={event => {
         if (!canEdit) return
@@ -1082,7 +1083,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
         data.insertBend?.(screen(event))
       }}
     />
-    <BaseEdge id={id} path={route.path} markerStart={markerStart} markerEnd={markerEnd} style={{
+    <BaseEdge id={id} path={route.path} interactionWidth={0} markerStart={markerStart} markerEnd={markerEnd} style={{
       stroke: connector.style.color,
       strokeWidth: connector.style.width + (activeHighlight ? 1 : 0),
       strokeDasharray: dash,
