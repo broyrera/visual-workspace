@@ -53,9 +53,14 @@ Do **not** force every topic into a mind map. Compose existing primitives to mat
 | Brainstorming or open exploration | Mixed sticky notes (`kind: "sticky"`), text callouts, and freeform clusters |
 | Complex technical explanation | Mixed composition: containers + detailed explanatory cards + compact labels |
 
-## Visual Feedback
+## Frame Grouping & Visual Feedback
 
-After a substantial local edit, use `get_canvas_render` to inspect the board or a focused region. For a hosted edit, use structured context and diagnostics for inspection. Compare the PNG with `get_canvas_context` and `check_canvas` before deciding what needs to change. Preserve explanatory detail and stable IDs. Apply at most one or two meaningful refinement passes unless the user asks for more. Use the [visual inspection reference](references/visual-inspection.md) for scopes and quality checks.
+- **Always wrap each new diagram or drawing inside an outer Frame (`kind: "container"`, e.g. `frame-<topic>`)** with generous padding (`>= 48 px` outer sides/bottom, `>= 80 px` top header reserve, and `>= 160 px` gaps between internal stage containers). Grouping the diagram inside a single root frame makes it easy to move, export, and capture cleanly as a bounded PNG.
+- After any substantial edit (on **both** paired local canvas and hosted MCP), call `get_canvas_render` with `scope: "selection"` and `entityIds: ["frame-<topic>"]` (or `scope: "board"` for an unframed board) to capture a PNG of the frame.
+- Inspect the rendered PNG visually alongside `get_canvas_context` and `check_canvas` before finishing:
+  - Check for cramped gaps between boxes or containers, edge labels overlapping node borders, text touching cylinder caps or diamond edges, or feedback connectors slicing across sibling containers/nodes.
+  - Route return/feedback loops cleanly outside containers in open channels (e.g. below or above all stage containers) using explicit custom ports or `manual-orthogonal` routes, never across intermediate containers.
+  - Refine with targeted `apply_canvas_patch` and re-capture the frame PNG to confirm everything is clean. Use the [visual inspection reference](references/visual-inspection.md) for scopes and quality checks.
 
 ## Structured Objects
 
@@ -84,8 +89,9 @@ Every connector must communicate real meaning:
 
 After constructing or modifying a diagram:
 1. Call `check_canvas` to detect `overlapping_entities`, `clipped_child`, `content_overflow`, or `unlabeled_connector`.
-2. Fix confirmed issues with targeted `apply_canvas_patch` or scoped `layout_canvas` (avoid moving unrelated content).
-3. On a paired local canvas, use `focus_canvas` sparingly when directing attention to a new section or updated region.
+2. Call `get_canvas_render` (`scope: "selection"`, `entityIds: [frameId]`) to visually inspect the rendered PNG of the diagram frame.
+3. Fix confirmed layout, spacing, or routing issues with targeted `apply_canvas_patch` or scoped `layout_canvas` (avoid moving unrelated content), then re-verify with `get_canvas_render`.
+4. On a paired local canvas, use `focus_canvas` sparingly when directing attention to a new section or updated region.
 
 ## Reference Guides
 

@@ -98,6 +98,17 @@ func TestNodeWorkerRoundTrip(t *testing.T) {
 	call("export_context", map[string]any{"snapshot": snapshot, "scope": "board"})
 	call("layout", map[string]any{"snapshot": snapshot, "layout": map[string]any{"algorithm": "composition", "mode": "grid", "scope": "all"}})
 	call("visual_diagnostics", map[string]any{"snapshot": snapshot})
+	var rendered struct {
+		PNG      string `json:"png"`
+		Metadata struct {
+			Width  int `json:"width"`
+			Height int `json:"height"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(call("render_canvas", map[string]any{"snapshot": snapshot, "scope": "board"}), &rendered); err != nil ||
+		len(rendered.PNG) < 64 || rendered.Metadata.Width <= 0 || rendered.Metadata.Height <= 0 {
+		t.Fatalf("render_canvas returned invalid PNG output: %+v (%v)", rendered.Metadata, err)
+	}
 	patch := map[string]any{
 		"format": "visual-workspace-patch", "version": 2, "documentId": "fixture", "baseFingerprint": hash["fingerprint"],
 		"operations": []any{map[string]any{

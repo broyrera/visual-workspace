@@ -18,7 +18,7 @@ const (
 
 var requiredOperations = []string{
 	"handshake", "validate_document", "fingerprint", "evaluate_commands", "evaluate_patch",
-	"compile_exchange", "export_context", "layout", "visual_diagnostics", "capabilities",
+	"compile_exchange", "export_context", "layout", "visual_diagnostics", "render_canvas", "capabilities",
 }
 
 type Request struct {

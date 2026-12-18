@@ -1,13 +1,34 @@
+import { Resvg } from '@resvg/resvg-js'
 import { connectorRoutingCapabilities, customPortCapabilities } from '@visual-workspace/document-engine'
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import {
-  MAX_DOCUMENT_BYTES, MAX_PATCH_OPERATIONS, analyzeBoardVisualQuality, compileExchange, computeBoardFingerprint,
+  MAX_DOCUMENT_BYTES, MAX_PATCH_OPERATIONS, RenderScopeError, analyzeBoardVisualQuality, compileExchange, computeBoardFingerprint,
   computeCompositionLayout, computeHierarchyLayout, evaluatePatchTransaction, evaluateTransaction,
-  exportContext, prepareImport, semanticCapabilities, validateBoard, type CommandExecutionContext, type DocumentCommand,
+  exportContext, prepareImport, renderBoardSvg, semanticCapabilities, validateBoard, type CommandExecutionContext, type DocumentCommand,
   type DocumentState, type TransactionCandidate,
 } from '@visual-workspace/document-engine'
 import { createNodeElkLayoutProvider, createNodeElkRunner } from '@visual-workspace/document-engine/layout/elk-node'
 import { operations, WORKER_BUILD, type Request } from './protocol.ts'
+
+const CANDIDATE_FONTS = [
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf',
+  '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf',
+  '/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
+]
+const FONT_FILES = CANDIDATE_FONTS.filter(path => existsSync(path))
+const RESVG_FONT_OPTIONS = FONT_FILES.length
+  ? { fontFiles: FONT_FILES, loadSystemFonts: true, defaultFontFamily: FONT_FILES[0].includes('DejaVu') ? 'DejaVu Sans' : 'Noto Sans' }
+  : { loadSystemFonts: true, defaultFontFamily: 'sans-serif' }
+
+function renderSvgToPng(svg: string): Uint8Array {
+  return new Resvg(svg, { font: RESVG_FONT_OPTIONS }).render().asPng()
+}
 
 export class OperationError extends Error {
   readonly code: string
@@ -84,7 +105,7 @@ export async function handle(request: Request): Promise<unknown> {
     },
     layoutAlgorithms: ['mindmap', 'composition'],
     compositionModes: ['free', 'hierarchy', 'layered', 'grid', 'linear-horizontal', 'linear-vertical'],
-    visualInspection: { structuredDiagnostics: true, rendering: 'unsupported_rendering' },
+    visualInspection: { structuredDiagnostics: true, rendering: 'png' },
   }
   if (request.operation === 'validate_document') return { board: checkedBoard(request.board, true) }
 
@@ -190,5 +211,39 @@ export async function handle(request: Request): Promise<unknown> {
     }
     case 'visual_diagnostics':
       return analyzeBoardVisualQuality(board)
+    case 'render_canvas': {
+      try {
+        let maxWidth = request.maxWidth ?? 1600
+        let maxHeight = request.maxHeight ?? 1600
+        let rendered = renderBoardSvg(board, {
+          scope: request.scope ?? 'board',
+          entityIds: request.entityIds,
+          region: request.region,
+          maxWidth,
+          maxHeight,
+          background: request.background,
+        })
+        let pngBytes = renderSvgToPng(rendered.svg)
+        let png = Buffer.from(pngBytes).toString('base64')
+        while (png.length > 1_400_000 && maxWidth > 256 && maxHeight > 256) {
+          maxWidth = Math.max(256, Math.floor(maxWidth * 0.75))
+          maxHeight = Math.max(256, Math.floor(maxHeight * 0.75))
+          rendered = renderBoardSvg(board, {
+            scope: request.scope ?? 'board',
+            entityIds: request.entityIds,
+            region: request.region,
+            maxWidth,
+            maxHeight,
+            background: request.background,
+          })
+          pngBytes = renderSvgToPng(rendered.svg)
+          png = Buffer.from(pngBytes).toString('base64')
+        }
+        return { png, metadata: rendered.metadata }
+      } catch (error) {
+        if (error instanceof RenderScopeError) throw new OperationError(error.code, error.message)
+        throw error
+      }
+    }
   }
 }

@@ -10,7 +10,7 @@ const MAX_DEPTH = 96
 
 export const operations = [
   'handshake', 'validate_document', 'fingerprint', 'evaluate_commands', 'evaluate_patch',
-  'compile_exchange', 'export_context', 'layout', 'visual_diagnostics', 'capabilities',
+  'compile_exchange', 'export_context', 'layout', 'visual_diagnostics', 'render_canvas', 'capabilities',
 ] as const
 
 const header = {
@@ -74,6 +74,21 @@ export const requestSchema = z.discriminatedUnion('operation', [
     ]),
   }),
   z.strictObject({ ...document, operation: z.literal('visual_diagnostics') }),
+  z.strictObject({
+    ...document,
+    operation: z.literal('render_canvas'),
+    scope: z.enum(['board', 'selection', 'region']).optional(),
+    entityIds,
+    region: z.strictObject({
+      x: z.number().finite(),
+      y: z.number().finite(),
+      width: z.number().finite().positive(),
+      height: z.number().finite().positive(),
+    }).optional(),
+    maxWidth: z.number().int().min(64).max(2048).optional(),
+    maxHeight: z.number().int().min(64).max(2048).optional(),
+    background: z.boolean().optional(),
+  }),
 ])
 
 export type Request = z.infer<typeof requestSchema>

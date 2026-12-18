@@ -17,6 +17,7 @@ COPY apps/api .
 RUN CGO_ENABLED=0 go build -trimpath -o /visual-workspace ./cmd/server
 
 FROM node:24.24.0-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=api-build /visual-workspace /usr/local/bin/visual-workspace
 COPY --from=web-build /app/node_modules node_modules

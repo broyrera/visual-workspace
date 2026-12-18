@@ -1,12 +1,15 @@
 # Composition & Layout Guide
 
-## 1. Spacing & Edge Label Clearance
+## 1. Frame Grouping, Spacing & Edge Label Clearance
 
-- Leave at least **120–180 px horizontal gap** between connected nodes when edges carry short labels (`Yes`, `No`, `Auth`), and **180–240 px** when edges carry endpoint paths or phrases (`POST /oauth/token`, `Publish OrderCreated`).
-- Leave at least **70–100 px vertical gap** between stacked sibling cards so connectors and headers breathe cleanly.
+- Wrap every logical diagram in an outer Frame (`kind: "container"`, e.g. `frame-<topic>`) with `parentId` on its top-level stages/nodes so `get_canvas_render({ scope: "selection", entityIds: ["frame-<topic>"] })` captures the whole diagram in one PNG.
+- Leave at least **160–220 px horizontal gap** between stage containers (and **120–180 px** between connected nodes) when edges carry labels (`Brief konten`, `Ya, siap`, `POST /oauth/token`).
+- Leave at least **90–120 px vertical gap** between stacked sibling cards so edge label pills never touch card borders.
+- For `cylinder` and `diamond` shapes, add generous vertical/horizontal size margin so titles and bullets stay well clear of curved caps and slanted corners.
+- Route backward/feedback loops (`Revisi`, `Perbarui ide`) through clean outer channels (below/above/outside containers) using explicit custom ports or `manual-orthogonal` routes instead of cutting across sibling containers.
 - When placing children inside a `container`:
-  - Reserve **64–96 px at the top** for the container title (and description body if present).
-  - Keep at least **28–36 px padding** on the left, right, and bottom edges.
+  - Reserve **72–96 px at the top** for the container title (and description body if present).
+  - Keep at least **32–44 px padding** on the left, right, and bottom edges.
   - Or run `composition.fitContainer` in a patch after positioning children.
 
 ## 2. Layout Scope Discipline

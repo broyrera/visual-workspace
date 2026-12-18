@@ -3,6 +3,7 @@ package remotemcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +61,21 @@ type contextInput struct {
 	IncludeNotes    *bool    `json:"includeNotes"`
 	IncludeGeometry *bool    `json:"includeGeometry"`
 }
+type renderRegion struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+type renderInput struct {
+	documentInput
+	Scope      string        `json:"scope"`
+	EntityIDs  []string      `json:"entityIds"`
+	Region     *renderRegion `json:"region"`
+	MaxWidth   *int          `json:"maxWidth"`
+	MaxHeight  *int          `json:"maxHeight"`
+	Background *bool         `json:"background"`
+}
 
 type props map[string]any
 
@@ -94,7 +110,19 @@ func (t tools) register(server *mcp.Server) {
 	}
 	add(server, "get_canvas_context", "Read structured canonical context for a board, selection, subtree, or neighborhood.", contextProps, docRequired, true, t.getContext)
 	add(server, "check_canvas", "Run headless visual and layout diagnostics on the canonical board.", docProps, docRequired, true, t.checkCanvas)
-	add(server, "get_canvas_render", "Report whether hosted PNG rendering is available for this document.", docProps, docRequired, true, t.render)
+	renderProps := props{
+		"documentId": docProps["documentId"],
+		"scope":      props{"type": "string", "enum": []string{"board", "selection", "region"}},
+		"entityIds":  props{"type": "array", "items": props{"type": "string"}},
+		"region": props{"type": "object", "additionalProperties": false, "properties": props{
+			"x": property("number", "Region X."), "y": property("number", "Region Y."),
+			"width": property("number", "Region width."), "height": property("number", "Region height."),
+		}, "required": []string{"x", "y", "width", "height"}},
+		"maxWidth":   property("integer", "Maximum PNG width in pixels (64-2048)."),
+		"maxHeight":  property("integer", "Maximum PNG height in pixels (64-2048)."),
+		"background": property("boolean", "Include canvas background and dot grid. Defaults to true."),
+	}
+	add(server, "get_canvas_render", "Render a read-only PNG of the board, selection/frame, or region for visual inspection.", renderProps, docRequired, true, t.render)
 	add(server, "create_document", "Create an explicitly requested document with a workspace-scoped write credential.",
 		props{"workspaceId": workspaceProp, "title": property("string", "New document title."),
 			"clientMutationId": commonRevisionProps()["clientMutationId"],
@@ -159,6 +187,9 @@ func add[In any](server *mcp.Server, name, description string, properties props,
 			result, err := call(ctx, credential, input)
 			if err != nil {
 				return failure(err), nil
+			}
+			if direct, ok := result.(*mcp.CallToolResult); ok {
+				return direct, nil
 			}
 			return toolResult(result, false), nil
 		})
@@ -273,12 +304,61 @@ func (t tools) checkCanvas(ctx context.Context, c agent.Credential, input docume
 	return t.engineRead(ctx, c, input.DocumentID, "visual_diagnostics", "diagnostics", map[string]any{})
 }
 
-func (t tools) render(ctx context.Context, c agent.Credential, input documentInput) (any, error) {
-	doc, err := t.read(ctx, c, input.DocumentID)
-	return props{
-		"status": "unsupported_rendering", "revision": doc.Revision,
-		"message": "Hosted PNG capture is unavailable. Use get_canvas_context and check_canvas for headless inspection.",
-	}, err
+func (t tools) render(ctx context.Context, c agent.Credential, input renderInput) (any, error) {
+	id, err := database.UUID(input.DocumentID)
+	if err != nil {
+		return nil, database.ErrInvalid
+	}
+	scope := input.Scope
+	if scope == "" {
+		scope = "board"
+	}
+	if (scope == "region") != (input.Region != nil) || (input.EntityIDs != nil && scope != "selection") {
+		return nil, &engine.DomainError{Code: "invalid_render_request", Message: "Provide region bounds only for region scope and entityIds only for selection scope."}
+	}
+	fields := map[string]any{"scope": scope}
+	if input.EntityIDs != nil {
+		fields["entityIds"] = input.EntityIDs
+	}
+	if input.Region != nil {
+		fields["region"] = map[string]any{"x": input.Region.X, "y": input.Region.Y, "width": input.Region.Width, "height": input.Region.Height}
+	}
+	if input.MaxWidth != nil {
+		fields["maxWidth"] = *input.MaxWidth
+	}
+	if input.MaxHeight != nil {
+		fields["maxHeight"] = *input.MaxHeight
+	}
+	if input.Background != nil {
+		fields["background"] = *input.Background
+	}
+	doc, raw, err := t.documents.ReadWithEngine(ctx, c, id, "render_canvas", fields)
+	if err != nil {
+		return nil, err
+	}
+	var workerResult struct {
+		PNG      string          `json:"png"`
+		Metadata json.RawMessage `json:"metadata"`
+	}
+	if err := json.Unmarshal(raw, &workerResult); err != nil || workerResult.PNG == "" {
+		return nil, document.ErrEngine
+	}
+	pngBytes, err := base64.StdEncoding.DecodeString(workerResult.PNG)
+	if err != nil {
+		return nil, document.ErrEngine
+	}
+	structured := props{"documentId": doc.ID, "revision": doc.Revision, "fingerprint": doc.Fingerprint, "metadata": workerResult.Metadata}
+	data, err := json.Marshal(structured)
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.CallToolResult{
+		StructuredContent: json.RawMessage(data),
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: string(data)},
+			&mcp.ImageContent{Data: pngBytes, MIMEType: "image/png"},
+		},
+	}, nil
 }
 
 func (t tools) read(ctx context.Context, c agent.Credential, value string) (document.Document, error) {

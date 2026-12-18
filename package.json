@@ -22,6 +22,8 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@radix-ui/react-context-menu": "2.2.16",
     "@radix-ui/react-tooltip": "1.2.8",
+    "@resvg/resvg-js": "2.6.2",
+    "@visual-workspace/document-engine": "0.0.0",
     "@xyflow/react": "12.8.4",
     "dexie": "4.2.1",
     "elkjs": "0.11.0",
@@ -32,9 +34,8 @@
     "react": "19.1.1",
     "react-dom": "19.1.1",
     "ws": "8.23.3",
-    "zustand": "5.0.8",
-    "@visual-workspace/document-engine": "0.0.0",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "zustand": "5.0.8"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",
