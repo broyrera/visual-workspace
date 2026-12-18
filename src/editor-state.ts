@@ -28,6 +28,8 @@ export type Focus = { kind: 'node' | 'edge'; id: string }
 export type Target = { kind: 'reparent' | 'source' | 'target'; id: string }
 export type { DocumentState } from './domain.ts'
 
+export type RouteSelection = { connectorId: string; kind: 'vertex' | 'segment'; index: number } | null
+
 type Editor = {
   history: History<DocumentState>
   editorRevision: string
@@ -40,6 +42,7 @@ type Editor = {
   source: string | null
   target: Target | null
   routing: string | null
+  routeSelection: RouteSelection
   inspector: boolean
   inspectorPinned: boolean
   activeGroupId: string | null
@@ -76,6 +79,7 @@ function reconcileTransientState(
       source: null,
       target: null,
       routing: null,
+      routeSelection: null,
       inspector: false,
       inspectorPinned: false,
       activeGroupId: null as string | null,
@@ -122,7 +126,7 @@ function reconcileTransientState(
   const inspector = (state.inspector || state.inspectorPinned) && (focus?.kind === 'edge' || (selected.length === 1 && entityIds.has(selected[0])))
   const activeGroupId = state.activeGroupId && groupIds.has(state.activeGroupId) ? state.activeGroupId : null
 
-  return { focus, selected, source, target, routing, inspector, activeGroupId }
+  return { focus, selected, source, target, routing, routeSelection: null, inspector, activeGroupId }
 }
 
 export function createEditor(board: Board, metadata: DocumentMetadata, viewport: Viewport) {
@@ -141,6 +145,7 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
     source: null,
     target: null,
     routing: null,
+    routeSelection: null,
     inspector: false,
     inspectorPinned: false,
     activeGroupId: null,
@@ -274,7 +279,7 @@ export function createEditor(board: Board, metadata: DocumentMetadata, viewport:
           editorRevision: nextRev,
           ...(nextViewport ? { viewport: nextViewport } : {}),
           ...(options?.clearSelection
-            ? { focus: null, selected: [], source: null, target: null, routing: null, inspector: false }
+            ? { focus: null, selected: [], source: null, target: null, routing: null, routeSelection: null, inspector: false }
             : reconcileTransientState(state, state.history.present, next)),
         }
       })

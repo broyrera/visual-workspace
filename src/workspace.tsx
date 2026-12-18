@@ -1,10 +1,11 @@
 import { semanticPortIds } from './semantic/ports'
-import { createSemanticEntity, type AnchorSpec } from './entities'
+import { createSemanticEntity, supportsCustomPorts, type CustomConnectionPort, type CustomPortPosition, type AnchorSpec } from './entities'
 import { customTemplateSchema, semanticDefinition, type CustomTemplate, type SemanticType } from './semantic/registry'
 import { SemanticDocumentDialog } from './semantic-ui'
 import { CanvasRenderError } from './integration/bridge-protocol'
 import { ContextBar } from './context-bar'
 import { EdgeLayer } from './edge-layer'
+import { PortDots, PortEditorOverlay, PortEditorPanel } from './port-editor'
 import { BoardMinimap, type MinimapItem } from './board-minimap'
 import { enclosing, pathBounds } from './viewport'
 import { useViewportScene } from './viewport-scene'
@@ -84,7 +85,7 @@ import { canReparent, fragment } from './commands'
 import type { ConnectorRoutingMode, DocumentCommand, EntityPatch } from './command-types'
 import { clampResize, getEntityBounds, type AttachmentCandidate } from './geometry'
 import { seed } from './seed'
-import { nodeTypes, type WorkspaceNode } from './renderers'
+import { nodeTypes, RouteHandleContext, type WorkspaceNode } from './renderers'
 import { createEditor, type CreateKind, type Tool } from './editor-state'
 import { initialViewport, openBoard, saveBoard, saveRecoveryBackup, exportRecovery } from './storage'
 import { hint, useShortcuts, type Shortcut } from './shortcuts'
@@ -114,8 +115,9 @@ const CREATION_TOOLS = new Set<Tool>(['shape', 'text', 'sticky', 'line', 'icon',
 
 function SnapIndicatorSvg({ candidate }: { candidate: AttachmentCandidate | null }) {
   if (!candidate) return null
-  const { box, snapPoint } = candidate
-  return (
+  const { entity, box, snapPoint } = candidate
+  return <>
+    {supportsCustomPorts(entity) && <PortDots entity={entity} box={box} />}
     <svg className="snap-indicator" width="1" height="1" aria-hidden="true">
       <rect
         x={box.x - 3}
@@ -137,7 +139,7 @@ function SnapIndicatorSvg({ candidate }: { candidate: AttachmentCandidate | null
         strokeWidth={2}
       />
     </svg>
-  )
+  </>
 }
 
 function PrimitiveCreator({
@@ -467,7 +469,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     (status: HostedStatus, message) => { setSaveStatus(status); setHostedMessage(message ?? '') }))
   const [editor] = useState(() => hostedEditor?.editor ?? createEditor(initial.board, initial.metadata, initial.viewport))
   const {
-    history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, inspector, inspectorPinned, activeGroupId,
+    history, editorRevision, activeInteraction, viewport, tool, shapeKind, focus, selected, source, target, routing, routeSelection, inspector, inspectorPinned, activeGroupId,
     beginInteraction, endInteraction, dispatchCommand, dispatchTransaction, commitPreparedTransaction, back, forward,
   } = useStore(editor)
   const set = editor.setState
@@ -567,7 +569,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  const clear = () => { set({ focus: null, selected: [], source: null, target: null, routing: null, inspector: false }); setNotice('') }
+  const clear = () => { set({ focus: null, selected: [], source: null, target: null, routing: null, routeSelection: null, inspector: false }); setNotice('') }
   const choose = (next: Tool) => { clear(); set({ tool: next }) }
   const selectEdge = (id: string, openInspector = inspectorPinned, additive = false) => {
     const entity = editor.getState().history.present.board.entities.find(item => item.id === id)
@@ -578,12 +580,12 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         focus: null,
         selected: nextSel,
         inspector: openInspector && nextSel.length === 1,
-        routing: routing === id ? id : null,
+        routing: routing === id ? id : null, routeSelection: null,
         target: null,
       })
       return
     }
-    set({ focus: { kind: 'edge', id }, selected: [], inspector: openInspector, routing: routing === id ? id : null, target: null })
+    set({ focus: { kind: 'edge', id }, selected: [], inspector: openInspector, routing: routing === id ? id : null, routeSelection: null, target: null })
   }
 
   const editLink = (id: string, patch: ConnectionUpdatePatch | { geometry?: Link['geometry']; source?: string; target?: string }) => {
@@ -664,6 +666,22 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   }
 
   const [gridSnap, setGridSnap] = useState(false)
+  const [portEditor, setPortEditor] = useState<{ entityId: string; portId?: string }>()
+  const [hoveredPortEntity, setHoveredPortEntity] = useState<string>()
+  const [portPreview, setPortPreview] = useState<CustomConnectionPort>()
+  useEffect(() => {
+    if (!portEditor) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setPortEditor(undefined)
+      setPortPreview(undefined)
+      endInteraction()
+    }
+    window.addEventListener('keydown', escape, true)
+    return () => window.removeEventListener('keydown', escape, true)
+  }, [portEditor, endInteraction])
   const handlers = {
     editSemantic: (id: string) => {
       const entity = board.entities.find(candidate => candidate.id === id)
@@ -768,11 +786,17 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     dragEndpoint: (id, handle, pointer, altKey, finish, cancel) => latest.current.dragEndpoint(id, handle, pointer, altKey, finish, cancel),
   }))
 
-  const model = useMemo(() => canvasModel(board, {
+  const previewBoard = useMemo(() => portEditor && portPreview ? {
+    ...board,
+    entities: board.entities.map(entity => entity.id === portEditor.entityId && supportsCustomPorts(entity) ? {
+      ...entity, ports: entity.ports?.map(port => port.id === portPreview.id ? portPreview : port),
+    } : entity),
+  } : board, [board, portEditor, portPreview])
+  const model = useMemo(() => canvasModel(previewBoard, {
     selected, focus, source: target?.id ?? source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft,
     dropTargetId, activeGroupId,
     editingNodes: tool === 'select' && !pan && !target, readOnly: hostedEditor?.readOnly, sizes: sizes(),
-  }, events), [board, selected, focus, target, source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft, dropTargetId, activeGroupId, tool, pan, hostedEditor?.readOnly, events])
+  }, events), [previewBoard, selected, focus, target, source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft, dropTargetId, activeGroupId, tool, pan, hostedEditor?.readOnly, events])
 
   const { graph, active } = model
   const mindmapNodes = useMemo(() => boardMindmapNodes(board), [board])
@@ -789,7 +813,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     ? { item: 'edge' as const, id: active.id }
     : notesCapable ? { item: 'node' as const, id: notesCapable.id } : undefined
   const openNotes = (item: 'node' | 'edge', id: string) => setDialog({ kind: 'notes', item, id })
-  const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null, inspector: false })
+  const focusNode = (id: string) => set({ focus: { kind: 'node', id }, selected: [id], routing: null, routeSelection: null, inspector: false })
   const [held, setHeld] = useState<string>()
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
   const marqueeGesture = useRef<{ pointer: number; start: Point; end: Point; active: boolean } | null>(null)
@@ -1538,6 +1562,36 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       .map(candidate => ({ id: candidate.id, label: getEntityText(candidate) }))
   }
 
+  function openPorts(id: string) {
+    const entity = graph.entities.get(id)
+    if (!entity || !supportsCustomPorts(entity) || hostedEditor?.readOnly || isEffectiveLocked(id, graph.entities)) return
+    set({ tool: 'select', selected: [id], focus: null, source: null, target: null, routing: null, routeSelection: null, inspector: false })
+    setPortEditor({ entityId: id, portId: entity.ports?.[0]?.id })
+  }
+
+  function addPort(id: string, position: CustomPortPosition) {
+    const entity = graph.entities.get(id)
+    if (!entity || !supportsCustomPorts(entity)) return
+    const port = { id: crypto.randomUUID(), name: `Port ${(entity.ports?.length ?? 0) + 1}`, position, direction: 'bidirectional' as const }
+    if (dispatchCommand({ type: 'upsertPort', entityId: id, port }).ok) setPortEditor({ entityId: id, portId: port.id })
+  }
+
+  function connectAt(entityId: string, anchor?: AnchorSpec) {
+    const sourceId = editor.getState().source
+    if (!sourceId) {
+      connectSourcePort.current = { id: entityId, anchor }
+      set({ source: entityId })
+      return
+    }
+    const id = crypto.randomUUID()
+    const sourceAnchor = connectSourcePort.current?.id === sourceId ? connectSourcePort.current.anchor : undefined
+    const result = dispatchCommand({ type: 'createConnection', id, kind: 'relation', source: sourceId, target: entityId,
+      sourceAnchor, targetAnchor: anchor })
+    connectSourcePort.current = undefined
+    set({ source: null })
+    if (result.ok) selectEdge(id, true)
+  }
+
   function editPath(id: string) {
     selectEdge(id)
     set({ routing: routing === id ? null : id, inspector: false })
@@ -1546,6 +1600,11 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   function canEditRoute(id: string) {
     return !hostedEditor?.readOnly && !model.routes.get(id)?.proxy &&
       !isEffectiveLocked(id, graph.entities, new Map(board.connections.map(link => [link.id, link])))
+  }
+
+  function clearBends(id: string) {
+    if (!canEditRoute(id)) return
+    dispatchCommand({ type: 'setConnectionGeometry', id, geometry: { route: null, waypoints: null, control: null } })
   }
 
   function setRouteMode(id: string, routing: ConnectorRoutingMode) {
@@ -1639,6 +1698,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       { label: 'Add bend', run: () => editBend(id, 'add', menu.point) },
       ...(menu.bend === undefined ? [] : [{ label: 'Remove bend', run: () => editBend(id, menu.bend!) }]),
       { label: 'Reset to automatic', run: () => setRouteMode(id, 'orthogonal') },
+      { label: 'Reset to straight', run: () => setRouteMode(id, 'straight') },
+      { label: 'Remove all manual bends', run: () => clearBends(id) },
     ]
   }
 
@@ -1726,6 +1787,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         { label: 'Focus neighbors', dividerBefore: true, shortcut: 'focus' as const, run: () => focusNode(id) },
         { label: 'Fit selection', run: fitSelection },
       ] : []),
+      ...(entity && supportsCustomPorts(entity) && !hostedEditor?.readOnly && !isEffectiveLocked(entity.id, graph.entities)
+        ? [{ label: 'Edit ports', run: () => openPorts(entity.id) }] : []),
       { label: 'Copy', dividerBefore: true, shortcut: 'copy', run: () => { clipboard.current = fragment(board, ids) } },
       { label: 'Copy context JSON', run: () => setDialog({ kind: 'exchange', tab: 'context', contextIds: ids }) },
       { label: 'Duplicate', shortcut: 'duplicate', run: () => duplicate(ids) },
@@ -1736,7 +1799,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   }
 
   function shortcut(action: Shortcut) {
-    if (dialog || semanticDialogId) return false
+    if (dialog || semanticDialogId || portEditor) return false
     switch (action) {
       case 'select': case 'pan': case 'connect': case 'draw':
       case 'shape': case 'text': case 'sticky': case 'line': case 'container':
@@ -1779,7 +1842,16 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         if (!singleTextEditable) return false
         setDialog({ kind: 'name', id: singleTextEditable.id })
         return true
-      case 'delete': if (active || selected.length) { requestDelete(active ? [active.id] : selected); return true }; return false
+      case 'delete': {
+        const current = editor.getState().routeSelection
+        if (current?.kind === 'vertex' && (active?.id === current.connectorId || selected.includes(current.connectorId))) {
+          editBend(current.connectorId, current.index)
+          set({ routeSelection: null })
+          return true
+        }
+        if (active || selected.length) { requestDelete(active ? [active.id] : selected); return true }
+        return false
+      }
       case 'duplicate': if (!selected.length) return false; duplicate(selected, !!singleMindmap); return true
       case 'copy': if (!selected.length) return false; clipboard.current = fragment(board, selected); return true
       case 'paste': if (!clipboard.current) return false; pasteNodes(cursor.current ?? undefined); return true
@@ -1789,6 +1861,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         selectAll(); return true
       }
       case 'cancel':
+        if (editor.getState().routeSelection) { set({ routeSelection: null }); return true }
         if (dragActive.current) { resetDrag(); clear(); return true }
         if (layoutTask.current) { layoutTask.current.abort(); return true }
         if (activeGroupId) { enterGroup(null); return true }
@@ -1799,6 +1872,13 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   useShortcuts(shortcut, () => setTemporaryPan(false))
 
   const activeLink = board.connections.find(link => link.id === active?.id && link.kind === 'relation')
+  const portItem = portEditor ? graph.entities.get(portEditor.entityId) : undefined
+  const portTarget = portItem && supportsCustomPorts(portItem) && !isEffectiveLocked(portItem.id, graph.entities) ? portItem : undefined
+  const portBox = portTarget ? model.boxes.get(portTarget.id) : undefined
+  const portCandidates = new Set([hoveredPortEntity, source])
+  const updatePort = (port: CustomConnectionPort) => {
+    if (portTarget) dispatchCommand({ type: 'upsertPort', entityId: portTarget.id, port })
+  }
   const noteEntity = dialog?.kind === 'notes' && dialog.item === 'node' ? graph.entities.get(dialog.id) : undefined
   const noteLink = dialog?.kind === 'notes' && dialog.item === 'edge' ? board.connections.find(c => c.id === dialog.id) : undefined
   const noteItem = noteEntity ?? noteLink
@@ -1944,7 +2024,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
                 ids.add(selectId)
               }
             }
-            set({ selected: [...ids], focus: null, routing: null, inspector: false })
+            set({ selected: [...ids], focus: null, routing: null, routeSelection: null, inspector: false })
             setTimeout(() => { suppressPaneClick.current = false }, 50)
           }
           window.addEventListener('pointermove', onMove, true)
@@ -1976,7 +2056,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         }
       }}>
       <CanvasMenu actions={menuActions()} capture={captureMenu}>
-      <ReactFlow<WorkspaceNode, Edge> className={target || (tool === 'connect' && source) ? 'picking-node' : undefined} nodes={scene.nodes} nodeTypes={nodeTypes}
+      <ReactFlow<WorkspaceNode, Edge> className={portEditor ? 'editing-ports' : tool === 'connect' ? 'picking-node connecting-ports' : target ? 'picking-node' : undefined} nodes={scene.nodes} nodeTypes={nodeTypes}
         defaultViewport={initial.viewport} proOptions={{ hideAttribution: true }} onInit={() => { if (!initial.restored) fit() }}
         minZoom={0.2} maxZoom={2.5}
         onMoveStart={() => setMovingViewport(true)}
@@ -1987,7 +2067,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         }}
         colorMode="dark" nodesConnectable={false} deleteKeyCode={null} selectionKeyCode={null} panActivationKeyCode={null}
         panOnScroll
-        nodesDraggable={!hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]} snapToGrid={gridSnap} snapGrid={[22, 22]}
+        nodesDraggable={!portEditor && !hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]} snapToGrid={gridSnap} snapGrid={[22, 22]}
         onNodeDragStart={() => {
           ++layoutSerial.current
           layoutTask.current?.abort()
@@ -1997,7 +2077,10 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           setNotice(current => current === 'Calculating layout…' ? 'Layout skipped because node dragging started' : current)
         }}
         onNodeDrag={trackDrag} onNodeDragStop={finishDrag}
+        onNodeMouseEnter={(_, node) => setHoveredPortEntity(node.id)}
+        onNodeMouseLeave={(_, node) => setHoveredPortEntity(current => current === node.id ? undefined : current)}
         onPaneClick={() => {
+          if (portEditor) return
           section.current?.focus()
           if (suppressPaneClick.current) { suppressPaneClick.current = false; return }
           clear()
@@ -2035,7 +2118,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         }}
         onNodeClick={(event, node) => {
           section.current?.focus()
-          if (pan) return
+          if (pan || portEditor) return
           const clickedEntity = graph.entities.get(node.id)
           if (target) {
             if (target.kind === 'reparent') {
@@ -2048,19 +2131,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           if (tool === 'connect' && clickedEntity && isConnectableEntity(clickedEntity)) {
             const portId = event.target instanceof Element ? event.target.closest('[data-port-id]')?.getAttribute('data-port-id') : null
             const anchor = portId && semanticPortIds(clickedEntity).includes(portId) ? { mode: 'port' as const, portId } : undefined
-            if (source) {
-              const linkId = crypto.randomUUID()
-              const sourceAnchor = connectSourcePort.current?.id === source ? connectSourcePort.current.anchor : undefined
-              const result = dispatchCommand({
-                type: 'createConnection', id: linkId, kind: 'relation', source, target: node.id, sourceAnchor, targetAnchor: anchor,
-              })
-              connectSourcePort.current = undefined
-              set({ source: null })
-              if (result.ok) selectEdge(linkId, true)
-            } else {
-              connectSourcePort.current = { id: node.id, anchor }
-              set({ source: node.id })
-            }
+            connectAt(node.id, anchor)
             return
           }
           if (tool !== 'select') return
@@ -2079,13 +2150,32 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           } else {
             const nextSel = event.shiftKey ? toggle(selected, selectId) : [selectId]
             const openInspector = inspectorPinned && nextSel.length === 1 && !!targetEntity && targetEntity.kind !== 'freehand'
-            set({ focus: null, routing: null, selected: nextSel, inspector: openInspector })
+            set({ focus: null, routing: null, routeSelection: null, selected: nextSel, inspector: openInspector })
           }
+        }}>
+        <RouteHandleContext.Provider value={{
+          selection: routeSelection,
+          select: selection => set({ routeSelection: selection }),
+          drag: active => active ? beginInteraction('route') : endInteraction(),
         }}>
         <EdgeLayer edges={scene.edges} select={pickEdge} detail={scene.detail} active={held ?? active?.id}
           sparse={model.nodes.length < 40} />
+        </RouteHandleContext.Provider>
         <ViewportPortal>
           <SnapIndicatorSvg candidate={endpointSnap} />
+          {portTarget && portBox && <PortEditorOverlay key={portTarget.id} entity={portTarget} box={portBox}
+            selected={portEditor?.portId} onSelect={portId => setPortEditor({ entityId: portTarget.id, portId })}
+            onAdd={position => addPort(portTarget.id, position)} onUpdate={updatePort} onPreview={setPortPreview}
+            onDrag={active => active ? beginInteraction('route') : endInteraction()} />}
+          {!portEditor && !pan && (tool === 'select' || tool === 'connect' || tool === 'line' || endpointSnap) && [...portCandidates].map(id => {
+            if (!id || endpointSnap?.entity.id === id) return null
+            const entity = graph.entities.get(id)
+            const box = model.boxes.get(id)
+            return entity && supportsCustomPorts(entity) && entity.ports?.length && box
+              ? <PortDots key={id} entity={entity} box={box}
+                  onChoose={tool === 'connect' ? port => connectAt(id, { mode: 'port', portId: port.id }) : undefined} />
+              : null
+          })}
           {marquee && (
             <svg className="draft-primitive" width="1" height="1" aria-hidden="true">
               <rect
@@ -2159,6 +2249,10 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         selectedEntities={selected.map(id => graph.entities.get(id)).filter((e): e is VisualEntity => !!e)}
         activeLink={activeLink}
         resolveEntityBox={id => model.boxes.get(id) ?? model.connectableBoxes.get(id)}
+        routeBounds={(() => {
+          const id = activeLink?.id ?? (singleEntity?.kind === 'line' ? singleEntity.id : undefined)
+          return id && model.routes.get(id)?.geometry?.route ? connectorBounds(id) : undefined
+        })()}
         edgePoint={(activeLink || singleEntity?.kind === 'line') ? (() => {
           const targetId = activeLink?.id ?? singleEntity?.id
           if (!targetId) return undefined
@@ -2173,6 +2267,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         sizes={sizes()}
         inspectorOpen={inspector && (!!activeLink || !!activePrimitive)}
         hidden={
+          !!portEditor ||
           dragging ||
           movingViewport ||
           activeInteraction === 'drag' ||
@@ -2194,6 +2289,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         onUpdateEntity={(id, changes) => editEntity(id, changes)}
         onUpdateLink={(id, patch) => editLink(id, patch)}
         onRouting={setRouteMode}
+        onClearBends={clearBends}
         onReverseLink={(id, representationOnly) => {
           dispatchCommand({ type: 'reverseConnection', id, ...(representationOnly ? { representationOnly: true } : {}) })
         }}
@@ -2240,7 +2336,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           activeGroupId={activeGroupId}
           onSelectEntity={(id, additive) => {
             const next = additive ? toggle(selected, id) : [id]
-            set({ selected: next, focus: null, routing: null, inspector: inspectorPinned && next.length === 1 })
+            set({ selected: next, focus: null, routing: null, routeSelection: null, inspector: inspectorPinned && next.length === 1 })
           }}
           onSelectEdge={id => selectEdge(id, inspectorPinned)}
           onEnterGroup={id => enterGroup(id)}
@@ -2290,10 +2386,22 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           locked={isEffectiveLocked(semanticDialog.id, graph.entities)}
           references={semanticReferences(semanticDialog.id)} update={changes => semanticUpdate(semanticDialog.id, changes)} />
       )}
-      {!activeLink && activePrimitive && inspector && (
+      {portTarget && <PortEditorPanel key={portTarget.id} ports={portTarget.ports ?? []} selected={portEditor?.portId}
+        onSelect={portId => setPortEditor({ entityId: portTarget.id, portId })}
+        onAdd={position => addPort(portTarget.id, position)} onUpdate={updatePort}
+        onDelete={(portId, replacement) => {
+          const result = dispatchCommand({ type: 'deletePort', entityId: portTarget.id, portId, replacement })
+          if (!result.ok) setNotice(result.issues[0]?.message ?? 'Could not delete port')
+          else setPortEditor({ entityId: portTarget.id })
+          return result.ok
+        }}
+        onClose={() => { setPortEditor(undefined); setPortPreview(undefined); endInteraction() }} />}
+      {!portEditor && !activeLink && activePrimitive && inspector && (
         <EntityInspector
           key={activePrimitive.id}
           entity={activePrimitive}
+          onEditPorts={!hostedEditor?.readOnly && supportsCustomPorts(activePrimitive) && !isEffectiveLocked(activePrimitive.id, graph.entities)
+            ? () => openPorts(activePrimitive.id) : undefined}
           semanticUpdate={changes => semanticUpdate(activePrimitive.id, changes)}
           semanticLocked={activePrimitive.kind === 'semantic' && isEffectiveLocked(activePrimitive.id, graph.entities)}
           semanticForeignKeyPorts={activePrimitive.kind === 'semantic' && activePrimitive.semanticType === 'erd-table'

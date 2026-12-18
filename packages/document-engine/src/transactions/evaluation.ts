@@ -108,6 +108,10 @@ function diffEntityFields(
     return { changedFields, before, after }
   }
 
+  const previousPorts = 'ports' in prev ? prev.ports ?? [] : []
+  const nextPorts = 'ports' in next ? next.ports ?? [] : []
+  if (!canonicalDeepEqual(previousPorts, nextPorts)) recordField('ports', previousPorts, nextPorts)
+
   if ('size' in prev && 'size' in next && !canonicalDeepEqual(prev.size, next.size)) {
     recordField('size', prev.size, next.size)
   }

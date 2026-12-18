@@ -44,3 +44,5 @@ Phase 7.6 adds Remote MCP over the hosted access-control and mutation path. Scop
 ## Phase 5.4 — Advanced connector routing
 
 Phase 5.4 follows the production-readiness baseline and extends the existing line and relationship editor. See [Phase 5.4](PHASE-5.4.md).
+
+Phase 5.4-R refines direct connector editing and adds persistent connection ports. See [Phase 5.4-R](PHASE-5.4-R.md).

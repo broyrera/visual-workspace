@@ -190,6 +190,7 @@ function sameGeometry(previous: Board, board: Board) {
       }
       if (entity.kind === 'line' || next.kind === 'line') return false
       if (entity.position !== next.position) return false
+      if (('ports' in entity ? entity.ports : undefined) !== ('ports' in next ? next.ports : undefined)) return false
       if ('size' in entity && 'size' in next && entity.size !== next.size) return false
       if (entity.kind === 'semantic' && next.kind === 'semantic' &&
         (entity.data !== next.data || entity.sizing !== next.sizing || entity.presentation !== next.presentation)) return false

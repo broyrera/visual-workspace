@@ -15,6 +15,8 @@ import {
   isConnectableEntity,
   isHierarchyParticipant,
   isResizableEntity,
+  supportsCustomPorts,
+  type AnchorSpec,
   mapZodIssues,
   validateBoard,
   visualEntitySchema,
@@ -49,7 +51,7 @@ import {
   rebaseConnectorGeometry,
   routeConnectorSnapshot,
 } from '../geometry/connector.ts'
-import { normalizeRoute, reverseRoute, sharedRouteTranslation, translateRouteGeometry } from '../geometry/editable-route.ts'
+import { normalizeRoute, removeRouteBend, reverseRoute, sharedRouteTranslation, translateRouteGeometry } from '../geometry/editable-route.ts'
 import { routeFrame } from '../geometry/routing.ts'
 import { remapSemanticReferences } from '../semantic/references.ts'
 import { validateSemanticConnections } from '../semantic/ports.ts'
@@ -541,6 +543,7 @@ function commitState(
 
 function applyEntityPatch(existing: VisualEntity, changes: EntityPatch): VisualEntity {
   const meta = {
+    ...(supportsCustomPorts(existing) && existing.ports !== undefined ? { ports: existing.ports } : {}),
     ...(existing.parentId !== undefined ? { parentId: existing.parentId } : {}),
     ...(existing.locked !== undefined ? { locked: existing.locked } : {}),
     ...(existing.hidden !== undefined ? { hidden: existing.hidden } : {}),
@@ -1847,6 +1850,90 @@ function executeDocumentCommand(
         context,
         uniqueIds(existing.id, existing.source, existing.target),
       )
+    }
+
+    case 'upsertPort':
+    case 'deletePort': {
+      const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
+      const connectionMap = new Map(board.connections.map(edge => [edge.id, edge]))
+      const entity = entityMap.get(command.entityId)
+      if (!entity || !supportsCustomPorts(entity)) {
+        return { ok: false, issues: [issue('invalid_precondition', 'entityId', 'This entity does not support custom ports', command.entityId)] }
+      }
+      if (isEffectiveLocked(entity.id, entityMap)) {
+        return { ok: false, issues: [issue('locked', 'entityId', 'This entity is locked', entity.id)] }
+      }
+      const ports = entity.ports ?? []
+      const portId = command.type === 'upsertPort' ? command.port.id : command.portId
+      const previous = ports.find(port => port.id === portId)
+      const affected = new Set([entity.id])
+      let entities = board.entities
+      let connections = board.connections
+      let nextPorts = ports
+      if (command.type === 'upsertPort') {
+        if (sameJson(previous, command.port)) return commitState(state, board, undefined, context, [])
+        nextPorts = previous ? ports.map(port => port.id === portId ? command.port : port) : [...ports, command.port]
+      } else {
+        if (!previous) return { ok: false, issues: [issue('missing_endpoint', 'portId', 'Custom port does not exist', entity.id)] }
+        nextPorts = ports.filter(port => port.id !== portId)
+        const replacement = command.replacement
+        if (replacement?.mode === 'port' && !nextPorts.some(port => port.id === replacement.portId &&
+          (!previous.direction || !port.direction || previous.direction === port.direction ||
+            previous.direction === 'bidirectional' || port.direction === 'bidirectional'))) {
+          return { ok: false, issues: [issue('invalid_precondition', 'replacement', 'Select a compatible custom port', entity.id)] }
+        }
+      }
+      const matches = (id: string, anchor?: AnchorSpec) => id === entity.id && anchor?.mode === 'port' && anchor.portId === portId
+      const affectedLinks = board.connections.filter(edge => matches(edge.source, edge.sourceAnchor) || matches(edge.target, edge.targetAnchor))
+      const affectedLines = board.entities.filter((item): item is LineEntity => item.kind === 'line' &&
+        [item.start, item.end].some(endpoint => endpoint.kind === 'entity' && matches(endpoint.entityId, endpoint.anchor)))
+      for (const connector of [...affectedLinks, ...affectedLines]) affected.add(connector.id)
+      if (command.type === 'deletePort' && affected.size > 1) {
+        if (!command.replacement) {
+          return { ok: false, issues: [issue('invalid_precondition', 'replacement', 'Choose how to reattach this port’s connectors', entity.id)] }
+        }
+        const locked = [...affected].find(id => isEffectiveLocked(id, entityMap, connectionMap))
+        if (locked) return { ok: false, issues: [issue('locked', 'replacement', 'An attached connector is locked', locked)] }
+        const anchor: AnchorSpec = command.replacement
+        const reattach = (endpoint: ConnectorEndpoint): ConnectorEndpoint =>
+          endpoint.kind === 'entity' && matches(endpoint.entityId, endpoint.anchor) ? { ...endpoint, anchor } : endpoint
+        connections = connections.map(edge => affected.has(edge.id) ? {
+          ...edge,
+          sourceAnchor: matches(edge.source, edge.sourceAnchor) ? anchor : edge.sourceAnchor,
+          targetAnchor: matches(edge.target, edge.targetAnchor) ? anchor : edge.targetAnchor,
+        } : edge)
+        entities = entities.map(item => item.kind === 'line' && affected.has(item.id)
+          ? { ...item, start: reattach(item.start), end: reattach(item.end) } : item)
+      }
+      entities = entities.map(item => item.id === entity.id ? { ...entity, ports: nextPorts.length ? nextPorts : undefined } : item)
+      const valid = validateBoard({ ...board, entities, connections })
+      if (!valid.ok) return { ok: false, issues: valid.issues }
+      return commitState(state, valid.board, undefined, context, [...affected])
+    }
+
+    case 'editConnectorRoute': {
+      if (command.edit.kind === 'clear') return executeCommand(state, {
+        type: 'setConnectionGeometry', id: command.id, geometry: { route: null, waypoints: null, control: null },
+      }, context)
+      const connector = getConnector(board, command.id)
+      if (!connector || (connector.routing !== 'manual-orthogonal' && connector.routing !== 'polyline')) {
+        return { ok: false, issues: [issue('invalid_precondition', 'id', 'Select an explicit manual route', command.id)] }
+      }
+      const { result } = routeConnectorSnapshot(connector, new Map(board.entities.map(entity => [entity.id, entity])))
+      const vertices = result.vertices ?? []
+      const orthogonal = connector.routing === 'manual-orthogonal'
+      if (command.edit.kind === 'remove-bend' && command.edit.index >= vertices.length - 1) {
+        return { ok: false, issues: [issue('invalid_precondition', 'edit.index', 'Bend index does not exist', command.id)] }
+      }
+      const next = command.edit.kind === 'remove-bend'
+        ? removeRouteBend(vertices, command.edit.index, orthogonal)
+        : normalizeRoute(vertices, orthogonal)
+      if (command.edit.kind === 'remove-bend' && sameJson(next, vertices)) {
+        return commitState(state, board, undefined, context, [])
+      }
+      return executeCommand(state, {
+        type: 'setConnectorRouting', id: command.id, routing: connector.routing, route: routeFrame(result, next),
+      }, context)
     }
 
     case 'setConnectorRouting': {

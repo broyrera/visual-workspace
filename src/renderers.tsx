@@ -12,6 +12,7 @@ import {
 import { Marked } from 'marked'
 import { GitFork, Minus, Plus } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
+import type { RouteSelection } from './editor-state'
 import type { ConnectorRoutingMode } from './command-types'
 import type { ConnectorSnapshot } from './connector'
 import type {
@@ -29,7 +30,7 @@ import type {
   StrokePattern,
   TextEntity,
 } from './domain'
-import { clampResize } from './geometry'
+import { clampResize, pointToSegmentDistance } from './geometry'
 import { ICONS } from './icons'
 import { getEffectivePresentation, getEntityTypography, getShapeInteriorFactors } from './text-layout'
 import {
@@ -39,6 +40,7 @@ import {
   routeConnector,
   routeFrame,
   routeSegments,
+  snapRouteHandle,
   subtract,
   waypointOffsets,
   type AnchorEntityHint,
@@ -802,6 +804,12 @@ export function InkNode({ data, selected }: NodeProps<Ink>) {
   </svg>
 }
 
+export const RouteHandleContext = createContext<{
+  selection: RouteSelection
+  select: (selection: RouteSelection) => void
+  drag: (active: boolean) => void
+} | null>(null)
+
 type PathGrip = { kind: 'segment' | 'corner'; index: number }
 type Grip = 'control' | 'label' | 'note' | number | PathGrip
 type RouteDraft = { geometry: Geometry; mode?: 'manual-orthogonal' | 'polyline'; point?: Point }
@@ -810,8 +818,10 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
   id: string; data: ConnectorEdgeData | undefined; markerStart?: string; markerEnd?: string; showLabel: boolean; hovered?: boolean
 }) {
   const flow = useReactFlow()
+  const handles = useContext(RouteHandleContext)
   const zoom = useStore(state => data?.editable && (data.focused || data.selected) ? state.transform[2] : 1)
   const [draft, setDraft] = useState<RouteDraft>()
+  const [hoverSegment, setHoverSegment] = useState<number>()
   const suppressLabelClick = useRef(false)
   const drag = useRef<{
     pointer: number; grip: Grip; start: Point; origin: Point; detour: boolean
@@ -832,8 +842,10 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       if (event instanceof KeyboardEvent && event.key !== 'Escape') return
       let wasActive = false
       if (drag.current) {
+        if (typeof drag.current.grip === 'object' && event instanceof KeyboardEvent) handles?.select(null)
         drag.current = null
         setDraft(undefined)
+        handles?.drag(false)
         wasActive = true
       }
       if (bodyDrag.current) {
@@ -858,7 +870,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       window.removeEventListener('blur', cancel)
       window.removeEventListener('keydown', cancel, true)
     }
-  }, [data])
+  }, [data, handles])
 
   if (!data) return null
   const { connector, dim, focused, selected } = data
@@ -903,6 +915,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     suppressLabelClick.current = false
+    if (typeof grip === 'object') handles?.select({ connectorId: id, kind: grip.kind === 'corner' ? 'vertex' : 'segment', index: grip.index })
     drag.current = { pointer: event.pointerId, grip, start: screen(event), origin, detour: event.shiftKey, moved: false, initial: data }
   }
   const move = (event: ReactPointer) => {
@@ -910,14 +923,18 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
     if (!active || active.pointer !== event.pointerId) return
     const delta = subtract(screen(event), active.start)
     if (!active.moved && Math.hypot(delta.x, delta.y) * flow.getZoom() < 3) return
+    if (!active.moved && typeof active.grip === 'object') handles?.drag(true)
     active.moved = true
     if (active.grip === 'label') suppressLabelClick.current = true
     const unsnapped = { x: active.origin.x + delta.x, y: active.origin.y + delta.y }
-    const next = typeof active.grip === 'object' ? snap(unsnapped) : unsnapped
+    let next = typeof active.grip === 'object' ? snap(unsnapped) : unsnapped
     const geometry: Geometry = { ...connector.geometry }
     if (typeof active.grip === 'object') {
       const { kind, index } = active.grip
       const mode = active.initial.connector.routing === 'polyline' ? 'polyline' : 'manual-orthogonal'
+      if (mode === 'manual-orthogonal' && !active.detour) {
+        next = snapRouteHandle(gripVertices, index, next, 9 / zoom)
+      }
       const vertices = kind === 'segment'
         ? moveRouteSegment(gripVertices, index, next, active.detour, mode === 'manual-orthogonal')
         : moveRouteCorner(gripVertices, index, next, mode === 'manual-orthogonal')
@@ -947,9 +964,10 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
   }
   const end = (event: ReactPointer, cancel = false) => {
     if (drag.current?.pointer !== event.pointerId) return
-    const { next, initial } = drag.current
+    const { next, initial, grip, moved } = drag.current
     drag.current = null
     setDraft(undefined)
+    if (moved && typeof grip === 'object') handles?.drag(false)
     if (cancel || !canEdit || !next || initial.connector.geometry !== connector.geometry ||
       initial.connector.routing !== connector.routing) return
     if (next.mode && next.geometry.route) data.updateRoute?.(next.mode, next.geometry.route)
@@ -962,10 +980,31 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
     onLostPointerCapture: (event: ReactPointer) => end(event, true),
   })
 
+  const nearestSegment = (point: Point) => {
+    let distance = 12 / zoom
+    let closest: (typeof gripSegments)[number] | undefined
+    for (const segment of gripSegments) {
+      const next = pointToSegmentDistance(point, segment.start, segment.end)
+      if (next < distance) { distance = next; closest = segment }
+    }
+    return closest
+  }
+
   const bodyPointer = {
     onPointerDown: (event: ReactPointer<SVGPathElement>) => {
       if (event.button !== 0) return
       event.stopPropagation()
+      if (showPathGrips && !event.altKey && (orthogonalHandles || mode === 'polyline')) {
+        const point = screen(event)
+        const segment = nearestSegment(point)
+        if (segment) {
+          const { start, orientation, index } = segment
+          const origin = orientation === 'horizontal' ? { ...point, y: start.y }
+            : orientation === 'vertical' ? { ...point, x: start.x } : point
+          begin(event, { kind: 'segment', index }, origin)
+          return
+        }
+      }
       if (!data.moveBody || connector.locked) {
         data.select(event.shiftKey)
         return
@@ -975,6 +1014,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       bodyDrag.current = { pointer: event.pointerId, start: pt, last: { x: 0, y: 0 }, moved: false }
     },
     onPointerMove: (event: ReactPointer<SVGPathElement>) => {
+      if (drag.current) { move(event); return }
       const active = bodyDrag.current
       if (!active || active.pointer !== event.pointerId || !data.moveBody) return
       const cur = screen(event)
@@ -985,6 +1025,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       data.moveBody(delta, false)
     },
     onPointerUp: (event: ReactPointer<SVGPathElement>) => {
+      if (drag.current) { end(event, false); return }
       const active = bodyDrag.current
       if (!active || active.pointer !== event.pointerId) return
       bodyDrag.current = null
@@ -996,12 +1037,14 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       }
     },
     onPointerCancel: (event: ReactPointer<SVGPathElement>) => {
+      if (drag.current) { end(event, true); return }
       const active = bodyDrag.current
       if (!active || active.pointer !== event.pointerId) return
       bodyDrag.current = null
       data.moveBody?.({ x: 0, y: 0 }, false, true)
     },
     onLostPointerCapture: (event: ReactPointer<SVGPathElement>) => {
+      if (drag.current) { end(event, true); return }
       const active = bodyDrag.current
       if (!active || active.pointer !== event.pointerId) return
       bodyDrag.current = null
@@ -1060,6 +1103,8 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
   })
 
   const transform = (point: Point, y = '-50%') => ({ transform: `translate(${point.x}px,${point.y}px) translate(-50%, ${y})` })
+  const selectedGrip = (kind: 'vertex' | 'segment', index: number) =>
+    handles?.selection?.connectorId === id && handles.selection.kind === kind && handles.selection.index === index
   const handleTransform = (point: Point) => ({
     transform: `translate(${point.x}px,${point.y}px) scale(${1 / zoom}) translate(-50%,-50%)`,
   })
@@ -1075,8 +1120,15 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       strokeWidth={Math.max(14, connector.style.width + 10)}
       vectorEffect="non-scaling-stroke"
       className="react-flow__edge-interaction"
-      style={{ cursor: data.moveBody && !connector.locked ? 'grab' : 'pointer' }}
+      style={{ cursor: showPathGrips && hoverSegment !== undefined ? 'grab' : data.moveBody && !connector.locked ? 'move' : 'pointer' }}
       {...bodyPointer}
+      onPointerMove={event => {
+        bodyPointer.onPointerMove(event)
+        if (!showPathGrips || drag.current || bodyDrag.current || !gripSegments.length) return
+        setHoverSegment(nearestSegment(screen(event))?.index)
+      }}
+      onPointerLeave={() => setHoverSegment(undefined)}
+      onClick={event => event.stopPropagation()}
       onDoubleClick={event => {
         if (!canEdit) return
         event.stopPropagation()
@@ -1133,7 +1185,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
         const active = typeof grip === 'object' && grip.kind === 'segment' && grip.index === index
         if (!active && Math.hypot(end.x - start.x, end.y - start.y) * zoom < 24) return null
         return <button key={index} type="button" data-relation={id} data-segment={index}
-          className={`route-grip segment-grip ${orientation} nodrag nopan`}
+          className={`route-grip segment-grip ${orientation} ${selectedGrip('segment', index) ? 'is-selected' : ''} ${gripSegments.length > 1 && hoverSegment !== index ? 'is-secondary' : ''} nodrag nopan`}
           style={handleTransform(active && draft?.point ? draft.point : midpoint)}
           aria-label={`Move ${orientation === 'diagonal' ? 'straight' : orientation} segment ${index + 1}`}
           title="Drag segment · Shift-drag to add a detour" {...handlers({ kind: 'segment', index }, midpoint)} />
@@ -1141,8 +1193,17 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
       {showPathGrips && explicit && gripVertices.slice(1, -1).map((point, i) => {
         const index = i + 1
         const active = typeof grip === 'object' && grip.kind === 'corner' && grip.index === index
+        const distance = (other: Point) => Math.hypot(point.x - other.x, point.y - other.y) * zoom
+        if (!active && !selectedGrip('vertex', index) && (
+          distance(gripVertices[0]) < 12 || distance(gripVertices.at(-1)!) < 12 ||
+          gripVertices.slice(1, index).some(other => distance(other) < 11)
+        )) return null
         return <button key={index} type="button" data-relation={id} data-bend={index}
-          className="route-grip corner-grip nodrag nopan"
+          className={`route-grip corner-grip ${selectedGrip('vertex', index) ? 'is-selected' : ''} nodrag nopan`}
+          aria-pressed={selectedGrip('vertex', index)}
+          onClick={event => {
+            if (!event.detail) handles?.select({ connectorId: id, kind: 'vertex', index })
+          }}
           style={handleTransform(active && draft?.point ? draft.point : point)}
           aria-label={`Move bend ${index}`} title="Drag bend · right-click to remove"
           {...handlers({ kind: 'corner', index }, point)} />

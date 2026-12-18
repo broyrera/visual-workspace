@@ -182,7 +182,7 @@ func TestRemoteMCPAuthorizationAndCommit(t *testing.T) {
 		t.Fatalf("MCP tool discovery: %v %v", toolList, err)
 	}
 	capabilities := call(writer, "get_canvas_capabilities", nil, "")
-	if !strings.Contains(string(capabilities), `"connector.routing"`) {
+	if !strings.Contains(string(capabilities), `"connector.routing"`) || !strings.Contains(string(capabilities), `"port.upsert"`) {
 		t.Fatalf("connector routing capability missing: %s", capabilities)
 	}
 	createArgs := map[string]any{"workspaceId": room.ID.String(), "title": "Created without a browser", "clientMutationId": "create-1"}
@@ -240,8 +240,12 @@ func TestRemoteMCPAuthorizationAndCommit(t *testing.T) {
 	}
 	routePatch := patch(laidOut, "route-1", "")
 	routePatch["patch"].(map[string]any)["operations"] = []any{
+		map[string]any{"op": "port.upsert", "entityId": "left", "port": map[string]any{
+			"id": "request", "name": "Request", "direction": "output",
+			"position": map[string]any{"mode": "perimeter", "edge": "right", "offset": 0.5},
+		}},
 		map[string]any{"op": "connector.create", "id": "route-test",
-			"start": map[string]any{"kind": "entity", "entityId": "left"},
+			"start": map[string]any{"kind": "entity", "entityId": "left", "anchor": map[string]any{"mode": "port", "portId": "request"}},
 			"end":   map[string]any{"kind": "entity", "entityId": "right"}},
 		map[string]any{"op": "connector.routing", "id": "route-test", "routing": "manual-orthogonal",
 			"route": map[string]any{
@@ -257,11 +261,14 @@ func TestRemoteMCPAuthorizationAndCommit(t *testing.T) {
 	}
 	contextResult := call(writer, "get_canvas_context", map[string]any{"documentId": routed.ID.String()}, "")
 	if !strings.Contains(string(contextResult), `"manual-orthogonal"`) ||
-		!strings.Contains(string(contextResult), `"vertices"`) || !strings.Contains(string(contextResult), `"source":"left"`) {
+		!strings.Contains(string(contextResult), `"vertices"`) || !strings.Contains(string(contextResult), `"source":"left"`) ||
+		!strings.Contains(string(contextResult), `"sourceAnchor":{"mode":"port","portId":"request"}`) ||
+		!strings.Contains(string(contextResult), `"ports"`) {
 		t.Fatalf("routing or attachment missing from hosted context: %s", contextResult)
 	}
 	reset := patch(laidOut, "reset-route", "")
 	reset["patch"].(map[string]any)["operations"] = []any{
+		map[string]any{"op": "port.delete", "entityId": "left", "portId": "request", "replacement": map[string]any{"mode": "auto"}},
 		map[string]any{"op": "connector.routing", "id": "route-test", "routing": "orthogonal"},
 	}
 	call(writer, "apply_canvas_patch", reset, "revision_conflict")

@@ -28,14 +28,16 @@ export function routeSegments(vertices: readonly Point[]): RoutedSegment[] {
 export function normalizeRoute(vertices: readonly Point[], orthogonal: boolean): Point[] {
   const result: Point[] = []
   const append = (point: Point) => {
-    const previous = result.at(-1)
-    if (previous && same(previous, point)) return
-    const earlier = result.at(-2)
-    // Preserve a reversal at a deliberate detour. Remove points between their neighbors.
-    if (earlier && previous) {
+    // Stack reduction also removes a folded detour when its legs coincide.
+    while (result.length) {
+      const previous = result.at(-1)!
+      if (same(previous, point)) return
+      const earlier = result.at(-2)
+      if (!earlier) break
       const ax = previous.x - earlier.x, ay = previous.y - earlier.y
       const bx = point.x - previous.x, by = point.y - previous.y
-      if (ax * by === ay * bx && ax * bx + ay * by > 0) result.pop()
+      if (ax * by !== ay * bx || (!orthogonal && ax * bx + ay * by <= 0)) break
+      result.pop()
     }
     result.push(point)
   }
@@ -154,15 +156,49 @@ export function insertRouteBend(vertices: readonly Point[], point: Point, orthog
 
 export function removeRouteBend(vertices: readonly Point[], index: number, orthogonal: boolean) {
   if (index <= 0 || index >= vertices.length - 1) return [...vertices]
-  const previous = vertices[index - 1], next = vertices[index + 1]
-  // Flip the elbow or, for a four-corner detour, remove its nearest pair of corners.
-  const pair = orthogonal && index + 2 < vertices.length && (
-    previous.x === vertices[index + 2].x || previous.y === vertices[index + 2].y
-  )
-  const bridge = orthogonal && !pair
-    ? [elbow(previous, next, previous.x === vertices[index].x)]
-    : []
-  return normalizeRoute([...vertices.slice(0, index), ...bridge, ...vertices.slice(index + (pair ? 2 : 1))], orthogonal)
+  if (!orthogonal) return normalizeRoute(vertices.filter((_, i) => i !== index), false)
+  // Find the smallest local cut that replaces the selected corner with fewer turns.
+  // The replacement elbow can only lie on the axes of the surviving ends.
+  for (let removed = 1; removed <= vertices.length - 2; removed++) {
+    let best: Point[] | undefined
+    let bestLength = Infinity
+    const first = Math.max(1, index - removed + 1)
+    const last = Math.min(index, vertices.length - removed - 1)
+    for (let left = first; left <= last; left++) {
+      const right = left + removed
+      const start = vertices[left - 1], end = vertices[right]
+      for (const horizontal of [true, false]) {
+        const corner = elbow(start, end, horizontal)
+        if (same(corner, vertices[index]) && removed === 1) continue
+        const candidate = normalizeRoute([...vertices.slice(0, left), corner, ...vertices.slice(right)], true)
+        if (candidate.length >= vertices.length || candidate.length < 2) continue
+        const length = routeSegments(candidate).reduce((sum, segment) =>
+          sum + Math.abs(segment.end.x - segment.start.x) + Math.abs(segment.end.y - segment.start.y), 0)
+        if (length < bestLength) {
+          best = candidate
+          bestLength = length
+        }
+      }
+    }
+    if (best) return best
+  }
+  return [...vertices]
+}
+
+export function snapRouteHandle(vertices: readonly Point[], index: number, point: Point, tolerance: number) {
+  const near = vertices.slice(Math.max(0, index - 2), index + 4)
+  const snap = (axis: 'x' | 'y') => {
+    let best = point[axis], distance = tolerance
+    for (const candidate of near) {
+      const next = Math.abs(candidate[axis] - point[axis])
+      if (next < distance) {
+        distance = next
+        best = candidate[axis]
+      }
+    }
+    return best
+  }
+  return { x: snap('x'), y: snap('y') }
 }
 
 export function routeBounds(start: Point, end: Point): Box {

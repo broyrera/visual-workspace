@@ -1,4 +1,4 @@
-import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider } from '@xyflow/react'
+import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, ViewportPortal } from '@xyflow/react'
 import { toCanvas } from 'html-to-image'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -6,6 +6,8 @@ import { createCanvasProjection } from './canvas-model'
 import { compositionDescendants, indexComposition } from './composition'
 import type { Viewport } from './domain'
 import { EdgeLayer } from './edge-layer'
+import { supportsCustomPorts } from './entities'
+import { PortDots } from './port-editor'
 import type { CanvasRenderAction } from './integration/canvas-actions'
 import {
   CanvasRenderError, MAX_RENDER_DIMENSION, MAX_RENDER_PNG_BASE64, RENDER_TIMEOUT_MS,
@@ -77,8 +79,13 @@ function planRender(request: CanvasRenderRequest, state: CanvasRenderState, live
     Math.min(request.maxHeight ?? DEFAULT_MAX_DIMENSION, MAX_RENDER_DIMENSION) / bounds.height)
   const width = Math.max(1, Math.ceil(bounds.width * zoom - 1e-8))
   const height = Math.max(1, Math.ceil(bounds.height * zoom - 1e-8))
+  const visibleIds = new Set(nodes.map(node => node.id))
+  const ports = request.scope === 'board' ? [] : state.board.entities.flatMap(entity => {
+    const box = model.boxes.get(entity.id)
+    return visibleIds.has(entity.id) && supportsCustomPorts(entity) && entity.ports?.length && box ? [{ entity, box }] : []
+  })
   return {
-    nodes, edges, bounds, width, height,
+    nodes, edges, ports, bounds, width, height,
     viewport: { x: -bounds.x * zoom, y: -bounds.y * zoom, zoom },
     detailZoom: nativeZoom,
     detail: isViewport ? live.detail : detailAt(nativeZoom, 'navigation'),
@@ -112,6 +119,7 @@ export async function renderCanvas(request: CanvasRenderRequest, state: CanvasRe
               maxZoom={scene.viewport.zoom} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
               colorMode="dark" proOptions={{ hideAttribution: true }} style={{ background: background ? undefined : 'transparent' }}>
               <EdgeLayer edges={scene.edges} select={noop} detail={scene.detail} sparse={scene.nodes.length < 40} />
+              <ViewportPortal>{scene.ports.map(({ entity, box }) => <PortDots key={entity.id} entity={entity} box={box} />)}</ViewportPortal>
               {background && <Background variant={BackgroundVariant.Dots} gap={22} size={1.15} color="var(--ui-grid-dot)" />}
             </ReactFlow>
           </CanvasDetailZoom.Provider>

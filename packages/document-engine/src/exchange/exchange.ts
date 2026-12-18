@@ -29,6 +29,8 @@ import {
   documentSchema,
   geometrySchema,
   editableRouteSchema,
+  customPortsSchema,
+  supportsCustomPorts,
   getConnectionPreset,
   getEntityText,
   hexColorSchema,
@@ -72,6 +74,7 @@ import { partialLinkStyleSchema, type InteractionKind, type PreparedTransaction 
 import type { DocumentState } from '../domain/domain.ts'
 import { connectionToConnectorSnapshot, isEffectiveHidden, lineToConnectorSnapshot, routeConnectorSnapshot, type ConnectorSnapshot } from '../geometry/connector.ts'
 import { parallelLanes, routeFrame } from '../geometry/routing.ts'
+import { semanticPortIds } from '../semantic/ports.ts'
 import { translateRouteGeometry } from '../geometry/editable-route.ts'
 import { getEntityBounds, type Box } from '../geometry/geometry.ts'
 import { measureEntityContent, resolveEntitySize } from '../geometry/text-layout.ts'
@@ -216,6 +219,7 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
   z.strictObject({ ...semanticEntityShape, position: pointSchema.optional() }).superRefine(validateSemanticPayload),
   compactNodeSchema.extend({
     kind: z.literal('mindmap'),
+    ports: customPortsSchema.optional(),
     ...compositionMemberFields,
   }).strict(),
   z.object({
@@ -231,6 +235,7 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     sizing: sizingSpecSchema.optional(),
     presentation: presentationModeSchema.optional(),
     style: shapeStyleSchema.partial().strict().optional(),
+    ports: customPortsSchema.optional(),
     ...compositionMemberFields,
   }).strict(),
   z.object({
@@ -243,6 +248,7 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     sizing: sizingSpecSchema.optional(),
     presentation: presentationModeSchema.optional(),
     style: textStyleSchema.partial().strict().optional(),
+    ports: customPortsSchema.optional(),
     ...compositionMemberFields,
   }).strict(),
   z.object({
@@ -258,6 +264,7 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     sizing: sizingSpecSchema.optional(),
     presentation: presentationModeSchema.optional(),
     style: stickyStyleSchema.partial().strict().optional(),
+    ports: customPortsSchema.optional(),
     ...compositionMemberFields,
   }).strict(),
   z.object({
@@ -284,6 +291,7 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     notes: z.string().optional(),
     position: pointSchema.optional(),
     size: sizeSchema.optional(),
+    ports: customPortsSchema.optional(),
     ...compositionMemberFields,
   }).strict(),
   z.object({
@@ -299,6 +307,7 @@ export const compactEntityV3Schema = z.discriminatedUnion('kind', [
     padding: z.number().finite().min(0).max(160).optional(),
     layout: compositionLayoutPreferencesSchema.optional(),
     style: containerStyleSchema.partial().strict().optional(),
+    ports: customPortsSchema.optional(),
     ...compositionMemberFields,
   }).strict(),
   z.object({
@@ -416,6 +425,8 @@ export const contextEntitySchema = z.object({
   childCount: z.number().int().nonnegative().optional(),
   descendantCount: z.number().int().nonnegative().optional(),
   position: pointSchema.optional(),
+  ports: customPortsSchema.optional(),
+  columnPortIds: z.array(z.string()).optional(),
   size: sizeSchema.optional(),
   start: connectorEndpointSchema.optional(),
   end: connectorEndpointSchema.optional(),
@@ -558,6 +569,7 @@ function toCompactEntity(
   includePositions: boolean,
 ): CompactEntityV3 {
   const memberMeta = {
+    ...(supportsCustomPorts(entity) && entity.ports !== undefined ? { ports: entity.ports } : {}),
     ...(entity.parentId !== undefined ? { parentId: entity.parentId } : {}),
     ...(entity.locked !== undefined ? { locked: entity.locked } : {}),
     ...(entity.hidden !== undefined ? { hidden: entity.hidden } : {}),
@@ -773,6 +785,8 @@ export async function exportContext(
     .filter(entity => included.has(entity.id))
     .map(entity => {
       const base = {
+        ...(supportsCustomPorts(entity) && entity.ports?.length ? { ports: entity.ports } : {}),
+        ...(entity.kind === 'semantic' && entity.semanticType === 'erd-table' ? { columnPortIds: semanticPortIds(entity) } : {}),
         id: entity.id,
         kind: entity.kind,
         title: getEntityText(entity),
@@ -1158,6 +1172,7 @@ function materializeCompactEntity(
   remapId: (rawId: string) => string,
 ): VisualEntity {
   const memberMeta = {
+    ...('ports' in entity && entity.ports !== undefined ? { ports: entity.ports } : {}),
     ...(entity.parentId !== undefined ? { parentId: remapId(entity.parentId) } : {}),
     ...(entity.locked !== undefined ? { locked: entity.locked } : {}),
     ...(entity.hidden !== undefined ? { hidden: entity.hidden } : {}),
