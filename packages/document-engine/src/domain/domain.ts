@@ -99,6 +99,8 @@ export {
   contentFormatSchema,
   defaultVisualConnectorSemantics,
   geometrySchema,
+  editableRouteSchema,
+  type EditableRoute,
   groupEntitySchema,
   createDefaultEntity,
   defaultHierarchySemantics,

@@ -328,6 +328,7 @@ export const compactRelationV3Schema = z.object({
   preset: z.string().min(1).optional(),
   semantics: connectionSemanticsSchema.partial().strict().optional(),
   style: compactRelationStyleSchema.optional(),
+  geometry: geometrySchema.optional(),
   labels: z.array(connectionLabelSchema).optional(),
   ...compositionMemberFields,
 }).strict()
@@ -694,6 +695,7 @@ export function exportCompactExchange(
         ...(link.notes ? { notes: link.notes } : {}),
         semantics: link.semantics,
         style: link.style,
+        ...(link.geometry !== undefined ? { geometry: link.geometry } : {}),
         ...(link.labels?.length ? { labels: link.labels } : {}),
         ...(link.parentId !== undefined ? { parentId: link.parentId } : {}),
         ...(link.locked !== undefined ? { locked: link.locked } : {}),
@@ -1724,6 +1726,7 @@ export async function compileExchange(input: unknown, options: CompileOptions): 
         direction: arrowDir ?? relation.semantics?.direction ?? baseSemantics.direction,
       },
       style: { ...baseStyle, ...arrowMarkers, ...restStyle },
+      ...(relation.geometry !== undefined ? { geometry: relation.geometry } : {}),
       ...(relation.labels?.length ? { labels: relation.labels } : {}),
       ...(relation.parentId !== undefined ? { parentId: remapId(relation.parentId) } : {}),
       ...(relation.locked !== undefined ? { locked: relation.locked } : {}),
