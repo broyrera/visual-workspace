@@ -1,5 +1,5 @@
-import type { Point } from '../domain'
-import type { Role } from './api'
+import type { Point } from '../domain.ts'
+import type { Role } from './api.ts'
 
 export type Presence = { cursor: Point | null; selectedIds: string[]; editing: boolean }
 export type Peer = Presence & { connectionId: string; userId: string; displayName: string }

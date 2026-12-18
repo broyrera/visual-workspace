@@ -1786,8 +1786,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted: HostedView }
       }
       case 'layout': openLayout(); return true
       case 'temporaryPan': setTemporaryPan(true); return true
-      case 'undo': if (!history.past.length) return false; back(); return true
-      case 'redo': if (!history.future.length) return false; forward(); return true
+      case 'undo': if (hostedEditor.readOnly || hostedEditor.revoked || !history.past.length) return false; back(); return true
+      case 'redo': if (hostedEditor.readOnly || hostedEditor.revoked || !history.future.length) return false; forward(); return true
       case 'focus': if (!singleEntity) return false; focusNode(singleEntity.id); return true
       case 'child':
         if (!singleMindmap) return false
@@ -2162,8 +2162,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted: HostedView }
           layout={() => openLayout()}
         />
         <Panel position="bottom-left" className="nav-dock" aria-label="History and viewport controls">
-          <button aria-label="Undo" title={hint('undo')} disabled={!history.past.length} onClick={back}><Undo2 size={15} /></button>
-          <button aria-label="Redo" title={hint('redo')} disabled={!history.future.length} onClick={forward}><Redo2 size={15} /></button>
+          <button aria-label="Undo" title={hint('undo')} disabled={hostedEditor.readOnly || hostedEditor.revoked || !history.past.length} onClick={back}><Undo2 size={15} /></button>
+          <button aria-label="Redo" title={hint('redo')} disabled={hostedEditor.readOnly || hostedEditor.revoked || !history.future.length} onClick={forward}><Redo2 size={15} /></button>
           <span className="divider" />
           <button aria-label="Zoom out" title="Zoom out" onClick={() => void flow.zoomOut()}><Minus size={15} /></button>
           <span>{Math.round(viewport.zoom * 100)}%</span>

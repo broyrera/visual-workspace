@@ -1,6 +1,7 @@
 export * from './domain/domain.ts'
 export * from './commands/command-types.ts'
 export * from './commands/commands.ts'
+export * from './commands/transition.ts'
 export * from './transactions/transactions.ts'
 export * from './exchange/exchange.ts'
 export * from './exchange/patch.ts'

@@ -1,5 +1,5 @@
-import type { Board, DocumentMetadata } from '../domain'
-import type { DocumentCommand } from '../command-types'
+import type { Board, DocumentMetadata } from '../domain.ts'
+import type { DocumentCommand } from '../command-types.ts'
 
 export type Role = 'owner' | 'editor' | 'viewer'
 export type Account = { id: string; displayName: string; email: string }
@@ -17,7 +17,13 @@ export type CommandMutation = Mutation & { commands: DocumentCommand[] }
 export type MutationResult = { document: HostedDocument; isNoOp: boolean; warnings: string[] | null }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) { super(message) }
+  readonly status: number
+  readonly code: string
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
 }
 
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {

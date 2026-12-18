@@ -1,14 +1,17 @@
-import type { CommandExecutionContext, DocumentCommand } from '../command-types'
-import { sha256SyncHex } from '../crypto-compat'
-import type { DocumentSnapshot, Viewport } from '../domain'
-import { createEditor } from '../editor-state'
-import { ApiError, api, documentPath, type CommandMutation, type HostedDocument, type MutationResult } from './api'
-import { createCollaboration } from './collaboration'
+import { buildTransitionCommands } from '../commands.ts'
+import type { CommandExecutionContext, DocumentCommand } from '../command-types.ts'
+import { sha256SyncHex } from '../crypto-compat.ts'
+import type { DocumentSnapshot, DocumentState, Viewport } from '../domain.ts'
+import { createEditor } from '../editor-state.ts'
+import { canonicalDeepEqual } from '../transactions.ts'
+import { ApiError, api, documentPath, type CommandMutation, type HostedDocument, type MutationResult } from './api.ts'
+import { createCollaboration } from './collaboration.ts'
 
 export type HostedStatus = 'Saving…' | 'Saved to workspace' | 'Offline · unsaved changes' |
   'Conflict · unsaved changes' | 'Save paused · unsaved changes' | 'Read only' | 'Access revoked'
 
 type PendingMutation = Omit<CommandMutation, 'expectedRevision'> & { expectedRevision?: string }
+type HistoryEntry = { before: DocumentState; after: DocumentState }
 export type UnsavedDraft = { baseRevision: string; snapshot: DocumentSnapshot; pending: PendingMutation[] }
 
 const encoder = new TextEncoder()
@@ -33,6 +36,9 @@ export function createHostedEditor(
   let readOnly = initial.role === 'viewer' || !!initial.archivedAt
   let revoked = false
   const pending: PendingMutation[] = []
+  const HISTORY_LIMIT = 50
+  const undoStack: HistoryEntry[] = []
+  const redoStack: HistoryEntry[] = []
   let canonical = initial
   let blocked = false
   let confirmationRequired = false
@@ -48,12 +54,47 @@ export function createHostedEditor(
 
   const status = (label: HostedStatus, message?: string) => { if (!detached) report(label, message) }
 
+  function syncHistoryStacks() {
+    editor.setState(state => ({
+      history: {
+        past: undoStack.map(entry => entry.before),
+        present: state.history.present,
+        future: redoStack.map(entry => entry.after),
+      },
+    }))
+  }
+
+  function recordHistory(before: DocumentState, after: DocumentState, coalesce: boolean) {
+    if (coalesce && undoStack.length > 0) {
+      undoStack[undoStack.length - 1] = { before: undoStack[undoStack.length - 1].before, after }
+    } else {
+      undoStack.push({ before, after })
+      if (undoStack.length > HISTORY_LIMIT) undoStack.shift()
+    }
+    redoStack.length = 0
+  }
+
   function applyCanonical() {
     if (!needsApply || revoked || pending.length || canvasHeld || editor.getState().activeInteraction) return
     needsApply = false
     const current = editor.getState()
-    original.commitPreparedTransaction(initial.id, current.editorRevision, { board: canonical.board, metadata: canonical.metadata })
-    editor.setState(state => ({ history: { present: state.history.present, past: [], future: [] } }))
+    const nextSnapshot: DocumentState = { board: canonical.board, metadata: canonical.metadata }
+    const sameContent =
+      canonicalDeepEqual(current.history.present.board, nextSnapshot.board) &&
+      current.history.present.metadata.id === nextSnapshot.metadata.id &&
+      current.history.present.metadata.title === nextSnapshot.metadata.title
+    if (sameContent) {
+      editor.setState(() => ({
+        history: {
+          past: undoStack.map(entry => entry.before),
+          present: nextSnapshot,
+          future: redoStack.map(entry => entry.after),
+        },
+      }))
+      return
+    }
+    original.commitPreparedTransaction(initial.id, current.editorRevision, nextSnapshot)
+    syncHistoryStacks()
   }
 
   function setAccess(value: boolean) {
@@ -210,13 +251,48 @@ export function createHostedEditor(
     timer = setTimeout(() => void flush(), 120)
   }
 
+  function stepHistory(direction: 'undo' | 'redo') {
+    const interaction = editor.getState().activeInteraction
+    if (readOnly || revoked || blocked || pending.length >= 256 || (interaction && interaction !== 'text')) return
+    const sourceStack = direction === 'undo' ? undoStack : redoStack
+    const targetStack = direction === 'undo' ? redoStack : undoStack
+    const entry = sourceStack[sourceStack.length - 1]
+    if (!entry) return
+    const from = direction === 'undo' ? entry.after : entry.before
+    const to = direction === 'undo' ? entry.before : entry.after
+    const commands = buildTransitionCommands(from, to)
+    if (!commands.length) {
+      sourceStack.pop()
+      targetStack.push(entry)
+      if (targetStack.length > HISTORY_LIMIT) targetStack.shift()
+      syncHistoryStacks()
+      return
+    }
+    const prep = prepare(commands)
+    if (!prep.ok) return
+    const previous = editor.getState().history.present
+    const result = original.dispatchTransaction(commands, { context: prep.context })
+    if (!result.ok) {
+      status('Conflict · unsaved changes', result.issues[0]?.message ?? `Cannot ${direction} because the board changed.`)
+      return
+    }
+    sourceStack.pop()
+    targetStack.push(entry)
+    if (targetStack.length > HISTORY_LIMIT) targetStack.shift()
+    syncHistoryStacks()
+    if (result.nextState !== previous) enqueue(prep.item)
+  }
+
   editor.setState({
     dispatchCommand: (command, options) => {
       const prep = prepare([command])
       if (!prep.ok) return prep
       const previous = editor.getState().history.present
-      const result = original.dispatchCommand(command, { ...options, coalesce: true, context: prep.context })
-      if (result.ok && result.nextState !== previous) enqueue(prep.item)
+      const result = original.dispatchCommand(command, { ...options, context: prep.context })
+      if (result.ok && result.nextState !== previous) {
+        recordHistory(previous, result.nextState, Boolean(options?.coalesce))
+        enqueue(prep.item)
+      }
       return result
     },
     dispatchTransaction: (commands, options) => {
@@ -225,14 +301,14 @@ export function createHostedEditor(
       const previous = editor.getState().history.present
       const result = original.dispatchTransaction(commands, { ...options, context: prep.context })
       if (result.ok && result.nextState !== previous) {
-        editor.setState(state => ({ history: { present: state.history.present, past: [], future: [] } }))
+        recordHistory(previous, result.nextState, false)
         enqueue(prep.item)
       }
       return result
     },
     commitPreparedTransaction: () => ({ ok: false, code: 'revision_conflict' }),
-    back: () => undefined,
-    forward: () => undefined,
+    back: () => stepHistory('undo'),
+    forward: () => stepHistory('redo'),
   })
 
   return {

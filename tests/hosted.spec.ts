@@ -62,7 +62,7 @@ test.describe('hosted workspaces', () => {
     await page.getByRole('button', { name: 'Create node' }).click()
     await expect(page.getByText('Hosted architecture node', { exact: true })).toBeVisible()
     await expect(page.getByText('Saved to workspace', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled()
     await expect(page.getByRole('button', { name: /AI Agent Bridge/i })).toHaveCount(0)
 
     await page.getByRole('link', { name: /Library/ }).click()
