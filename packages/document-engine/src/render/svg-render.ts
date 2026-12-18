@@ -23,6 +23,7 @@ import { parallelLanes, reconcileConnectorLabels, routeBounds, type RoutedLabelE
 import { BoxIndex } from '../geometry/spatial.ts'
 import { enclosing, estimateEdgeLabelSize, overlaps, padBox } from '../geometry/viewport.ts'
 import { columnPortIds, TABLE_HEADER_HEIGHT } from '../semantic/ports.ts'
+import type { LegendItem } from '../semantic/registry.ts'
 
 function strokeDashArray(pattern: StrokePattern): string | undefined {
   switch (pattern) {
@@ -141,6 +142,123 @@ function markerDef(id: string, color: string, kind: EndpointMarker): string {
   }
 }
 
+function renderLegendConnectorMarker(marker: LegendItem['endMarker'], x: number, y: number, color: string, end: boolean): string {
+  const dir = end ? 1 : -1
+  switch (marker) {
+    case 'filled-arrow':
+      return `<polygon points="${x},${y} ${x - dir * 7},${y - 4} ${x - dir * 7},${y + 4}" fill="${esc(color)}"/>`
+    case 'arrow':
+      return `<path d="M ${x - dir * 7} ${y - 4} L ${x} ${y} L ${x - dir * 7} ${y + 4}" fill="none" stroke="${esc(color)}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
+    case 'erd-one':
+      return `<path d="M ${x - dir * 4} ${y - 5} L ${x - dir * 4} ${y + 5}" stroke="${esc(color)}" stroke-width="1.5"/>`
+    case 'erd-zero-one':
+      return `<path d="M ${x - dir * 4} ${y - 5} L ${x - dir * 4} ${y + 5}" stroke="${esc(color)}" stroke-width="1.5"/><circle cx="${x - dir * 9}" cy="${y}" r="3" fill="#14171f" stroke="${esc(color)}" stroke-width="1.4"/>`
+    case 'erd-one-many':
+      return `<path d="M ${x - dir * 8} ${y - 5} L ${x - dir * 8} ${y + 5} M ${x - dir * 8} ${y} L ${x} ${y - 5} M ${x - dir * 8} ${y} L ${x} ${y + 5}" fill="none" stroke="${esc(color)}" stroke-width="1.4"/>`
+    case 'erd-zero-many':
+      return `<circle cx="${x - dir * 10}" cy="${y}" r="2.8" fill="#14171f" stroke="${esc(color)}" stroke-width="1.4"/><path d="M ${x - dir * 6} ${y} L ${x} ${y - 5} M ${x - dir * 6} ${y} L ${x} ${y + 5}" fill="none" stroke="${esc(color)}" stroke-width="1.4"/>`
+    default:
+      return ''
+  }
+}
+
+function renderLegendSwatchSvg(item: LegendItem, sx: number, sy: number): string {
+  const fill = item.color ?? '#1e2430'
+  const stroke = item.borderColor ?? (item.kind === 'container' ? '#64748b' : '#7da5d4')
+  const cy = sy + 13
+  if (item.kind === 'container') {
+    const dash = item.pattern === 'solid' ? '' : item.pattern === 'dotted' ? ' stroke-dasharray="2 3"' : ' stroke-dasharray="5 3"'
+    return `<rect x="${sx + 2}" y="${sy + 2}" width="44" height="22" rx="4" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"${dash}/>`
+  }
+  if (item.kind === 'badge') {
+    const badge = (item.badgeText ?? 'TAG').slice(0, 8)
+    const accent = item.borderColor ?? item.color ?? '#93c5fd'
+    return [
+      `<rect x="${sx + 2}" y="${sy + 4}" width="44" height="18" rx="5" fill="${esc(fill)}" stroke="${esc(accent)}" stroke-width="1.2"/>`,
+      `<text x="${sx + 24}" y="${sy + 16.5}" text-anchor="middle" fill="${esc(accent)}" font-family="${MONO}" font-size="9.5" font-weight="700">${esc(badge)}</text>`,
+    ].join('')
+  }
+  if (item.kind === 'connector') {
+    const lineColor = item.color ?? '#8ab8be'
+    const dash = item.pattern === 'dashed' ? ' stroke-dasharray="5 4"' : item.pattern === 'dotted' ? ' stroke-dasharray="2 3"' : ''
+    const x1 = sx + 4
+    const x2 = sx + 44
+    return [
+      `<line x1="${x1}" y1="${cy}" x2="${x2}" y2="${cy}" stroke="${esc(lineColor)}" stroke-width="1.8"${dash}/>`,
+      renderLegendConnectorMarker(item.startMarker, x1, cy, lineColor, false),
+      renderLegendConnectorMarker(item.endMarker ?? 'filled-arrow', x2, cy, lineColor, true),
+    ].join('')
+  }
+  switch (item.shape) {
+    case 'rectangle':
+      return `<rect x="${sx + 3}" y="${sy + 3}" width="42" height="20" rx="2" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`
+    case 'ellipse':
+      return `<ellipse cx="${sx + 24}" cy="${cy}" rx="20" ry="10" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`
+    case 'circle':
+      return `<circle cx="${sx + 24}" cy="${cy}" r="10.5" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`
+    case 'diamond':
+      return `<polygon points="${sx + 24},${sy + 2} ${sx + 44},${cy} ${sx + 24},${sy + 24} ${sx + 4},${cy}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5" stroke-linejoin="round"/>`
+    case 'cylinder':
+      return [
+        `<path d="M ${sx + 8} ${sy + 7} V ${sy + 20} A 16 4 0 0 0 ${sx + 40} ${sy + 20} V ${sy + 7} Z" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`,
+        `<ellipse cx="${sx + 24}" cy="${sy + 7}" rx="16" ry="4" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`,
+      ].join('')
+    default:
+      return `<rect x="${sx + 3}" y="${sy + 3}" width="42" height="20" rx="6" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`
+  }
+}
+
+function renderLegendSvg(entity: Extract<VisualEntity, { kind: 'semantic' }>, box: Box, title: string): string {
+  const { x, y, width: w, height: h } = box
+  const raw = (entity.data ?? {}) as { description?: string; columns?: number; items?: LegendItem[] }
+  const items = Array.isArray(raw.items) ? raw.items : []
+  const cols = typeof raw.columns === 'number' && Number.isFinite(raw.columns)
+    ? Math.max(1, Math.min(8, Math.round(raw.columns)))
+    : 2
+  const desc = typeof raw.description === 'string' ? raw.description.trim() : ''
+  const headerH = desc ? 64 : 46
+  const stroke = entity.color ?? '#3b4554'
+  const accent = entity.color ?? '#94a3b8'
+  const padX = 16
+  const colGap = 14
+  const cellW = Math.max(80, (w - padX * 2 - (cols - 1) * colGap) / cols)
+  const parts: string[] = [
+    `<g>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="#14171f" stroke="${esc(stroke)}" stroke-width="1.5"/>`,
+    `<text x="${x + padX}" y="${y + 18}" fill="${esc(accent)}" font-family="${FONT}" font-size="9.5" font-weight="600" letter-spacing="0.5">LEGEND</text>`,
+    `<text x="${x + padX}" y="${y + 36}" fill="#e2e8f0" font-family="${FONT}" font-size="13.5" font-weight="600">${esc(title || 'Legend')}</text>`,
+  ]
+  if (desc) {
+    parts.push(`<text x="${x + padX}" y="${y + 54}" fill="#94a3b8" font-family="${FONT}" font-size="11">${esc(desc)}</text>`)
+  }
+  parts.push(`<path d="M ${x + 1} ${y + headerH} L ${x + w - 1} ${y + headerH}" stroke="#262e3d" stroke-width="1"/>`)
+  let rowY = y + headerH + 10
+  for (let i = 0; i < items.length; i += cols) {
+    const rowItems = items.slice(i, i + cols)
+    const hasDesc = rowItems.some(item => typeof item.description === 'string' && item.description.trim().length > 0)
+    const rowH = hasDesc ? 44 : 34
+    const maxChars = Math.max(8, Math.floor((cellW - 58) / 6.7))
+    rowItems.forEach((item, colIdx) => {
+      const cx = x + padX + colIdx * (cellW + colGap)
+      const sy = rowY + (rowH - 26) / 2
+      parts.push(renderLegendSwatchSvg(item, cx, sy))
+      const rawLabel = item.label ?? ''
+      const label = rawLabel.length > maxChars ? `${rawLabel.slice(0, Math.max(1, maxChars - 1))}…` : rawLabel
+      const itemDesc = typeof item.description === 'string' ? item.description.trim() : ''
+      const labelY = itemDesc ? rowY + 17 : rowY + rowH / 2 + 4
+      parts.push(`<text x="${cx + 56}" y="${labelY}" fill="#e2e8f0" font-family="${FONT}" font-size="12" font-weight="600">${esc(label)}</text>`)
+      if (itemDesc) {
+        const subChars = Math.max(10, Math.floor((cellW - 58) / 5.9))
+        const sub = itemDesc.length > subChars ? `${itemDesc.slice(0, Math.max(1, subChars - 1))}…` : itemDesc
+        parts.push(`<text x="${cx + 56}" y="${rowY + 33}" fill="#94a3b8" font-family="${FONT}" font-size="10.5">${esc(sub)}</text>`)
+      }
+    })
+    rowY += rowH + 6
+  }
+  parts.push(`</g>`)
+  return parts.join('')
+}
+
 function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<string>): string {
   const { x, y, width: w, height: h } = box
   const title = getEntityText(entity)
@@ -235,6 +353,9 @@ function renderEntitySvg(entity: VisualEntity, box: Box, fkPorts?: ReadonlySet<s
         }),
         `</g>`,
       ].join('')
+    }
+    if (entity.semanticType === 'legend') {
+      return renderLegendSvg(entity, box, title)
     }
     const body = typeof entity.data?.description === 'string' ? entity.data.description : typeof entity.data?.summary === 'string' ? entity.data.summary : ''
     const lines = body ? wrapLines(body, Math.max(14, Math.floor((w - 24) / 6.8)), 4) : []

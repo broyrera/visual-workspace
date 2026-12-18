@@ -99,6 +99,39 @@ export function customValueSchema(field: CustomField): z.ZodType {
 const apiParameterSchema = z.strictObject({ name, type: name, required: z.boolean().optional(), description: detail })
 const apiResponseSchema = z.strictObject({ status: name, description: detail, example: z.json().optional() })
 
+export const legendSwatchKindSchema = z.enum(['shape', 'container', 'connector', 'badge'])
+export const legendShapeVariantSchema = z.enum(['rectangle', 'rounded-rectangle', 'ellipse', 'circle', 'diamond', 'cylinder'])
+export const legendLinePatternSchema = z.enum(['solid', 'dashed', 'dotted'])
+export const legendMarkerSchema = z.enum([
+  'none',
+  'arrow',
+  'filled-arrow',
+  'erd-one',
+  'erd-zero-one',
+  'erd-one-many',
+  'erd-zero-many',
+])
+export const legendItemSchema = z.strictObject({
+  id,
+  kind: legendSwatchKindSchema,
+  label: name,
+  description: detail,
+  color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  borderColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  shape: legendShapeVariantSchema.optional(),
+  pattern: legendLinePatternSchema.optional(),
+  startMarker: legendMarkerSchema.optional(),
+  endMarker: legendMarkerSchema.optional(),
+  badgeText: z.string().trim().min(1).max(16).optional(),
+})
+export const legendDataSchema = z.strictObject({
+  ...titled,
+  columns: z.number().int().min(1).max(8).optional(),
+  items: z.array(legendItemSchema).max(60).refine(uniqueIds, 'Legend item IDs must be unique'),
+})
+export type LegendItem = z.infer<typeof legendItemSchema>
+export type LegendData = z.infer<typeof legendDataSchema>
+
 export type SemanticFieldType = 'text' | 'markdown' | 'number' | 'list' | 'checklist' | 'structured' | 'code' | 'references'
 export type SemanticField = readonly [key: string, label: string, type: SemanticFieldType]
 
@@ -192,6 +225,23 @@ export const semanticDefinitions = {
       values: {},
     }),
     fields: [['title', 'Title', 'text']],
+  },
+  legend: {
+    name: 'Legend', category: 'Documentation', accent: '#94a3b8', version: 1, minWidth: 340,
+    schema: legendDataSchema,
+    defaults: () => ({
+      title: 'Legend',
+      description: 'Visual notation & connection key',
+      columns: 2,
+      items: [
+        { id: 'leg-service', kind: 'shape', shape: 'rounded-rectangle', label: 'Service / Component', description: 'Application container', color: '#182922', borderColor: '#74b986' },
+        { id: 'leg-datastore', kind: 'shape', shape: 'cylinder', label: 'Data Store', description: 'Database / Cache', color: '#1a232e', borderColor: '#8ab8be' },
+        { id: 'leg-boundary', kind: 'container', label: 'System Boundary', description: 'Logical zone / layer', color: '#13161e', borderColor: '#52525b', pattern: 'dashed' },
+        { id: 'leg-sync', kind: 'connector', label: 'Synchronous Call', description: 'HTTPS / gRPC / SQL', color: '#6f9fd8', pattern: 'solid', startMarker: 'none', endMarker: 'filled-arrow' },
+        { id: 'leg-async', kind: 'connector', label: 'Async Event / Stream', description: 'Kafka / WSS / Push', color: '#d4a85a', pattern: 'dashed', startMarker: 'none', endMarker: 'filled-arrow' },
+      ],
+    }),
+    fields: [...commonFields, ['columns', 'Columns (1-8)', 'number']],
   },
 } satisfies Record<string, Definition>
 

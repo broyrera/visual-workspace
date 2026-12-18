@@ -2459,7 +2459,8 @@
                       "code",
                       "erd-table",
                       "api-endpoint",
-                      "custom"
+                      "custom",
+                      "legend"
                     ]
                   },
                   "schemaVersion": {

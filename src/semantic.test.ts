@@ -7,6 +7,9 @@ import { createMetadata, computeBoardFingerprint, validateBoard, type Board } fr
 import { createSemanticEntity, type SemanticEntity } from './entities.ts'
 import { compileExchange, exportCompactExchange, exportContext, exportDocument, prepareImport } from './exchange.ts'
 import { getConnectionAnchor, getEntityBounds } from './geometry.ts'
+import { resolveEntitySize } from './text-layout.ts'
+import { renderBoardSvg } from '../packages/document-engine/src/render/svg-render.ts'
+import { semanticCapabilities } from '../packages/document-engine/src/semantic/registry.ts'
 import { preparePatchTransaction } from './patch.ts'
 
 const table = (id: string, x: number) => createSemanticEntity('erd-table', id, { x, y: 0 }, {
@@ -107,4 +110,35 @@ test('semantic entities inherit group visibility and lock without joining struct
   back()
   assert.equal(isEffectiveHidden(first.id, entities()), false)
   assert.equal(dispatchCommand(update).ok, true)
+})
+
+test('legend semantic component validates, sizes, round-trips, and renders visual swatches in SVG', async () => {
+  assert.ok(semanticCapabilities().some(cap => cap.type === 'legend'))
+  const legend = createSemanticEntity('legend', 'leg-1', { x: 40, y: 40 }, {
+    title: 'C4 Diagram Key',
+    description: 'Components & relationships',
+    columns: 3,
+    items: [
+      { id: 'i1', kind: 'shape', shape: 'cylinder', label: 'Database', color: '#1a232e', borderColor: '#8ab8be' },
+      { id: 'i2', kind: 'container', label: 'Boundary', color: '#13161e', borderColor: '#52525b', pattern: 'dashed' },
+      { id: 'i3', kind: 'connector', label: 'Async Event', description: 'Kafka topic', color: '#d4a85a', pattern: 'dashed', endMarker: 'filled-arrow' },
+      { id: 'i4', kind: 'badge', label: 'Primary Key', badgeText: 'PK', color: '#1e293b', borderColor: '#93c5fd' },
+    ],
+  })
+  const resolved = resolveEntitySize({ ...legend, size: { width: 720, height: 120 } })
+  assert.ok(resolved.height >= 160)
+  const board: Board = { version: 4, entities: [{ ...legend, size: { width: 720, height: resolved.height } }], connections: [], collapsed: [], openNotes: [] }
+  assert.equal(validateBoard(board).ok, true)
+  const metadata = createMetadata('Legend board', 'leg-doc')
+  const exported = exportCompactExchange(board, metadata, { includePositions: true })
+  const reimported = await compileExchange(exported, { mode: 'replace' })
+  assert.ok(reimported.ok)
+  assert.deepEqual(reimported.board.entities[0], board.entities[0])
+  const svg = renderBoardSvg(board, { scope: 'board' }).svg
+  assert.match(svg, /C4 Diagram Key/)
+  assert.match(svg, /Async Event/)
+  assert.match(svg, /Kafka topic/)
+  assert.match(svg, /stroke-dasharray="5 4"/)
+  assert.match(svg, /<ellipse/)
+  assert.match(svg, />PK<\/text>/)
 })

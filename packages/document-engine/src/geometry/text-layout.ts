@@ -606,6 +606,22 @@ export function resolveEntitySize(entity: VisualEntity, measured?: Size): Size {
     if (semanticType === 'erd-table') {
       return { width: size.width, height: TABLE_HEADER_HEIGHT + (Array.isArray(data.columns) ? data.columns.length : 0) * TABLE_ROW_HEIGHT }
     }
+    if (semanticType === 'legend') {
+      const items = Array.isArray(data.items) ? (data.items as Array<{ description?: string }>) : []
+      const cols = typeof data.columns === 'number' && Number.isFinite(data.columns)
+        ? Math.max(1, Math.min(8, Math.round(data.columns)))
+        : 2
+      const descLines = typeof data.description === 'string' && data.description.trim().length > 0 ? 1 : 0
+      const headerHeight = 60 + descLines * 18
+      if (presentation === 'compact') return { width: size.width, height: Math.max(92, headerHeight + 44) }
+      let rowsHeight = 0
+      for (let i = 0; i < items.length; i += cols) {
+        const rowItems = items.slice(i, i + cols)
+        const hasDesc = rowItems.some(item => typeof item?.description === 'string' && item.description.trim().length > 0)
+        rowsHeight += (hasDesc ? 44 : 34) + (i > 0 ? 6 : 0)
+      }
+      return { width: size.width, height: Math.min(920, Math.max(96, headerHeight + rowsHeight + 16)) }
+    }
     if (presentation === 'compact') return { width: size.width, height: 106 }
     const wrapWidth = Math.max(12, Math.floor((size.width - 24) / 7))
     const lines = (value: unknown) => typeof value === 'string' && value.length

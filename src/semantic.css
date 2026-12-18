@@ -165,3 +165,54 @@ fieldset.semantic-field { border: 1px solid var(--ui-border-strong); padding: 8p
 .semantic-method, .semantic-code-token { color: var(--semantic-accent, #9cb5df); }
 .semantic-method { font-family: ui-monospace, monospace; font-size: 11px; }
 .semantic-markdown a { color: #8cbbe3; }
+
+.semantic-card-legend header {
+  border-bottom: 1px solid var(--ui-border-strong);
+}
+.semantic-legend-body {
+  padding: 8px 14px 10px;
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+  overflow: hidden;
+}
+.semantic-legend-desc {
+  margin: 0;
+  color: var(--ui-text-secondary);
+  font-size: 11px;
+}
+.semantic-legend-grid {
+  display: grid;
+  gap: 6px 14px;
+  align-items: center;
+}
+.semantic-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.semantic-legend-swatch {
+  width: 48px;
+  height: 26px;
+  flex: none;
+  display: block;
+}
+.semantic-legend-text {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.semantic-legend-text b, .semantic-legend-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.semantic-legend-text b {
+  font-size: 12px;
+  font-weight: 600;
+}
+.semantic-legend-text small {
+  font-size: 10.5px;
+  color: var(--ui-text-secondary);
+}

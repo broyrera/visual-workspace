@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Panel } from '@xyflow/react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import {
+  BookOpen,
   ChevronRight,
   Code2,
   FileText,
@@ -142,6 +143,7 @@ export const LIBRARY_DRAG_MIME = 'application/x-visual-workspace-item'
 function SemanticIcon({ type }: { type: SemanticType }) {
   switch (type) {
     case 'erd-table': return <Table2 size={16} />
+    case 'legend': return <BookOpen size={16} />
     case 'document': return <FileText size={16} />
     case 'code': return <Code2 size={16} />
     case 'custom': return <Sparkles size={16} />

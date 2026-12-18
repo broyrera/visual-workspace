@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Marked } from 'marked'
-import { Braces, Database, FileText, SquareStack } from 'lucide-react'
+import { BookOpen, Braces, Database, FileText, SquareStack } from 'lucide-react'
 import type { EntityPatch } from './command-types'
 import { getEntityText, type SemanticEntity } from './entities'
 import {
@@ -8,9 +8,16 @@ import {
   customFieldTypes,
   customTemplateSchema,
   erdTableDataSchema,
+  legendDataSchema,
+  legendLinePatternSchema,
+  legendMarkerSchema,
+  legendShapeVariantSchema,
+  legendSwatchKindSchema,
   semanticDefinition,
   type CustomField,
   type CustomTemplate,
+  type LegendData,
+  type LegendItem,
   type SemanticData,
   type SemanticFieldType,
   type SemanticType,
@@ -56,6 +63,79 @@ const semanticPreviewRenderers: Partial<Record<SemanticType, React.ComponentType
   </pre>,
 }
 
+function LegendConnectorMarkerSvg({ marker, x, y, color, end }: {
+  marker?: LegendItem['endMarker']; x: number; y: number; color: string; end: boolean
+}) {
+  const dir = end ? 1 : -1
+  switch (marker) {
+    case 'filled-arrow':
+      return <polygon points={`${x},${y} ${x - dir * 7},${y - 4} ${x - dir * 7},${y + 4}`} fill={color} />
+    case 'arrow':
+      return <path d={`M ${x - dir * 7} ${y - 4} L ${x} ${y} L ${x - dir * 7} ${y + 4}`} fill="none" stroke={color} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+    case 'erd-one':
+      return <path d={`M ${x - dir * 4} ${y - 5} L ${x - dir * 4} ${y + 5}`} stroke={color} strokeWidth={1.5} />
+    case 'erd-zero-one':
+      return <>
+        <path d={`M ${x - dir * 4} ${y - 5} L ${x - dir * 4} ${y + 5}`} stroke={color} strokeWidth={1.5} />
+        <circle cx={x - dir * 9} cy={y} r={3} fill="var(--ui-surface-panel)" stroke={color} strokeWidth={1.4} />
+      </>
+    case 'erd-one-many':
+      return <path d={`M ${x - dir * 8} ${y - 5} L ${x - dir * 8} ${y + 5} M ${x - dir * 8} ${y} L ${x} ${y - 5} M ${x - dir * 8} ${y} L ${x} ${y + 5}`} fill="none" stroke={color} strokeWidth={1.4} />
+    case 'erd-zero-many':
+      return <>
+        <circle cx={x - dir * 10} cy={y} r={2.8} fill="var(--ui-surface-panel)" stroke={color} strokeWidth={1.4} />
+        <path d={`M ${x - dir * 6} ${y} L ${x} ${y - 5} M ${x - dir * 6} ${y} L ${x} ${y + 5}`} fill="none" stroke={color} strokeWidth={1.4} />
+      </>
+    default:
+      return null
+  }
+}
+
+function LegendSwatchSvg({ item }: { item: LegendItem }) {
+  const fill = item.color ?? '#1e2430'
+  const stroke = item.borderColor ?? (item.kind === 'container' ? '#64748b' : '#7da5d4')
+  const dash = item.pattern === 'dashed' ? '5 4' : item.pattern === 'dotted' ? '2 3' : undefined
+  if (item.kind === 'container') {
+    return (
+      <svg viewBox="0 0 48 26" className="semantic-legend-swatch" aria-hidden="true">
+        <rect x="2" y="2" width="44" height="22" rx="4" fill={fill} stroke={stroke} strokeWidth={1.5} strokeDasharray={item.pattern === 'solid' ? undefined : dash ?? '5 3'} />
+      </svg>
+    )
+  }
+  if (item.kind === 'badge') {
+    const accent = item.borderColor ?? item.color ?? '#93c5fd'
+    return (
+      <svg viewBox="0 0 48 26" className="semantic-legend-swatch" aria-hidden="true">
+        <rect x="2" y="4" width="44" height="18" rx="5" fill={fill} stroke={accent} strokeWidth={1.2} />
+        <text x="24" y="16.5" textAnchor="middle" fill={accent} fontSize="9.5" fontWeight="700" fontFamily="monospace">{(item.badgeText ?? 'TAG').slice(0, 8)}</text>
+      </svg>
+    )
+  }
+  if (item.kind === 'connector') {
+    const lineColor = item.color ?? '#8ab8be'
+    return (
+      <svg viewBox="0 0 48 26" className="semantic-legend-swatch" aria-hidden="true">
+        <line x1="4" y1="13" x2="44" y2="13" stroke={lineColor} strokeWidth={1.8} strokeDasharray={dash} />
+        <LegendConnectorMarkerSvg marker={item.startMarker} x={4} y={13} color={lineColor} end={false} />
+        <LegendConnectorMarkerSvg marker={item.endMarker ?? 'filled-arrow'} x={44} y={13} color={lineColor} end />
+      </svg>
+    )
+  }
+  return (
+    <svg viewBox="0 0 48 26" className="semantic-legend-swatch" aria-hidden="true">
+      {item.shape === 'rectangle' && <rect x="3" y="3" width="42" height="20" rx="2" fill={fill} stroke={stroke} strokeWidth={1.5} />}
+      {item.shape === 'ellipse' && <ellipse cx="24" cy="13" rx="20" ry="10" fill={fill} stroke={stroke} strokeWidth={1.5} />}
+      {item.shape === 'circle' && <circle cx="24" cy="13" r="10.5" fill={fill} stroke={stroke} strokeWidth={1.5} />}
+      {item.shape === 'diamond' && <polygon points="24,2 44,13 24,24 4,13" fill={fill} stroke={stroke} strokeWidth={1.5} strokeLinejoin="round" />}
+      {item.shape === 'cylinder' && <>
+        <path d="M 8 7 V 20 A 16 4 0 0 0 40 20 V 7 Z" fill={fill} stroke={stroke} strokeWidth={1.5} />
+        <ellipse cx="24" cy="7" rx="16" ry="4" fill={fill} stroke={stroke} strokeWidth={1.5} />
+      </>}
+      {(!item.shape || item.shape === 'rounded-rectangle') && <rect x="3" y="3" width="42" height="20" rx="6" fill={fill} stroke={stroke} strokeWidth={1.5} />}
+    </svg>
+  )
+}
+
 export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview }: {
   entity: SemanticEntity; overview?: boolean; edit?: () => void; progress?: { done: number; total: number }; foreignKeyPorts?: ReadonlySet<string>
 }) {
@@ -67,7 +147,8 @@ export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview
   const previewLimit = overview ? 0 : compact ? 180 : presentation === 'expanded' ? 12_000 : 4_000
   const Preview = semanticPreviewRenderers[semanticType]
   const table = semanticType === 'erd-table' ? erdTableDataSchema.parse(data) : undefined
-  const Icon = table ? Database : semanticType === 'code' ? Braces : semanticType === 'document' ? FileText : SquareStack
+  const legend: LegendData | undefined = semanticType === 'legend' ? legendDataSchema.parse(data) : undefined
+  const Icon = table ? Database : legend ? BookOpen : semanticType === 'code' ? Braces : semanticType === 'document' ? FileText : SquareStack
   const items = semanticType === 'task' ? asChecklist(data.checklist) : semanticType === 'user-story' ? asChecklist(data.acceptanceCriteria) : []
   return (
     <article className={`semantic-card semantic-card-${template?.appearance.layout ?? semanticType}`}
@@ -89,6 +170,23 @@ export function SemanticCard({ entity, edit, progress, foreignKeyPorts, overview
               <small title={column.dataType}>{column.dataType}{column.nullable ? '?' : ''}</small>
             </div>
           ))}
+        </div>
+      ) : legend ? (
+        <div className="semantic-legend-body">
+          {!compact && asText(legend.description) && <p className="semantic-legend-desc">{asText(legend.description)}</p>}
+          {!overview && (
+            <div className="semantic-legend-grid" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(8, legend.columns ?? 2))}, minmax(0, 1fr))` }}>
+              {legend.items.map(item => (
+                <div key={item.id} className="semantic-legend-item">
+                  <LegendSwatchSvg item={item} />
+                  <div className="semantic-legend-text">
+                    <b title={item.label}>{item.label}</b>
+                    {!compact && item.description && <small title={item.description}>{item.description}</small>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="semantic-card-content">
@@ -327,16 +425,106 @@ function CustomEditor({ entity, edit, references }: { entity: SemanticEntity; ed
   )
 }
 
+function LegendEditor({ entity, edit }: { entity: SemanticEntity; edit: Edit }) {
+  const legend = legendDataSchema.parse(entity.data)
+  const updateItems = (items: LegendItem[]) => edit({ items })
+  return (
+    <fieldset className="semantic-field">
+      <legend>Legend items</legend>
+      {legend.items.map((item, index) => {
+        const change = (patch: Partial<LegendItem>) => {
+          const next = legend.items.map(current => {
+            if (current.id !== item.id) return current
+            const merged = { ...current, ...patch }
+            if (merged.color === '') delete merged.color
+            if (merged.borderColor === '') delete merged.borderColor
+            if (merged.badgeText === '') delete merged.badgeText
+            return merged
+          })
+          return updateItems(next)
+        }
+        const reorder = (offset: number) => {
+          const next = [...legend.items]
+          next.splice(index, 1)
+          next.splice(index + offset, 0, item)
+          updateItems(next)
+        }
+        return (
+          <details key={item.id}>
+            <summary>{item.label} · {item.kind}</summary>
+            <label>Kind
+              <select value={item.kind} onChange={event => change({ kind: event.target.value as LegendItem['kind'] })}>
+                {legendSwatchKindSchema.options.map(kind => <option key={kind} value={kind}>{kind}</option>)}
+              </select>
+            </label>
+            <DraftField key={`${item.id}:label:${item.label}`} label="Label" value={item.label} type="text" save={value => change({ label: String(value) })} />
+            <DraftField key={`${item.id}:desc:${item.description ?? ''}`} label="Description" value={item.description} type="text" save={value => change({ description: asText(value) || undefined })} />
+            {item.kind === 'shape' && (
+              <label>Shape
+                <select value={item.shape ?? 'rounded-rectangle'} onChange={event => change({ shape: event.target.value as LegendItem['shape'] })}>
+                  {legendShapeVariantSchema.options.map(shape => <option key={shape} value={shape}>{shape}</option>)}
+                </select>
+              </label>
+            )}
+            {(item.kind === 'connector' || item.kind === 'container') && (
+              <label>Line pattern
+                <select value={item.pattern ?? (item.kind === 'container' ? 'dashed' : 'solid')} onChange={event => change({ pattern: event.target.value as LegendItem['pattern'] })}>
+                  {legendLinePatternSchema.options.map(pattern => <option key={pattern} value={pattern}>{pattern}</option>)}
+                </select>
+              </label>
+            )}
+            {item.kind === 'connector' && (
+              <>
+                <label>Start marker
+                  <select value={item.startMarker ?? 'none'} onChange={event => change({ startMarker: event.target.value as LegendItem['startMarker'] })}>
+                    {legendMarkerSchema.options.map(marker => <option key={marker} value={marker}>{marker}</option>)}
+                  </select>
+                </label>
+                <label>End marker
+                  <select value={item.endMarker ?? 'filled-arrow'} onChange={event => change({ endMarker: event.target.value as LegendItem['endMarker'] })}>
+                    {legendMarkerSchema.options.map(marker => <option key={marker} value={marker}>{marker}</option>)}
+                  </select>
+                </label>
+              </>
+            )}
+            {item.kind === 'badge' && (
+              <DraftField key={`${item.id}:badge:${item.badgeText ?? ''}`} label="Badge text" value={item.badgeText} type="text" save={value => change({ badgeText: asText(value) || undefined })} />
+            )}
+            <DraftField key={`${item.id}:color:${item.color ?? ''}`} label={item.kind === 'connector' ? 'Line color (#hex)' : 'Fill color (#hex)'} value={item.color} type="text" save={value => change({ color: asText(value) || undefined })} />
+            {item.kind !== 'connector' && (
+              <DraftField key={`${item.id}:border:${item.borderColor ?? ''}`} label="Border color (#hex)" value={item.borderColor} type="text" save={value => change({ borderColor: asText(value) || undefined })} />
+            )}
+            <div className="semantic-edit-row">
+              <button type="button" disabled={index === 0} onClick={() => reorder(-1)}>Move up</button>
+              <button type="button" disabled={index === legend.items.length - 1} onClick={() => reorder(1)}>Move down</button>
+              <button type="button" onClick={() => updateItems(legend.items.filter(current => current.id !== item.id))}>Delete item</button>
+            </div>
+          </details>
+        )
+      })}
+      <button type="button" onClick={() => updateItems([...legend.items, {
+        id: crypto.randomUUID(),
+        kind: 'shape',
+        shape: 'rounded-rectangle',
+        label: `Item ${legend.items.length + 1}`,
+        color: '#1e2430',
+        borderColor: '#7da5d4',
+      }])}>Add item</button>
+    </fieldset>
+  )
+}
+
 const semanticInspectorExtensions = {
   'erd-table': ColumnEditor,
   custom: CustomEditor,
+  legend: LegendEditor,
 }
 
 export function SemanticInspector({ entity, update, references = [], foreignKeyPorts = [] }: {
   entity: SemanticEntity; update: (changes: EntityPatch) => boolean; references?: References; foreignKeyPorts?: string[]
 }) {
   const definition = semanticDefinition(entity.semanticType)
-  const Extension = entity.semanticType === 'erd-table' || entity.semanticType === 'custom'
+  const Extension = entity.semanticType === 'erd-table' || entity.semanticType === 'custom' || entity.semanticType === 'legend'
     ? semanticInspectorExtensions[entity.semanticType]
     : undefined
   const edit: Edit = data => update({ kind: 'semantic', data })
