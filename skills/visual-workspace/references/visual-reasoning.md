@@ -22,16 +22,19 @@ Effective explanatory canvases combine three visual weights:
 
 ## 3. Semantic Color Discipline
 
-Use muted, purposeful fills to distinguish **category or state**, never random decoration:
+Use muted, purposeful fills from the theme-adaptive palette below so diagrams automatically switch cleanly between Dark Mode and Light Mode (or omit `style` to inherit default theme colors):
 
-| Role | Suggested Fill | Suggested Stroke |
+| Role | Adaptive Fill (Dark → Light) | Adaptive Stroke (Dark → Light) |
 | --- | --- | --- |
-| Neutral / Core component | `#1e2430` | `#5f6f85` |
-| Active flow / Primary path | `#1d2b3a` | `#6f9fd8` |
-| Positive / Valid / Committed | `#1c2d25` | `#5fa882` |
-| Warning / Decision / Trade-off | `#2e261a` | `#c79c52` |
-| Error / Risk / Rejection | `#331e22` | `#c86b72` |
-| Container boundary | `#151922` | `#3c4758` |
+| Neutral / Core component | `#1e2430` (`#dfe7f4`) | `#414650` (`#63738a`) |
+| Active flow / Primary path | `#1e2633` (`#c8daf5`) | `#7da5d4` (`#2b5fa3`) |
+| Service / Protocol / Edge | `#1a232e` (`#c6e2ea`) | `#8ab8be` (`#195d68`) |
+| Positive / Valid / Committed | `#1b2822` (`#c4e4d4`) | `#86b5a0` (`#246b4e`) |
+| External / Agent / Async | `#271f2d` (`#ddd0f4`) | `#b4a0ce` (`#5d418f`) |
+| Warning / Decision / Trade-off | `#2d281f` (`#f3dda0`) | `#d0b078` (`#8c5a0f`) |
+| Error / Risk / Rejection | `#2d1f22` (`#f2caca`) | `#cd8c8c` (`#9e3333`) |
+| Container boundary | `#151922` (`#cad3e0`) | `#3c4758` (`#7d8ca3`) |
+| Outer frame / Section | `#14171f` (`#eef2f7`) | `#3b4554` (`#7d8ca3`) |
 
 ## 4. Incremental Conversation Moves
 

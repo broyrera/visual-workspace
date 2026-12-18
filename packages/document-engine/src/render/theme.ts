@@ -318,12 +318,16 @@ const DARK_TO_LIGHT_PAIRS: ReadonlyArray<readonly [string, string]> = [
 
   // Tinted surfaces (quick fill & legend swatches)
   ['#1e2633', '#c8daf5'],
+  ['#1d2b3a', '#c8daf5'],
   ['#1a232e', '#c6e2ea'],
   ['#182922', '#c4e4d4'],
   ['#1b2822', '#c4e4d4'],
+  ['#1c2d25', '#c4e4d4'],
   ['#271f2d', '#ddd0f4'],
   ['#2d1f22', '#f2caca'],
+  ['#331e22', '#f2caca'],
   ['#2d281f', '#f3dda0'],
+  ['#2e261a', '#f3dda0'],
 
   // Text colors
   ['#e4e4e7', '#111827'],
@@ -348,12 +352,16 @@ const DARK_TO_LIGHT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['#a8b7e2', '#425896'],
   ['#86b5a0', '#246b4e'],
   ['#8fc9b0', '#246b4e'],
+  ['#5fa882', '#246b4e'],
   ['#74b986', '#21663f'],
   ['#d0b078', '#8c5a0f'],
   ['#d4a85a', '#8c5a0f'],
+  ['#c79c52', '#8c5a0f'],
   ['#c8ad84', '#7d5821'],
   ['#cd8c8c', '#9e3333'],
+  ['#c86b72', '#9e3333'],
   ['#8ab8be', '#195d68'],
+  ['#5f6f85', '#4b586e'],
   ['#aab6c5', '#46546b'],
   ['#c3daf8', '#1b4578'],
 ]

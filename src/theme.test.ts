@@ -117,6 +117,8 @@ test('3-mode theme preference parsing and system resolution', () => {
 
 test('adaptive canvas color mapping preserves custom colors and adapts known defaults bidirectionally', () => {
   assert.equal(adaptCanvasColor('#252a32', 'light'), '#dfe7f4')
+  assert.equal(adaptCanvasColor('#1d2b3a', 'light'), '#c8daf5')
+  assert.equal(adaptCanvasColor('#1c2d25', 'light'), '#c4e4d4')
   assert.equal(adaptCanvasColor('#e4e4e7', 'light'), '#111827')
   assert.equal(adaptCanvasColor('#7da5d4', 'light'), '#2b5fa3')
   assert.equal(adaptCanvasColor('#2d281f', 'light'), '#f3dda0')
