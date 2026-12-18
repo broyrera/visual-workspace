@@ -103,43 +103,82 @@ Local edits are saved to IndexedDB. Use **Import / Export** and export the full 
 
 Segment and endpoint handles appear on selected, editable connectors. If handles are missing, switch to **Select** and check whether the connector is locked or represents a collapsed endpoint. Structural hierarchy links keep their dedicated rendering. Older documents keep their legacy elbow and manual routes. Automatic orthogonal routing prefers clearance around visible objects and may cross an obstacle when space is tight. Explicit routes support up to 256 vertices. [Routing behavior and compatibility](docs/PHASE-5.4.md)
 
-## Connect an AI Agent (MCP Live Canvas)
+## Connect an AI agent with MCP
 
-### Google Antigravity (Recommended — One-Command Setup)
+Choose **Local Live Canvas** to edit the board open in your browser. Choose **Hosted MCP** to edit a document in PostgreSQL, including a hosted workspace running on your own computer.
+
+### Local Live Canvas
+
+1. Run `npm ci` and `npm run dev`. Open the URL printed by Vite and leave the board tab open. With the local Docker stack, open `http://127.0.0.1:8080/` instead. Run `npm ci` on the machine with your MCP client even if Docker serves the frontend.
+2. Register the local companion with your client. Pick one of the options below. The client launches the companion with Node.js 24.
+3. Start or reload the client. In its MCP server logs, find the **Pairing token** and the port reported by the companion. You can also read the `token` and `port` from `.visual-workspace-bridge.json` in the repository root.
+4. In the board tab, click **Agent offline**, paste the **Pairing token**, enter the reported **Localhost port** (usually `47832`), then click **Connect**. Wait for **Agent connected**.
+5. Ask the agent to run `get_canvas_state` with `{}` and confirm it returns the open board. Run `get_canvas_render` with `{"scope":"board"}` to verify PNG capture.
+
+**Antigravity.** Run `npm run setup:antigravity` from the repository root. This registers the companion and installs the Visual Reasoning Skill. Use `npm run setup:antigravity -- --dry-run` to preview the changes.
+
+**Codex CLI.** Register the companion from the repository root, then start a new Codex session.
 
 ```sh
-npm run setup:antigravity
+codex mcp add visual-workspace-local -- node --experimental-strip-types "$PWD/server/mcp-server.ts"
+codex mcp list
 ```
 
-This idempotently detects your local Visual Workspace path and installed Antigravity config directories (`~/.gemini/config` and `~/.gemini/antigravity`), backs up existing `mcp_config.json` files before updating them, registers the stdio MCP server with absolute executable and repository paths, and installs the global `visual-workspace` skill (`SKILL.md` + `references/`) so you can use the canvas from any project. Pass `-- --dry-run` to preview changes or `-- --token <secret>` to pin a reusable pairing token.
-
-### Manual MCP Client Configuration
-
-Start the web app (`npm run dev`), then configure your MCP-compatible AI client (Claude Desktop, Cursor, Windsurf, etc.) to launch the companion MCP stdio server:
+**Other stdio clients.** If your client accepts an `mcpServers` JSON configuration, add this entry using the absolute path to your checkout. If the client cannot find `node`, use the absolute path printed by `command -v node`.
 
 ```json
 {
   "mcpServers": {
-    "visual-workspace": {
+    "visual-workspace-local": {
       "command": "node",
       "args": ["--experimental-strip-types", "/absolute/path/to/visual-workspace/server/mcp-server.ts"],
-      "env": {
-        "VISUAL_WORKSPACE_BRIDGE_PORT": "47832"
-      }
+      "env": { "VISUAL_WORKSPACE_BRIDGE_PORT": "47832" }
     }
   }
 }
 ```
 
-When the MCP server starts, it binds a localhost-only WebSocket bridge (`127.0.0.1:47832`), writes `.visual-workspace-bridge.json`, and prints a pairing token and quick-pair URL to `stderr`. Paste the token into the **Agent offline** pill in the top bar (or open the printed quick-pair URL) to pair the live canvas. You can also load the portable reasoning skill from `skills/visual-workspace/SKILL.md`.
+If the board stays offline, check that the client actually started the companion and use its current port and token. Keep the browser and companion on the same machine. [Live Canvas guide](docs/PHASE-7.3-7.4.md)
 
-### Inspect the canvas through MCP
+### Hosted MCP
 
-After pairing, call `get_canvas_render` with `{"scope":"board"}` for a PNG overview. Use `selection` or `region` to inspect an area in detail. See [Phase 7.5](docs/PHASE-7.5.md).
+1. Start the local Docker stack or deploy to the VPS, then sign in at `/hosted`. Open the document the agent should access, or open its workspace to grant workspace-wide access.
+2. Open **AI Integrations** and create a credential. Choose document or workspace scope, give it an expiration, and select read/write only if the agent needs to edit. Copy the `vw_agent_…` token when it appears.
+3. Use `http://127.0.0.1:8080/mcp` for the local Docker stack or `https://workspace.example.com/mcp` for production, replacing the example domain. Use Streamable HTTP with the token as the bearer credential, or use the stdio adapter below.
+4. Verify the connection by calling `list_workspaces`, then `list_documents` with the returned `workspaceId`, then `get_document` with the returned `documentId`. This confirms that the token can read that particular document. The browser can be closed after creating the credential.
 
-## Connect an AI agent to a hosted document
+**Codex CLI.** Add this to `~/.codex/config.toml`. Substitute the URL from step 3.
 
-Open **AI Integrations** in a hosted workspace or document to issue a scoped agent credential. External agents can use the hosted MCP endpoint while the browser is closed. See [Phase 7.6](docs/PHASE-7.6.md) for Codex configuration, the Antigravity stdio adapter, and verification commands.
+```toml
+[mcp_servers.visual-workspace-hosted]
+url = "http://127.0.0.1:8080/mcp"
+bearer_token_env_var = "VISUAL_WORKSPACE_AGENT_TOKEN"
+```
+
+In Bash, run the following, paste the token when prompted, then launch Codex from the same shell. The token is entered without echoing it.
+
+```bash
+read -rsp 'Hosted MCP token: ' VISUAL_WORKSPACE_AGENT_TOKEN
+printf '\n'
+export VISUAL_WORKSPACE_AGENT_TOKEN
+codex
+```
+
+**Antigravity or another stdio client.** Run `npm ci` on the client machine. Add the configuration below using your checkout path and the URL from step 3. Make `VISUAL_WORKSPACE_AGENT_TOKEN` available in the environment that starts the client, or add it via the client's private credential configuration if it supports per-server secrets. Reload the client before testing the tools.
+
+```json
+{
+  "mcpServers": {
+    "visual-workspace-hosted": {
+      "command": "node",
+      "args": ["--experimental-strip-types", "/absolute/path/to/visual-workspace/server/remote-mcp-stdio.ts"],
+      "env": { "VISUAL_WORKSPACE_MCP_URL": "http://127.0.0.1:8080/mcp" }
+    }
+  }
+}
+```
+
+If hosted connection fails, check that the URL ends in `/mcp`, that the client received the token, and that the credential is active and scoped to the intended document. For a hosted diagram, use `check_canvas` to inspect layout diagnostics. PNG capture is available through the browser-paired local companion. [Hosted MCP guide](docs/PHASE-7.6.md) · [Codex MCP configuration](https://developers.openai.com/codex/mcp)
 
 ## Edit connector routes through MCP
 
