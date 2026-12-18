@@ -1312,7 +1312,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
           ? placeClearPlaceholderLabel(route.label, gripVertices, gripSegments, route.startPoint, route.endPoint, zoom)
           : route.label
         return (
-          <div data-relation={id} className={`edge-label nodrag nopan nowheel ${dim ? 'dim' : ''} ${isRouteDragging ? 'is-dragging-route' : ''} ${hasTitle ? '' : 'is-placeholder-label'}`} style={transform(labelPos)}>
+          <div data-relation={id} className={`edge-label nodrag nopan ${dim ? 'dim' : ''} ${isRouteDragging ? 'is-dragging-route' : ''} ${hasTitle ? '' : 'is-placeholder-label'}`} style={transform(labelPos)}>
             <button className={`edge-title ${activeHighlight ? 'edge-active' : ''} ${hasTitle ? '' : 'is-placeholder'}`} onClick={event => {
               if (!suppressLabelClick.current) data.select(event.shiftKey)
               suppressLabelClick.current = false
@@ -1329,7 +1329,7 @@ export const ConnectorEdge = memo(function ConnectorEdge({ id, data, markerStart
         <div
           key={label.id}
           data-relation={id}
-          className={`conn-extra-label conn-role-${label.role} nodrag nopan nowheel ${dim ? 'dim' : ''}`}
+          className={`conn-extra-label conn-role-${label.role} nodrag nopan ${dim ? 'dim' : ''}`}
           style={transform(position)}
         >
           <span>{label.text}</span>

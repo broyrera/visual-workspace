@@ -13,7 +13,7 @@ button, input, textarea, select { font: inherit; }
 button { color: inherit; cursor: pointer; }
 button:disabled { opacity: .38; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.workspace { height: 100dvh; display: grid; grid-template-rows: var(--ui-header-height) minmax(0, 1fr) var(--ui-footer-height); }
+.workspace { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) var(--ui-footer-height); }
 .topbar, footer { display: flex; align-items: center; justify-content: space-between; background: var(--ui-surface-header); padding: 0 16px; }
 .topbar { border-bottom: 1px solid var(--ui-border-subtle); position: relative; z-index: 6; gap: 14px; }
 .brand, .board-name, .top-actions, .save, footer span { display: flex; align-items: center; gap: 8px; }
@@ -117,13 +117,16 @@ summary { cursor: pointer; }
 @media (max-width: 620px) { .toolbar button { font-size: 0; gap: 0; } }
 .route-grip { z-index: 2520; }
 
-/* Keep the board title centered independently of the autosave status width. */
-.topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-.board-name { min-width: 0; }
+/* Keep local and hosted headers aligned with the same flexible center title and non-clipping action groups. */
+.topbar {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  min-height: var(--ui-header-height);
+}
+.board-name { display: flex; min-width: 0; }
 .board-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.top-actions { justify-self: end; min-width: 0; max-width: 100%; }
+.top-actions { justify-self: end; min-width: 0; max-width: 100%; flex-wrap: wrap; }
 .save { min-width: 0; }
-.save > span { overflow: hidden; text-overflow: ellipsis; }
 .save i { flex: 0 0 7px; }
 @media (max-width: 1360px) {
   .topbar { gap: 10px; padding-inline: 12px; }
@@ -131,23 +134,13 @@ summary { cursor: pointer; }
   .top-actions { gap: 6px; }
   .topbar-btn { padding: 4px 8px; }
 }
-@media (max-width: 490px) { .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
-
-.hosted-board { grid-template-rows: auto minmax(0, 1fr) var(--ui-footer-height); }
-.hosted-board .topbar {
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  min-height: var(--ui-header-height);
-}
-.hosted-board .board-name { display: flex; min-width: 0; }
-.hosted-board .board-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hosted-board .top-actions { flex-wrap: wrap; }
 @media (max-width: 1100px) {
-  .hosted-board .topbar {
+  .topbar {
     grid-template-columns: max-content minmax(0, 1fr);
     gap: 4px 14px;
     padding-block: 5px;
   }
-  .hosted-board .top-actions { grid-column: 1 / -1; justify-self: stretch; }
+  .top-actions { grid-column: 1 / -1; justify-self: stretch; }
 }
 
 .card .node-action { position: absolute; display: grid; place-items: center; width: 20px; height: 20px;

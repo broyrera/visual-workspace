@@ -2024,6 +2024,11 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         {hostedEditor && <><CollaborationStatus collaboration={hostedEditor.collaboration} />
           <button className="topbar-btn" type="button" onClick={() => setSharing(true)}>Share</button>
           <button className="topbar-btn" type="button" onClick={() => setIntegrations(true)}>AI Integrations</button></>}
+        {bridge.snapshot && <IntegrationStatus
+          snapshot={bridge.snapshot}
+          onConnect={bridge.connect}
+          onDisconnect={bridge.disconnect}
+        />}
         <span className="save" role="status" title={hostedMessage || saveStatus}><i /><span>{saveStatus}</span></span>
         {saveStatus === 'Could not save locally' && <button className="icon" aria-label="Retry save" title="Retry save" onClick={retrySave}>↻</button>}
         {(initial.error || saveStatus === 'Conflict · draft backed up' || saveStatus === 'Could not save locally') &&
@@ -2035,11 +2040,6 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           }}>↻</button>}
         {hostedEditor && (hostedEditor.hasDraft || !!hosted?.drafts.length) &&
           <button type="button" className="topbar-btn" onClick={() => setShowDrafts(true)}>Recover drafts</button>}
-        {bridge.snapshot && <IntegrationStatus
-          snapshot={bridge.snapshot}
-          onConnect={bridge.connect}
-          onDisconnect={bridge.disconnect}
-        />}
         <button type="button" className="topbar-btn" aria-expanded={showLayers} onClick={() => setShowLayers(v => !v)}>
           <Layers size={13} /> Layers
         </button>

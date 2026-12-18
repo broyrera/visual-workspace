@@ -159,3 +159,35 @@ test('trackpad pinch zoom responds smoothly around the cursor and commits once s
   await expect.poll(async () => (await savedBoard(page)).viewport.zoom).toBeGreaterThan(1.45)
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
 })
+
+test('hovering an edge label still allows trackpad pan and pinch zoom', async ({ page }) => {
+  const edge = relation('Start', 'End', {})
+  await open(page, { ...vacuum, entities: [node('Start', 160, 260), node('End', 640, 260)], connections: [edge] }, { x: 0, y: 0, zoom: 1 })
+  const label = page.getByRole('button', { name: 'Crosses screen', exact: true })
+  await expect(label).toBeVisible()
+  const box = (await label.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+
+  // Two-finger trackpad scroll (panOnScroll) while hovering the edge label
+  await page.mouse.wheel(120, 80)
+  await expect.poll(async () => {
+    const vp = (await savedBoard(page)).viewport
+    return vp.x !== 0 || vp.y !== 0
+  }).toBe(true)
+
+  // Two-finger trackpad pinch zoom while hovering the edge label
+  const nextBox = (await label.boundingBox())!
+  await page.evaluate(({ x, y }) => {
+    const target = document.elementFromPoint(x, y) ?? document.querySelector('section.canvas')!
+    target.dispatchEvent(new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -16,
+      deltaMode: 0,
+      clientX: x,
+      clientY: y,
+    }))
+  }, { x: nextBox.x + nextBox.width / 2, y: nextBox.y + nextBox.height / 2 })
+  await expect.poll(async () => (await savedBoard(page)).viewport.zoom).toBeGreaterThan(1.1)
+})

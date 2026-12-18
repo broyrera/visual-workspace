@@ -19,7 +19,12 @@ Visual Workspace is a general-purpose, AI-editable visual thinking canvas. Devel
 | 8 | [Phase 6.3 — Hosted Workspace MVP](PHASE-6.3.md) | Implemented | Accounts, workspace library, PostgreSQL-backed visual documents, revision-checked hosted editing, and draft recovery |
 | 8.5 | [Phase 6.4 — Hosted collaboration](PHASE-6.4.md) | Implemented | Workspace invitations, member management, authenticated revision notifications, presence, and reconnect |
 | 8.75 | [Phase 7.6 — Remote MCP and hosted AI collaboration](PHASE-7.6.md) | Implemented | Scoped agent tokens, Streamable HTTP, headless hosted editing, and live agent attribution |
-| 9 | Phase 8 — Hosted release and final stabilization | Next | Hosted release, offline shell, companion server distribution, accessibility and cross-browser release checks |
+| 9 | Phase 8 — Hosted release and final stabilization | In progress | Production baseline implemented in Phases 8.1–8.2; remaining stabilization follows the fully hosted decision below. |
+| 10 | [Fully hosted transition](FULLY-HOSTED-TRANSITION.md) | Planned | Hosted-only entry point, one-way local data migration, removal of browser document persistence and local MCP, and self-hosted deployment verification. |
+
+## Product direction after Phase 8.1–8.2
+
+The product now targets a fully hosted architecture, including self-hosted installations. Follow the [fully hosted transition strategy](FULLY-HOSTED-TRANSITION.md) for the next work. Earlier local-first and offline-cache descriptions below are historical rollout context, not the target architecture.
 
 ## Hosted workspace rollout
 
