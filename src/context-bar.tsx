@@ -28,7 +28,6 @@ import type {
   EndpointMarker,
   IconName,
   Link,
-  RoutingKind,
   ShapeKind,
   StrokePattern,
   Tone,
@@ -36,7 +35,8 @@ import type {
   VisualEntity,
 } from './domain'
 import { ICON_NAMES, getConnectionPreset, getEntityCapabilities } from './domain'
-import type { EntityPatch } from './command-types'
+import { connectorRoutingModes, type ConnectorRoutingMode, type EntityPatch } from './command-types'
+import { routingLabels } from './routing-controls'
 import { getEntityBounds } from './geometry'
 import { ICONS } from './icons'
 import type { Box } from './routing'
@@ -76,12 +76,6 @@ const APPEARANCE_MARKERS: Array<{ id: string; label: string; startMarker: Endpoi
 
 const QUICK_SEMANTIC_PRESETS = ['directed-flow', 'bidirectional', 'composition'] as const
 
-const ROUTING_OPTIONS: Array<{ routing: Exclude<RoutingKind, 'manual'>; label: string }> = [
-  { routing: 'curve', label: 'Curved' },
-  { routing: 'straight', label: 'Straight' },
-  { routing: 'elbow', label: 'Elbow (90°)' },
-]
-
 type PopoverKind = 'color' | 'shape' | 'icon' | 'pattern' | 'routing' | 'markers' | 'more' | null
 
 function unionBoxes(boxes: Box[]): Box | undefined {
@@ -114,6 +108,7 @@ export function ContextBar({
   onUpdateNodeTone,
   onUpdateEntity,
   onUpdateLink,
+  onRouting,
   onReverseLink,
   onStartConnect,
   onFocusEntity,
@@ -146,6 +141,7 @@ export function ContextBar({
   onUpdateNodeTone: (id: string, tone: Tone, color?: string | null) => void
   onUpdateEntity: (id: string, changes: EntityPatch) => void
   onUpdateLink: (id: string, patch: { style?: Partial<Link['style']>; semantics?: Partial<Link['semantics']> }) => void
+  onRouting: (id: string, mode: ConnectorRoutingMode) => void
   onReverseLink: (id: string, representationOnly?: boolean) => void
   onStartConnect: (id: string) => void
   onFocusEntity: (id: string) => void
@@ -312,7 +308,7 @@ export function ContextBar({
             aria-expanded={popover === 'routing'}
             onClick={() => toggle('routing')}
           >
-            <Route size={14} /><span>{activeLink.style.routing === 'elbow' ? 'Elbow' : activeLink.style.routing === 'straight' ? 'Straight' : activeLink.style.routing === 'manual' ? 'Manual' : 'Curve'}</span>
+            <Route size={14} /><span>{routingLabels[activeLink.style.routing]}</span>
           </button>
           <button
             type="button"
@@ -365,20 +361,21 @@ export function ContextBar({
 
           {popover === 'routing' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Line routing options">
-              {ROUTING_OPTIONS.map(opt => (
+              {connectorRoutingModes.map(mode => (
                 <button
-                  key={opt.routing}
+                  key={mode}
                   type="button"
                   role="menuitem"
-                  className={activeLink.style.routing === opt.routing ? 'chosen' : ''}
+                  className={activeLink.style.routing === mode ? 'chosen' : ''}
                   onClick={() => {
-                    onUpdateLink(activeLink.id, { style: { routing: opt.routing } })
+                    onRouting(activeLink.id, mode)
                     setPopover(null)
                   }}
                 >
-                  {opt.label}
+                  {routingLabels[mode]}
                 </button>
               ))}
+              <button type="button" role="menuitem" onClick={() => { onRouting(activeLink.id, 'orthogonal'); setPopover(null) }}>Reset to automatic</button>
             </div>
           )}
 
@@ -626,7 +623,7 @@ export function ContextBar({
                 aria-expanded={popover === 'routing'}
                 onClick={() => toggle('routing')}
               >
-                <Route size={14} /><span>{single.style.routing === 'elbow' ? 'Elbow' : single.style.routing === 'straight' ? 'Straight' : single.style.routing === 'manual' ? 'Manual' : 'Curve'}</span>
+                <Route size={14} /><span>{routingLabels[single.style.routing]}</span>
               </button>
               <button
                 type="button"
@@ -816,20 +813,21 @@ export function ContextBar({
 
           {popover === 'routing' && single.kind === 'line' && (
             <div ref={popoverRef} className={popoverClass} style={popoverStyle} role="menu" aria-label="Line routing options">
-              {ROUTING_OPTIONS.map(opt => (
+              {connectorRoutingModes.map(mode => (
                 <button
-                  key={opt.routing}
+                  key={mode}
                   type="button"
                   role="menuitem"
-                  className={single.style.routing === opt.routing ? 'chosen' : ''}
+                  className={single.style.routing === mode ? 'chosen' : ''}
                   onClick={() => {
-                    onUpdateEntity(single.id, { kind: 'line', style: { routing: opt.routing } })
+                    onRouting(single.id, mode)
                     setPopover(null)
                   }}
                 >
-                  {opt.label}
+                  {routingLabels[mode]}
                 </button>
               ))}
+              <button type="button" role="menuitem" onClick={() => { onRouting(single.id, 'orthogonal'); setPopover(null) }}>Reset to automatic</button>
             </div>
           )}
 

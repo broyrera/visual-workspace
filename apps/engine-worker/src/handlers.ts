@@ -1,3 +1,4 @@
+import { connectorRoutingCapabilities } from '@visual-workspace/document-engine'
 import { createHash } from 'node:crypto'
 import {
   MAX_DOCUMENT_BYTES, MAX_PATCH_OPERATIONS, analyzeBoardVisualQuality, compileExchange, computeBoardFingerprint,
@@ -73,6 +74,7 @@ export async function handle(request: Request): Promise<unknown> {
   if (request.operation === 'capabilities') return {
     documentSchemaVersion: 4,
     semanticTypes: semanticCapabilities(),
+    connectorRouting: connectorRoutingCapabilities,
     exchangeFormats: {
       fullDocument: { format: 'visual-workspace-document', versions: [1] },
       compactExchange: { format: 'visual-workspace', versions: [1, 2, 3] },

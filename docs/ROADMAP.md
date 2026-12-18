@@ -40,3 +40,7 @@ Phase 7.6 adds Remote MCP over the hosted access-control and mutation path. Scop
 - Select shapes and dimensions (`auto`, `fixed-width`, `manual`) according to content, and mix compact and detailed nodes intentionally.
 - Use semantic relationships to communicate dependencies, causality, flow, and structure, while preserving useful existing explanations during incremental revisions.
 - Do not split coherent content into tiny nodes solely to satisfy an artificial text-length limit, and do not force every node to be verbose.
+
+## Phase 5.4 — Advanced connector routing
+
+Phase 5.4 follows the production-readiness baseline and extends the existing line and relationship editor. See [Phase 5.4](PHASE-5.4.md).

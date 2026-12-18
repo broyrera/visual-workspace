@@ -5,7 +5,8 @@ import { SemanticDocumentDialog } from './semantic-ui'
 import { CanvasRenderError } from './integration/bridge-protocol'
 import { ContextBar } from './context-bar'
 import { EdgeLayer } from './edge-layer'
-import { BoardMinimap } from './board-minimap'
+import { BoardMinimap, type MinimapItem } from './board-minimap'
+import { enclosing, pathBounds } from './viewport'
 import { useViewportScene } from './viewport-scene'
 import { createSaveQueue } from './save-queue'
 import { api, documentPath, downloadJson, type HostedDocument, type StorageMode } from './hosted/api'
@@ -80,7 +81,7 @@ import {
   routeConnectorSnapshot,
 } from './connector'
 import { canReparent, fragment } from './commands'
-import type { DocumentCommand, EntityPatch } from './command-types'
+import type { ConnectorRoutingMode, DocumentCommand, EntityPatch } from './command-types'
 import { clampResize, getEntityBounds, type AttachmentCandidate } from './geometry'
 import { seed } from './seed'
 import { nodeTypes, type WorkspaceNode } from './renderers'
@@ -88,7 +89,7 @@ import { createEditor, type CreateKind, type Tool } from './editor-state'
 import { initialViewport, openBoard, saveBoard, saveRecoveryBackup, exportRecovery } from './storage'
 import { hint, useShortcuts, type Shortcut } from './shortcuts'
 import { cardSize, layoutBoard, type LayoutScope } from './layout'
-import { routeConnector, waypointOffsets } from './routing'
+import { insertRouteBend, removeRouteBend, routeConnector, routeFrame, waypointOffsets } from './routing'
 import { createCanvasProjection, type EndpointDraft } from './canvas-model'
 import { CanvasMenu, Dialog, LayoutDialog, type LayoutOptions, type MenuAction } from './editor-ui'
 import { ExchangeDialog, type ExchangeTab } from './exchange-ui'
@@ -99,7 +100,7 @@ import { useCanvasBridge } from './integration/bridge-context'
 import { IntegrationStatus } from './integration/integration-status'
 
 type Initial = Awaited<ReturnType<typeof openBoard>>
-type MenuTarget = { point: Point; node?: string; edge?: string; waypoint?: number }
+type MenuTarget = { point: Point; node?: string; edge?: string; waypoint?: number; bend?: number }
 type EditorDialog =
   | { kind: 'name'; id?: string; parent?: string; point?: Point; sibling?: { id: string; before: boolean } }
   | { kind: 'color' | 'childLabel'; id: string }
@@ -662,6 +663,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     return dimensions
   }
 
+  const [gridSnap, setGridSnap] = useState(false)
   const handlers = {
     editSemantic: (id: string) => {
       const entity = board.entities.find(candidate => candidate.id === id)
@@ -672,6 +674,9 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     collapse: toggleBranch,
     select: (id: string, additive?: boolean) => selectEdge(id, inspectorPinned, additive),
     geometry: (id: string, geometry: Link['geometry']) => editLink(id, { geometry }),
+    setRouting: (id: string, routing: ConnectorRoutingMode, route: NonNullable<NonNullable<Link['geometry']>['route']>) =>
+      dispatchCommand({ type: 'setConnectorRouting', id, routing, route }),
+    insertBend: (id: string, point: Point) => editBend(id, 'add', point),
     add: (id: string, where: 'child' | 'above' | 'below') => quickAdd(id, where),
     reparent: connectParent,
     label: (id: string) => setDialog({ kind: 'childLabel', id }),
@@ -731,7 +736,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       const snap = !altKey ? model.findSnapTarget(pointer, flow.getZoom()) : undefined
       const endpoint: ConnectorEndpoint = snap
         ? { kind: 'entity', entityId: snap.entity.id, anchor: snap.anchor }
-        : { kind: 'free', point: pointer }
+        : { kind: 'free', point: flow.screenToFlowPosition(flow.flowToScreenPosition(pointer)) }
       if (finish) {
         endpointDragActive.current = false
         setEndpointDraft(null)
@@ -753,6 +758,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     collapse: id => latest.current.collapse(id),
     select: (id, additive) => latest.current.select(id, additive),
     geometry: (id, geometry) => latest.current.geometry(id, geometry),
+    setRouting: (id, mode, route) => latest.current.setRouting(id, mode, route),
+    insertBend: (id, point) => latest.current.insertBend(id, point),
     add: (id, where) => latest.current.add(id, where),
     reparent: (id, parent) => latest.current.reparent(id, parent),
     label: id => latest.current.label(id),
@@ -764,8 +771,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   const model = useMemo(() => canvasModel(board, {
     selected, focus, source: target?.id ?? source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft,
     dropTargetId, activeGroupId,
-    editingNodes: tool === 'select' && !pan && !target, sizes: sizes(),
-  }, events), [board, selected, focus, target, source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft, dropTargetId, activeGroupId, tool, pan, events])
+    editingNodes: tool === 'select' && !pan && !target, readOnly: hostedEditor?.readOnly, sizes: sizes(),
+  }, events), [board, selected, focus, target, source, routing, drag, dragging, resizeDraft, lineDraft, endpointDraft, dropTargetId, activeGroupId, tool, pan, hostedEditor?.readOnly, events])
 
   const { graph, active } = model
   const mindmapNodes = useMemo(() => boardMindmapNodes(board), [board])
@@ -829,18 +836,27 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
 
   const scene = useViewportScene(model.nodes, model.edges, initial.viewport, pinned)
 
+  const connectorBounds = (id: string) => {
+    const route = model.computedRoutes.get(id)
+    return route && enclosing(pathBounds(route.path))
+  }
   const mapItems = useMemo(() => {
     const connMap = new Map(board.connections.map(edge => [edge.id, edge]))
-    return board.entities.flatMap(entity => {
+    return board.entities.flatMap<MinimapItem>(entity => {
       if (isEffectiveHidden(entity.id, graph.entities, connMap)) return []
       if (isHierarchyParticipant(entity) && graph.representative(entity.id) !== entity.id) return []
+      if (entity.kind === 'line' && entity.geometry?.route) {
+        const bounds = connectorBounds(entity.id)
+        const route = model.computedRoutes.get(entity.id)
+        if (bounds && route) return [{ ...bounds, connectorPath: route.path }]
+      }
       return [{
         ...getEntityBounds(entity, undefined, id => model.boxes.get(id) ?? model.connectableBoxes.get(id)),
         ink: entity.kind === 'freehand' || entity.kind === 'line',
         container: entity.kind === 'container',
       }]
     })
-  }, [board.entities, board.connections, graph, model.boxes, model.connectableBoxes])
+  }, [board.entities, board.connections, graph, model.boxes, model.connectableBoxes, model.computedRoutes])
 
   const fitBoundsBox = (boundsBox: { x: number; y: number; width: number; height: number } | undefined) => {
     const size = section.current?.getBoundingClientRect()
@@ -862,7 +878,13 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     const resolveBox = (id: string) => model.boxes.get(id) ?? model.connectableBoxes.get(id)
     const allBoxes = board.entities
       .filter(e => !isEffectiveHidden(e.id, graph.entities))
-      .map(e => getEntityBounds(e, sizes().get(e.id), resolveBox))
+      .map(e => (e.kind === 'line' && e.geometry?.route ? connectorBounds(e.id) : undefined)
+        ?? getEntityBounds(e, sizes().get(e.id), resolveBox))
+    for (const link of board.connections) {
+      if (!link.geometry?.route) continue
+      const bounds = connectorBounds(link.id)
+      if (bounds) allBoxes.push(bounds)
+    }
     if (!allBoxes.length) { fitBoundsBox(scene.bounds); return }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const b of allBoxes) {
@@ -876,7 +898,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     const boxes = selected
       .map(id => graph.entities.get(id))
       .filter((e): e is VisualEntity => !!e)
-      .map(e => getEntityBounds(e, sizes().get(e.id), resolveBox))
+      .map(e => (e.kind === 'line' && e.geometry?.route ? connectorBounds(e.id) : undefined)
+        ?? getEntityBounds(e, sizes().get(e.id), resolveBox))
     if (!boxes.length) return
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const b of boxes) {
@@ -1520,6 +1543,40 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     set({ routing: routing === id ? null : id, inspector: false })
   }
 
+  function canEditRoute(id: string) {
+    return !hostedEditor?.readOnly && !model.routes.get(id)?.proxy &&
+      !isEffectiveLocked(id, graph.entities, new Map(board.connections.map(link => [link.id, link])))
+  }
+
+  function setRouteMode(id: string, routing: ConnectorRoutingMode) {
+    if (!canEditRoute(id)) return
+    const route = model.computedRoutes.get(id)
+    const vertices = route?.vertices ?? (route && [route.startPoint, route.endPoint])
+    const explicit = routing === 'manual-orthogonal' || routing === 'polyline'
+    dispatchCommand({
+      type: 'setConnectorRouting', id, routing,
+      ...(explicit && route && vertices && vertices.length >= 2 ? { route: routeFrame(route, vertices) } : {}),
+    })
+  }
+
+  function editBend(id: string, action: 'add' | number, location?: Point) {
+    if (!canEditRoute(id)) return
+    const input = model.routes.get(id)
+    const route = model.computedRoutes.get(id)
+    if (!input || !route) return
+    const orthogonal = input.style.routing !== 'polyline' && input.style.routing !== 'curve' && input.style.routing !== 'manual'
+    const vertices = route.vertices ?? [route.startPoint, route.endPoint]
+    const next = action === 'add'
+      ? insertRouteBend(vertices, location ?? route.labelBase, orthogonal)
+      : removeRouteBend(vertices, action, orthogonal)
+    if (next.length < 2 || next.length > 256) return
+    dispatchCommand({
+      type: 'setConnectorRouting', id, routing: orthogonal ? 'manual-orthogonal' : 'polyline',
+      route: routeFrame(route, next),
+    })
+    selectEdge(id)
+  }
+
   function waypoint(id: string, action: 'add' | number, location?: Point) {
     const input = model.routes.get(id)
     if (!input || input.proxy) return
@@ -1553,11 +1610,13 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
     const rfNode = element.closest('.react-flow__node')?.getAttribute('data-id')
     const edge = element.closest('[data-relation]')?.getAttribute('data-relation') ??
       element.closest('.react-flow__edge')?.getAttribute('data-id')
+    const bend = element.closest('[data-bend]')?.getAttribute('data-bend')
     const grip = element.closest('[data-waypoint]')?.getAttribute('data-waypoint')
     setMenu({
       point: flow.screenToFlowPosition({ x, y }),
       node: rfNode ?? undefined,
       edge: edge ?? undefined,
+      bend: bend == null ? undefined : Number(bend),
       waypoint: grip == null ? undefined : Number(grip),
     })
   }
@@ -1565,6 +1624,22 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
   function selectAll() {
     const lineIds = model.edges.filter(edge => edge.type === 'connector-line').map(edge => edge.id)
     set({ selected: [...model.nodes.map(node => node.id), ...lineIds], focus: null, inspector: false })
+  }
+
+  function connectorMenu(connector: { id: string; style: Link['style'] }): MenuAction[] {
+    const { id } = connector
+    if (!canEditRoute(id)) return []
+    const legacy = connector.style.routing === 'curve' || connector.style.routing === 'manual'
+    return [
+      ...(legacy ? [
+        { label: 'Edit path', dividerBefore: true, run: () => editPath(id) },
+        { label: 'Add waypoint', run: () => waypoint(id, 'add', menu.point) },
+        ...(menu.waypoint === undefined ? [] : [{ label: 'Remove waypoint', run: () => waypoint(id, menu.waypoint!) }]),
+      ] : []),
+      { label: 'Add bend', run: () => editBend(id, 'add', menu.point) },
+      ...(menu.bend === undefined ? [] : [{ label: 'Remove bend', run: () => editBend(id, menu.bend!) }]),
+      { label: 'Reset to automatic', run: () => setRouteMode(id, 'orthogonal') },
+    ]
   }
 
   function menuActions(): MenuAction[] {
@@ -1578,34 +1653,24 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
       { label: 'Notes', shortcut: 'notes', run: () => openNotes('edge', childLink.id) },
     ]
     if (lineMenuEntity) {
-      const proxy = model.routes.get(lineMenuEntity.id)?.proxy
       return [
         { label: 'Inspect properties', shortcut: 'inspect', run: () => set({ selected: [lineMenuEntity.id], focus: null, inspector: true }) },
         { label: 'Edit label', shortcut: 'rename', run: () => setDialog({ kind: 'name', id: lineMenuEntity.id }) },
         { label: 'Notes', shortcut: 'notes', run: () => openNotes('node', lineMenuEntity.id) },
-        ...(!proxy ? [
-          { label: 'Edit path', dividerBefore: true, run: () => editPath(lineMenuEntity.id) },
-          { label: 'Add waypoint', run: () => waypoint(lineMenuEntity.id, 'add', menu.point) },
-          ...(menu.waypoint === undefined ? [] : [{ label: 'Remove waypoint', run: () => waypoint(lineMenuEntity.id, menu.waypoint!) }]),
-          ...(lineMenuEntity.geometry ? [{ label: 'Reset routing', run: () => editLink(lineMenuEntity.id, { geometry: undefined }) }] : []),
-        ] : []),
+        ...connectorMenu(lineMenuEntity),
+        ...(canEditRoute(lineMenuEntity.id)
+          ? [{ label: 'Reverse direction', run: () => reverse(lineMenuEntity.id) }] : []),
         { label: 'Copy', dividerBefore: true, shortcut: 'copy', run: () => { clipboard.current = fragment(board, [lineMenuEntity.id]) } },
         { label: 'Duplicate', shortcut: 'duplicate', run: () => duplicate([lineMenuEntity.id]) },
         { label: 'Delete', dividerBefore: true, shortcut: 'delete', run: () => requestDelete([lineMenuEntity.id]) },
       ]
     }
     if (link) {
-      const proxy = model.routes.get(link.id)?.proxy
       return [
         { label: 'Inspect relationship', run: () => selectEdge(link.id, true) },
         { label: 'Notes', shortcut: 'notes', run: () => openNotes('edge', link.id) },
         { label: 'Focus endpoints', run: () => set({ focus: { kind: 'edge', id: link.id }, selected: [], inspector: false }) },
-        ...(!proxy ? [
-          { label: 'Edit path', dividerBefore: true, run: () => editPath(link.id) },
-          { label: 'Add waypoint', run: () => waypoint(link.id, 'add', menu.point) },
-          ...(menu.waypoint === undefined ? [] : [{ label: 'Remove waypoint', run: () => waypoint(link.id, menu.waypoint!) }]),
-          ...(link.geometry ? [{ label: 'Reset routing', run: () => editLink(link.id, { geometry: undefined }) }] : []),
-        ] : []),
+        ...connectorMenu(link),
         { label: 'Reverse direction', dividerBefore: true, run: () => reverse(link.id) },
         { label: 'Reconnect source', run: () => startTarget('source', link.id) },
         { label: 'Reconnect target', run: () => startTarget('target', link.id) },
@@ -1922,7 +1987,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         }}
         colorMode="dark" nodesConnectable={false} deleteKeyCode={null} selectionKeyCode={null} panActivationKeyCode={null}
         panOnScroll
-        nodesDraggable={!hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]}
+        nodesDraggable={!hostedEditor?.readOnly && !pan && tool === 'select'} panOnDrag={pan ? [0, 1] : [1]} snapToGrid={gridSnap} snapGrid={[22, 22]}
         onNodeDragStart={() => {
           ++layoutSerial.current
           layoutTask.current?.abort()
@@ -2056,6 +2121,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           <span>{Math.round(viewport.zoom * 100)}%</span>
           <button aria-label="Zoom in" title="Zoom in" onClick={() => void flow.zoomIn()}><Plus size={15} /></button>
           <button aria-label="Fit board" title="Fit board" onClick={fit}><Maximize size={14} /></button>
+          <button aria-label="Snap to grid" aria-pressed={gridSnap} title="Toggle grid snapping" onClick={() => setGridSnap(value => !value)}><LayoutGrid size={14} /></button>
           <button aria-label="Show minimap" aria-pressed={showMinimap} title="Toggle minimap" onClick={() => setShowMinimap(value => !value)}>⊡</button>
         </Panel>
         {showMinimap && board.entities.length > 0 && <BoardMinimap items={mapItems} />}
@@ -2127,6 +2193,7 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
         }}
         onUpdateEntity={(id, changes) => editEntity(id, changes)}
         onUpdateLink={(id, patch) => editLink(id, patch)}
+        onRouting={setRouteMode}
         onReverseLink={(id, representationOnly) => {
           dispatchCommand({ type: 'reverseConnection', id, ...(representationOnly ? { representationOnly: true } : {}) })
         }}
@@ -2207,11 +2274,12 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           togglePin={() => set({ inspectorPinned: !inspectorPinned })}
           reverse={() => dispatchCommand({ type: 'reverseConnection', id: activeLink.id })}
           openNotes={() => openNotes('edge', activeLink.id)}
-          routing={active?.proxy ? undefined : {
+          onRouting={canEditRoute(activeLink.id) ? mode => setRouteMode(activeLink.id, mode) : undefined}
+          routing={!canEditRoute(activeLink.id) ? undefined : {
             active: routing === activeLink.id,
             toggle: () => editPath(activeLink.id),
-            add: () => waypoint(activeLink.id, 'add'),
-            reset: () => editLink(activeLink.id, { geometry: undefined }),
+            add: () => editBend(activeLink.id, 'add'),
+            reset: () => setRouteMode(activeLink.id, 'orthogonal'),
           }}
         />
       )}
@@ -2239,6 +2307,8 @@ function BoardView({ initial, hosted }: { initial: Initial; hosted?: HostedView 
           move={position => dispatchCommand({ type: 'moveEntities', moves: [{ id: activePrimitive.id, position }] })}
           resize={size => dispatchCommand({ type: 'resizeEntity', id: activePrimitive.id, size })}
           openNotes={() => openNotes('node', activePrimitive.id)}
+          onRouting={activePrimitive.kind === 'line' && canEditRoute(activePrimitive.id)
+            ? mode => setRouteMode(activePrimitive.id, mode) : undefined}
           onDetachEndpoint={activePrimitive.kind === 'line'
             ? handle => {
                 const line = activePrimitive

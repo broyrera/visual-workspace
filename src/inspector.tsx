@@ -24,7 +24,6 @@ import {
   type IconName,
   type Link,
   type PresentationMode,
-  type RoutingKind,
   type ShapeKind,
   type Size,
   type SizingMode,
@@ -39,7 +38,8 @@ import {
   getEntityTypography,
   resolveEntitySize,
 } from './text-layout'
-import type { EntityPatch } from './command-types'
+import type { ConnectorRoutingMode, EntityPatch } from './command-types'
+import { RoutingFields } from './routing-controls'
 import { cardinalities, type Cardinality } from './entities'
 import { SemanticInspector } from './semantic-ui'
 import { semanticDefinition } from './semantic/registry'
@@ -63,13 +63,6 @@ const patterns: ReadonlyArray<{ value: StrokePattern; label: string }> = [
   { value: 'dashed', label: 'Dashed' },
   { value: 'dotted', label: 'Dotted' },
   { value: 'dash-dot', label: 'Dash-dot' },
-]
-
-const routings: ReadonlyArray<{ value: RoutingKind; label: string }> = [
-  { value: 'curve', label: 'Curved' },
-  { value: 'straight', label: 'Straight' },
-  { value: 'elbow', label: 'Elbow' },
-  { value: 'manual', label: 'Manual' },
 ]
 
 const directions: ReadonlyArray<{ value: Directionality; label: string }> = [
@@ -164,6 +157,7 @@ export function Inspector({
   reverse,
   openNotes,
   routing,
+  onRouting,
   databaseEndpoints = false,
 }: {
   link: Link
@@ -175,6 +169,7 @@ export function Inspector({
   togglePin?: () => void
   reverse?: () => void
   openNotes?: () => void
+  onRouting?: (mode: ConnectorRoutingMode) => void
   routing?: { active: boolean; toggle: () => void; add: () => void; reset: () => void }
 }) {
   const [presetOpen, setPresetOpen] = useState(false)
@@ -385,11 +380,7 @@ export function Inspector({
               {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
           </label>
-          <label>Routing
-            <select value={link.style.routing} onChange={event => style({ routing: event.target.value as RoutingKind })}>
-              {routings.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </select>
-          </label>
+          <RoutingFields style={link.style} onMode={onRouting} onRadius={cornerRadius => style({ cornerRadius })} />
           <label>Thickness
             <input type="number" min="1" max="5" value={link.style.width}
               onChange={event => style({ width: Math.max(1, Math.min(5, Number(event.target.value) || 1)) })} />
@@ -465,8 +456,8 @@ export function Inspector({
           {routing && (
             <>
               <button type="button" aria-pressed={routing.active} onClick={routing.toggle}>Edit path</button>
-              <button type="button" onClick={routing.add}>Add waypoint</button>
-              {link.geometry && <button type="button" onClick={routing.reset}>Reset routing</button>}
+              <button type="button" onClick={routing.add}>Add bend</button>
+              <button type="button" onClick={routing.reset}>Reset to automatic</button>
             </>
           )}
           {openNotes && (
@@ -489,6 +480,7 @@ export function EntityInspector({
   resize,
   openNotes,
   onDetachEndpoint,
+  onRouting,
   compositionParents = [],
   onSetParent,
   onSetFlags,
@@ -511,6 +503,7 @@ export function EntityInspector({
   move?: (position: { x: number; y: number }) => void
   resize?: (size: Size) => void
   openNotes?: () => void
+  onRouting?: (mode: ConnectorRoutingMode) => void
   onDetachEndpoint?: (handle: 'start' | 'end') => void
   compositionParents?: Array<{ id: string; label: string }>
   onSetParent?: (parentId: string | null) => void
@@ -891,12 +884,9 @@ export function EntityInspector({
                   {patterns.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
               </label>
-              <label>Routing
-                <select value={entity.style.routing}
-                  onChange={event => update({ kind: 'line', style: { routing: event.target.value as Link['style']['routing'] } })}>
-                  {routings.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                </select>
-              </label>
+              <RoutingFields style={entity.style} onMode={onRouting}
+                onRadius={cornerRadius => update({ kind: 'line', style: { cornerRadius } })} />
+              {onRouting && <button type="button" onClick={() => onRouting('orthogonal')}>Reset to automatic</button>}
               <label>Thickness<input type="number" min="1" max="8" value={entity.style.width}
                 onChange={event => update({ kind: 'line', style: { width: Math.max(1, Math.min(8, Number(event.target.value) || 2)) } })} /></label>
               <label>Opacity

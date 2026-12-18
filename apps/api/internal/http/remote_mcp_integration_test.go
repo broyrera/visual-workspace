@@ -181,7 +181,10 @@ func TestRemoteMCPAuthorizationAndCommit(t *testing.T) {
 	if err != nil || len(toolList.Tools) != 13 {
 		t.Fatalf("MCP tool discovery: %v %v", toolList, err)
 	}
-	call(writer, "get_canvas_capabilities", nil, "")
+	capabilities := call(writer, "get_canvas_capabilities", nil, "")
+	if !strings.Contains(string(capabilities), `"connector.routing"`) {
+		t.Fatalf("connector routing capability missing: %s", capabilities)
+	}
 	createArgs := map[string]any{"workspaceId": room.ID.String(), "title": "Created without a browser", "clientMutationId": "create-1"}
 	firstCreate := parseDoc(call(writer, "create_document", createArgs, ""))
 	repeatedCreate := parseDoc(call(writer, "create_document", createArgs, ""))
@@ -235,6 +238,39 @@ func TestRemoteMCPAuthorizationAndCommit(t *testing.T) {
 			},
 		}
 	}
+	routePatch := patch(laidOut, "route-1", "")
+	routePatch["patch"].(map[string]any)["operations"] = []any{
+		map[string]any{"op": "connector.create", "id": "route-test",
+			"start": map[string]any{"kind": "entity", "entityId": "left"},
+			"end":   map[string]any{"kind": "entity", "entityId": "right"}},
+		map[string]any{"op": "connector.routing", "id": "route-test", "routing": "manual-orthogonal",
+			"route": map[string]any{
+				"sourceCenter": map[string]int{"x": 50, "y": 50},
+				"targetCenter": map[string]int{"x": 450, "y": 50},
+				"vertices":     []map[string]int{{"x": 50, "y": 50}, {"x": 50, "y": -65}, {"x": 450, "y": -65}, {"x": 450, "y": 50}},
+			}},
+	}
+	call(writer, "preview_canvas_patch", routePatch, "")
+	routed := parseDoc(call(writer, "apply_canvas_patch", routePatch, ""))
+	if routed.Revision != "3" || parseDoc(call(writer, "apply_canvas_patch", routePatch, "")).Revision != "3" {
+		t.Fatal("routing batch and retry must commit exactly one revision")
+	}
+	contextResult := call(writer, "get_canvas_context", map[string]any{"documentId": routed.ID.String()}, "")
+	if !strings.Contains(string(contextResult), `"manual-orthogonal"`) ||
+		!strings.Contains(string(contextResult), `"vertices"`) || !strings.Contains(string(contextResult), `"source":"left"`) {
+		t.Fatalf("routing or attachment missing from hosted context: %s", contextResult)
+	}
+	reset := patch(laidOut, "reset-route", "")
+	reset["patch"].(map[string]any)["operations"] = []any{
+		map[string]any{"op": "connector.routing", "id": "route-test", "routing": "orthogonal"},
+	}
+	call(writer, "apply_canvas_patch", reset, "revision_conflict")
+	reset["expectedRevision"] = routed.Revision
+	reset["patch"].(map[string]any)["baseFingerprint"] = routed.Fingerprint
+	if doc := parseDoc(call(writer, "apply_canvas_patch", reset, "")); doc.Revision != "4" {
+		t.Fatalf("route reset has revision %s", doc.Revision)
+	}
+
 	firstPatch := patch(firstCreate, "same-id", "Agent edit")
 	call(reader, "apply_canvas_patch", firstPatch, "access_denied")
 	call(writer, "preview_canvas_patch", firstPatch, "")

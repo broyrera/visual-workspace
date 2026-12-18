@@ -43,7 +43,8 @@ import type {
   WorkspaceEdge,
   WorkspaceNode,
 } from './renderers'
-import { parallelLanes, routeConnector, type ConnectorRouteInput } from './routing'
+import { parallelLanes, routeBounds, routeConnector, routeFrame, sharedRouteTranslation, translateRouteGeometry, type ConnectorRouteInput } from './routing'
+import type { ConnectorRoutingMode } from './command-types'
 import { BoxIndex } from './spatial'
 import { measureEntityContent, resolveEntitySize } from './text-layout'
 
@@ -56,6 +57,8 @@ type Events = {
   collapse: (id: string) => void
   select: (id: string, additive?: boolean) => void
   geometry: (id: string, value: Geometry) => void
+  setRouting?: (id: string, mode: ConnectorRoutingMode, route: NonNullable<Geometry['route']>) => void
+  insertBend?: (id: string, point: Point) => void
   add: (id: string, where: 'child' | 'above' | 'below') => void
   reparent: (id: string, parent?: string) => void
   label: (id: string) => void
@@ -77,6 +80,7 @@ type Interaction = {
   notePreview?: string
   dragging?: boolean
   editingNodes: boolean
+  readOnly?: boolean
   drag: Record<string, Point>
   resizeDraft?: { id: string; position: Point; size: Size } | null
   lineDraft?: { ids: string[]; delta: Point } | null
@@ -181,7 +185,7 @@ function sameGeometry(previous: Board, board: Board) {
       if (Boolean(entity.hidden) !== Boolean(next.hidden) || entity.parentId !== next.parentId) return false
       if (entity.kind === 'line' && next.kind === 'line') {
         return entity.start === next.start && entity.end === next.end &&
-          entity.label === next.label && entity.style.routing === next.style.routing &&
+          entity.label === next.label && entity.style.routing === next.style.routing && entity.style.cornerRadius === next.style.cornerRadius &&
           entity.geometry === next.geometry && entity.labels === next.labels
       }
       if (entity.kind === 'line' || next.kind === 'line') return false
@@ -210,7 +214,7 @@ function sameGeometry(previous: Board, board: Board) {
         const next = board.connections[i]
         return link === next || (link.id === next.id && link.kind === next.kind && link.source === next.source &&
           link.target === next.target && link.sourceAnchor === next.sourceAnchor && link.targetAnchor === next.targetAnchor &&
-          link.title === next.title && link.style.routing === next.style.routing &&
+          link.title === next.title && link.style.routing === next.style.routing && link.style.cornerRadius === next.style.cornerRadius &&
           link.geometry === next.geometry && link.labels === next.labels &&
           Boolean(link.hidden) === Boolean(next.hidden))
       })))
@@ -243,6 +247,8 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
     const src = resolveConnectorEndpoint(snapshot.start, index.entityMap, sizes, index.graph.representative, boxes)
     const dst = resolveConnectorEndpoint(snapshot.end, index.entityMap, sizes, index.graph.representative, boxes)
     const proxy = projectedProxy || src.proxy || dst.proxy
+    const automatic = snapshot.routing === 'orthogonal' || (proxy && snapshot.routing === 'manual-orthogonal')
+    const exclude = (box: Box) => box === src.box || box === dst.box
     const input: Route = {
       id: snapshot.id,
       sourceId: src.entityId,
@@ -259,8 +265,9 @@ function planRoutes(index: IndexedBoard, sizes: Interaction['sizes']) {
       geometry: snapshot.geometry,
       lane,
       proxy,
-      obstacles: [],
-      obstacleAt: point => obstacles.intersects({ ...point, width: 0, height: 0 }, 9, box => box === src.box || box === dst.box),
+      obstacles: automatic ? obstacles.query(routeBounds(src.box, dst.box), 280).filter(box => !exclude(box)) : [],
+      obstacleSegment: automatic ? (box, clearance) => obstacles.intersects(box, clearance, exclude) : undefined,
+      obstacleAt: point => obstacles.intersects({ ...point, width: 0, height: 0 }, 9, exclude),
       labelAt: box => obstacles.intersects(box, 3) || labels.intersects(box, 3),
     }
     const result = routeConnector(input)
@@ -345,10 +352,12 @@ export function createCanvasProjection() {
     const showActions = interaction.editingNodes && !interaction.dragging
     const makeResizeHandler = (id: string): ResizeHandler | undefined =>
       events.resize ? (pos, size, finish, cancel) => events.resize!(id, pos, size, finish, cancel) : undefined
+    const canEditConnector = (id: string) => interaction.editingNodes && !interaction.readOnly &&
+      !isEffectiveLocked(id, index.entityMap, index.connMap)
     const makeMoveBodyHandler = (id: string): LineBodyDragHandler | undefined =>
-      events.moveLine ? (delta, finish, cancel) => events.moveLine!(id, delta, finish, cancel) : undefined
+      events.moveLine && canEditConnector(id) ? (delta, finish, cancel) => events.moveLine!(id, delta, finish, cancel) : undefined
     const makeDragEndpointHandler = (id: string): EndpointDragHandler | undefined =>
-      events.dragEndpoint ? (handle, ptr, alt, finish, cancel) => events.dragEndpoint!(id, handle, ptr, alt, finish, cancel) : undefined
+      events.dragEndpoint && canEditConnector(id) ? (handle, ptr, alt, finish, cancel) => events.dragEndpoint!(id, handle, ptr, alt, finish, cancel) : undefined
 
     const liveBoxes = new Map<string, Box>()
     const nodes = visibleNodes.map((entity): WorkspaceNode => {
@@ -573,6 +582,7 @@ export function createCanvasProjection() {
     })
 
     const routes = new Map<string, Route>()
+    const computedRoutes = new Map<string, GeometryResult>()
     const connectionEdges = links.flatMap((link): SceneEdge[] => {
       const focused = highlight?.edges.has(link.id) ?? false
       const dim = !!highlight && !focused
@@ -639,15 +649,19 @@ export function createCanvasProjection() {
               targetEntity: dstRes ? dstRes.entity : committed.input.targetEntity,
               sourceAnchor: srcRes ? srcRes.anchor : committed.input.sourceAnchor,
               targetAnchor: dstRes ? dstRes.anchor : committed.input.targetAnchor,
+              geometry: activeEndDraft && committed.input.geometry?.route && committed.result.vertices
+                ? { ...committed.input.geometry, route: routeFrame(committed.result, committed.result.vertices) }
+                : previewRouteGeometry(committed.input, srcRes?.box ?? srcLive, dstRes?.box ?? dstLive),
               choice: activeEndDraft ? undefined : committed.result.choice,
             }
             return { input, result: routeConnector(input) }
           })
         : committed
+      const editable = canEditConnector(link.id)
       const open = index.openNotes.has(link.id) || interaction.notePreview === link.id
       const edge = reuse(edgeCache, nextEdges, link.id, [
         live, link.style, link.semantics, link.labels, open ? link.notes : undefined,
-        link.locked, focused, dim, routing === link.id, open, events,
+        link.locked, focused, dim, routing === link.id, editable, open, events,
       ], (): WorkspaceEdge => connectorEdgeView(
         'relationship',
         liveSnapshot,
@@ -656,12 +670,14 @@ export function createCanvasProjection() {
         false,
         dim,
         routing === link.id,
+        editable,
         open,
         events,
         undefined,
         makeDragEndpointHandler(link.id),
       ) as WorkspaceEdge)
       routes.set(link.id, live.input)
+      computedRoutes.set(link.id, live.result)
       return [edge]
     })
 
@@ -711,16 +727,20 @@ export function createCanvasProjection() {
               targetEntity: dstRes.entity,
               sourceAnchor: srcRes.anchor,
               targetAnchor: dstRes.anchor,
+              geometry: activeEndDraft && committed.input.geometry?.route && committed.result.vertices
+                ? { ...committed.input.geometry, route: routeFrame(committed.result, committed.result.vertices) }
+                : previewRouteGeometry(committed.input, srcRes.box, dstRes.box),
               choice: activeEndDraft ? undefined : committed.result.choice,
             }
             return { input, result: routeConnector(input) }
           })
         : committed
 
+      const editable = canEditConnector(line.id)
       const open = index.openNotes.has(line.id) || interaction.notePreview === line.id
       const edge = reuse(edgeCache, nextEdges, line.id, [
         live, line.style, line.semantics, line.labels, open ? line.notes : undefined,
-        line.locked, isSelected, focused, dim, routing === line.id, open, events,
+        line.locked, isSelected, focused, dim, routing === line.id, editable, open, events,
       ], (): LineEdge => connectorEdgeView(
         'connector-line',
         snapshot,
@@ -729,12 +749,14 @@ export function createCanvasProjection() {
         isSelected,
         dim,
         routing === line.id,
+        editable,
         open,
         events,
         makeMoveBodyHandler(line.id),
         makeDragEndpointHandler(line.id),
       ) as LineEdge)
       routes.set(line.id, live.input)
+      computedRoutes.set(line.id, live.result)
       return [edge]
     })
 
@@ -768,12 +790,21 @@ export function createCanvasProjection() {
       graph,
       active,
       routes,
+      computedRoutes,
       boxes: liveBoxes,
       connectableBoxes: plan.boxes,
       foreignKeyPorts: index.foreignKeyPorts,
       findSnapTarget,
     }
   }
+}
+
+function previewRouteGeometry(input: Route, source?: Box, target?: Box) {
+  const delta = sharedRouteTranslation(
+    source ? { x: source.x - input.source.x, y: source.y - input.source.y } : { x: 0, y: 0 },
+    target ? { x: target.x - input.target.x, y: target.y - input.target.y } : { x: 0, y: 0 },
+  )
+  return translateRouteGeometry(input.geometry, delta)
 }
 
 function connectorEdgeView(
@@ -784,6 +815,7 @@ function connectorEdgeView(
   selected: boolean,
   dim: boolean,
   editing: boolean,
+  editable: boolean,
   open: boolean,
   events: Events,
   moveBody?: LineBodyDragHandler,
@@ -797,9 +829,12 @@ function connectorEdgeView(
     selected,
     dim,
     editing,
+    editable,
     open,
     select: additive => events.select(connector.id, additive),
     update: value => events.geometry(connector.id, value),
+    updateRoute: events.setRouting && ((mode, value) => events.setRouting!(connector.id, mode, value)),
+    insertBend: events.insertBend && (point => events.insertBend!(connector.id, point)),
     moveBody,
     dragEndpoint,
   }
