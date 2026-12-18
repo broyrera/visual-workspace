@@ -126,7 +126,22 @@ bearer_token_env_var = "VISUAL_WORKSPACE_AGENT_TOKEN"
 
 Export `VISUAL_WORKSPACE_AGENT_TOKEN` in the shell that launches Codex. Keep the token out of the repository.
 
-**Antigravity or another stdio client.** Run `npm ci` on the client machine and configure `server/remote-mcp-stdio.ts` as the stdio adapter. `npm run setup:antigravity -- --url https://<hostname>/mcp` installs the Visual Reasoning Skill and adapter configuration; set `VISUAL_WORKSPACE_AGENT_TOKEN` in the installer environment first. The installer writes the token into the client's private MCP configuration, so protect that file. Use `--dry-run` to preview the changes.
+**Antigravity.** Connect directly over Streamable HTTP without cloning this repository on the client machine. Add the snippet from **AI Integrations** to `~/.gemini/config/mcp_config.json` (or a workspace plugin):
+
+```json
+{
+  "mcpServers": {
+    "visual-workspace": {
+      "url": "https://workspace.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer vw_agent_..."
+      }
+    }
+  }
+}
+```
+
+Or register it with the CLI (`agy mcp add --header "Authorization: Bearer vw_agent_..." visual-workspace https://<hostname>/mcp`). Keep the config out of version control when it holds a live token. Running `npm run setup:antigravity -- --url https://<hostname>/mcp` from this checkout installs both the Streamable HTTP MCP configuration and the Visual Workspace skills (`--stdio` writes the `server/remote-mcp-stdio.ts` relay for stdio-only clients; use `--dry-run` to preview).
 
 If the connection fails, check the `/mcp` URL, token scope and expiry. Use `check_canvas` for diagnostics and `get_canvas_render` for a headless PNG. [Hosted MCP operations](skills/visual-workspace/references/hosted-operations.md)
 

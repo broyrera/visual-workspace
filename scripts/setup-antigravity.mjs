@@ -27,9 +27,9 @@ export function detectRepoRoot(fromDir = __dirname) {
   return path.resolve(fromDir, '..')
 }
 
-export async function verifyMcpEntrypoint(repoRoot, nodeExecPath = process.execPath) {
+export async function verifyMcpEntrypoint(repoRoot, nodeExecPath = process.execPath, { stdio = false } = {}) {
   const entrypoint = path.join(repoRoot, 'server', 'remote-mcp-stdio.ts')
-  if (!(await pathExists(entrypoint))) {
+  if (stdio && !(await pathExists(entrypoint))) {
     throw new Error(`MCP server entrypoint not found at ${entrypoint}`)
   }
   const skillFile = path.join(repoRoot, 'skills', SKILL_NAME, 'SKILL.md')
@@ -39,7 +39,7 @@ export async function verifyMcpEntrypoint(repoRoot, nodeExecPath = process.execP
 
   return {
     nodeExecPath: path.resolve(nodeExecPath),
-    entrypoint: path.resolve(entrypoint),
+    entrypoint: stdio ? path.resolve(entrypoint) : null,
     skillSourceDir: path.resolve(repoRoot, 'skills', SKILL_NAME),
   }
 }
@@ -109,20 +109,28 @@ export async function upsertMcpConfig(configPath, entry, { dryRun = false } = {}
       : {}
 
   const previousEntry = existingServers[MCP_SERVER_NAME]
-  const mergedEnv = {
-    ...(previousEntry && typeof previousEntry === 'object' && previousEntry.env && typeof previousEntry.env === 'object'
-      ? previousEntry.env
-      : {}),
-    ...entry.env,
-  }
-  delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_HOST
-  delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_PORT
-  delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_TOKEN
+  let nextEntry
+  if (entry.url) {
+    nextEntry = {
+      url: entry.url,
+      headers: { ...(entry.headers ?? {}) },
+    }
+  } else {
+    const mergedEnv = {
+      ...(previousEntry && typeof previousEntry === 'object' && previousEntry.env && typeof previousEntry.env === 'object'
+        ? previousEntry.env
+        : {}),
+      ...entry.env,
+    }
+    delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_HOST
+    delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_PORT
+    delete mergedEnv.VISUAL_WORKSPACE_BRIDGE_TOKEN
 
-  const nextEntry = {
-    command: entry.command,
-    args: entry.args,
-    env: mergedEnv,
+    nextEntry = {
+      command: entry.command,
+      args: entry.args,
+      env: mergedEnv,
+    }
   }
 
   const nextConfig = {
@@ -207,26 +215,34 @@ export async function runAntigravitySetup(options = {}) {
   const url = options.url ?? process.env.VISUAL_WORKSPACE_MCP_URL
   const token = options.token ?? process.env.VISUAL_WORKSPACE_AGENT_TOKEN
   const dryRun = Boolean(options.dryRun)
+  const stdio = Boolean(options.stdio)
   if (!url || !/^https:\/\//.test(url) && !/^http:\/\/127\.0\.0\.1(?::\d+)?\//.test(url)) {
     throw new Error('Set --url to the HTTPS hosted /mcp endpoint (or a loopback HTTP endpoint).')
   }
   if (new URL(url).pathname !== '/mcp') throw new Error('The hosted MCP URL must end in /mcp.')
   if (!token) throw new Error('Set VISUAL_WORKSPACE_AGENT_TOKEN or pass --token with a scoped agent credential.')
 
-  const verified = await verifyMcpEntrypoint(repoRoot, options.nodeExecPath)
+  const verified = await verifyMcpEntrypoint(repoRoot, options.nodeExecPath, { stdio })
   const targets = await detectAntigravityTargets({
     homeDir: options.homeDir,
     overrideDir: options.overrideDir,
   })
 
-  const mcpEntry = {
-    command: verified.nodeExecPath,
-    args: ['--experimental-strip-types', verified.entrypoint],
-    env: {
-      VISUAL_WORKSPACE_MCP_URL: url,
-      VISUAL_WORKSPACE_AGENT_TOKEN: token,
-    },
-  }
+  const mcpEntry = stdio
+    ? {
+        command: verified.nodeExecPath,
+        args: ['--experimental-strip-types', verified.entrypoint],
+        env: {
+          VISUAL_WORKSPACE_MCP_URL: url,
+          VISUAL_WORKSPACE_AGENT_TOKEN: token,
+        },
+      }
+    : {
+        url,
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
 
   const mcpResults = []
   for (const configPath of targets.mcpConfigPaths) {
@@ -246,6 +262,7 @@ export async function runAntigravitySetup(options = {}) {
   return {
     repoRoot,
     url,
+    stdio,
     dryRun,
     verified,
     mcpResults,
@@ -254,10 +271,11 @@ export async function runAntigravitySetup(options = {}) {
 }
 
 function parseCliArgs(argv) {
-  const opts = { dryRun: false }
+  const opts = { dryRun: false, stdio: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--dry-run') opts.dryRun = true
+    else if (arg === '--stdio') opts.stdio = true
     else if (arg === '--url' && argv[i + 1]) opts.url = argv[++i]
     else if (arg === '--token' && argv[i + 1]) opts.token = argv[++i]
     else if (arg === '--dir' && argv[i + 1]) opts.overrideDir = argv[++i]
@@ -272,8 +290,11 @@ async function main() {
   console.log(`\nVisual Workspace — Google Antigravity Setup${result.dryRun ? ' (DRY RUN)' : ''}`)
   console.log('='.repeat(54))
   console.log(`Repository:   ${result.repoRoot}`)
-  console.log(`Node binary:  ${result.verified.nodeExecPath}`)
-  console.log(`MCP entry:    ${result.verified.entrypoint}`)
+  console.log(`Transport:    ${result.stdio ? 'stdio relay' : 'Streamable HTTP'}`)
+  if (result.stdio) {
+    console.log(`Node binary:  ${result.verified.nodeExecPath}`)
+    console.log(`MCP entry:    ${result.verified.entrypoint}`)
+  }
   console.log(`MCP URL:      ${result.url}`)
 
   console.log('\nMCP Server Registration:')

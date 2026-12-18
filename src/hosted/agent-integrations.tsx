@@ -33,11 +33,16 @@ export function AgentIntegrations({ workspaceId, documentId, close }: { workspac
   const codex = `[mcp_servers.visual-workspace-hosted]
 url = "${url}"
 bearer_token_env_var = "VISUAL_WORKSPACE_AGENT_TOKEN"`
-  const antigravity = JSON.stringify({ mcpServers: { 'visual-workspace-hosted': {
-    command: 'node',
-    args: ['--experimental-strip-types', '/absolute/path/to/visual-workspace/server/remote-mcp-stdio.ts'],
-    env: { VISUAL_WORKSPACE_MCP_URL: url },
-  } } }, null, 2)
+  const antigravity = JSON.stringify({
+    mcpServers: {
+      'visual-workspace': {
+        url,
+        headers: {
+          Authorization: `Bearer ${issued?.token ?? 'YOUR_AGENT_TOKEN'}`,
+        },
+      },
+    },
+  }, null, 2)
 
   useEffect(() => {
     let active = true
@@ -113,7 +118,7 @@ bearer_token_env_var = "VISUAL_WORKSPACE_AGENT_TOKEN"`
       </form>}
       {issued && <div className="hosted-share-link">
         <label>Agent token<input readOnly value={issued.token} onFocus={event => event.currentTarget.select()} /></label>
-        <p>Copy the token now and set it as <code>VISUAL_WORKSPACE_AGENT_TOKEN</code> in your MCP client’s environment.</p>
+        <p>Copy the token now — it will not be shown again. Use it as a Bearer credential (for Codex, set <code>VISUAL_WORKSPACE_AGENT_TOKEN</code> in your environment).</p>
         <button type="button" onClick={() => void copy(issued.token, 'Agent token')}>Copy agent token</button>
         <details>
           <summary>Codex connection</summary>
@@ -121,9 +126,9 @@ bearer_token_env_var = "VISUAL_WORKSPACE_AGENT_TOKEN"`
           <button type="button" onClick={() => void copy(codex, 'Codex configuration')}>Copy Codex configuration</button>
         </details>
         <details>
-          <summary>Antigravity stdio connection</summary>
-          <p>Set the script path to your Visual Workspace checkout and launch Antigravity with the token in its environment.</p>
-          <textarea aria-label="Antigravity configuration" rows={8} readOnly value={antigravity} onFocus={event => event.currentTarget.select()} />
+          <summary>Antigravity connection</summary>
+          <p>Add this to <code>~/.gemini/config/mcp_config.json</code> (or a workspace plugin). No local repository checkout is needed.</p>
+          <textarea aria-label="Antigravity configuration" rows={9} readOnly value={antigravity} onFocus={event => event.currentTarget.select()} />
           <button type="button" onClick={() => void copy(antigravity, 'Antigravity configuration')}>Copy Antigravity configuration</button>
         </details>
       </div>}
