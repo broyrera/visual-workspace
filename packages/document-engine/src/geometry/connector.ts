@@ -15,9 +15,11 @@ import {
   type Size,
   type VisualEntity,
 } from '../domain/domain.ts'
+import type { BoxIndex } from './spatial.ts'
 import { getEntityBounds, type Box } from './geometry.ts'
 import {
   add,
+  routeBounds,
   routeConnector,
   routeFrame,
   subtract,
@@ -205,6 +207,7 @@ export function routeConnectorSnapshot(
     representative?: (id: string) => string
     liveBoxes?: ReadonlyMap<string, Box>
     lane?: number
+    obstacleIndex?: BoxIndex
   } = {},
 ) {
   const src = resolveConnectorEndpoint(
@@ -222,6 +225,8 @@ export function routeConnectorSnapshot(
     options.liveBoxes,
   )
   const proxy = src.proxy || dst.proxy
+  const index = options.obstacleIndex
+  const exclude = (box: Box) => box === src.box || box === dst.box
   const result = routeConnector({
     id: connector.id,
     sourceId: src.entityId,
@@ -238,7 +243,8 @@ export function routeConnectorSnapshot(
     geometry: connector.geometry,
     lane: options.lane ?? 0,
     proxy,
-    obstacles: [],
+    obstacles: index?.query(routeBounds(src.box, dst.box), 280).filter(box => !exclude(box)) ?? [],
+    obstacleSegment: index && ((box, clearance) => index.intersects(box, clearance, exclude)),
   })
   return { src, dst, proxy, result }
 }

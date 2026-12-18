@@ -1,4 +1,4 @@
-import type { EditableRoute, Point } from '../domain/entities.ts'
+import { editableRouteSchema, type EditableRoute, type Geometry, type Point } from '../domain/entities.ts'
 import type { Box } from './geometry.ts'
 
 export interface RoutedSegment {
@@ -71,6 +71,16 @@ export function rebaseRoute(route: EditableRoute, delta: Point): EditableRoute {
   }
 }
 
+export function translateRouteGeometry(geometry: Geometry | undefined, delta: Point | undefined) {
+  if (!geometry?.route || !delta || (!delta.x && !delta.y)) return geometry
+  const route = editableRouteSchema.safeParse(rebaseRoute(geometry.route, delta))
+  return route.success ? { ...geometry, route: route.data } : geometry
+}
+
+export function sharedRouteTranslation(a: Point, b: Point): Point | undefined {
+  return Math.abs(a.x - b.x) < 1e-7 && Math.abs(a.y - b.y) < 1e-7 ? a : undefined
+}
+
 export function reverseRoute(route: EditableRoute): EditableRoute {
   return {
     sourceCenter: route.targetCenter,
@@ -79,24 +89,26 @@ export function reverseRoute(route: EditableRoute): EditableRoute {
   }
 }
 
-export function moveRouteSegment(vertices: readonly Point[], index: number, pointer: Point, detour = false) {
+export function moveRouteSegment(vertices: readonly Point[], index: number, pointer: Point, detour = false, orthogonal = true, along = 0.5) {
   const start = vertices[index], end = vertices[index + 1]
   if (!start || !end || same(start, end)) return [...vertices]
   const horizontal = horizontalFirst(start, end)
   const align = (p: Point) => horizontal ? { x: p.x, y: pointer.y } : { x: pointer.x, y: p.y }
   const diagonal = start.x !== end.x && start.y !== end.y
   if (detour || diagonal || vertices.length === 2) {
-    const a = elbow(start, mid(start, end, 0.25), horizontal)
-    const b = elbow(mid(start, end, 0.75), end, !horizontal)
+    const middle = Math.min(0.75, Math.max(0.25, along))
+    const halfSpan = along === 0.5 ? 0.25 : 0.2
+    const a = elbow(start, mid(start, end, middle - halfSpan), horizontal)
+    const b = elbow(mid(start, end, middle + halfSpan), end, !horizontal)
     return normalizeRoute([
       ...vertices.slice(0, index + 1), a, align(a), align(b), b, ...vertices.slice(index + 1),
-    ], true)
+    ], orthogonal)
   }
   return normalizeRoute([
     ...vertices.slice(0, index), ...(index === 0 ? [start] : []),
     align(start), align(end), ...(index === vertices.length - 2 ? [end] : []),
     ...vertices.slice(index + 2),
-  ], true)
+  ], orthogonal)
 }
 
 export function moveRouteCorner(vertices: readonly Point[], index: number, point: Point, orthogonal: boolean) {
@@ -115,6 +127,7 @@ export function moveRouteCorner(vertices: readonly Point[], index: number, point
 export function insertRouteBend(vertices: readonly Point[], point: Point, orthogonal: boolean) {
   let nearest: RoutedSegment | undefined
   let distance = Infinity
+  let along = 0.5
   for (const segment of routeSegments(vertices)) {
     const { start, end } = segment
     const dx = end.x - start.x, dy = end.y - start.y
@@ -124,6 +137,7 @@ export function insertRouteBend(vertices: readonly Point[], point: Point, orthog
     if (cost < distance) {
       nearest = segment
       distance = cost
+      along = t
     }
   }
   if (!nearest) return [...vertices]
@@ -135,7 +149,7 @@ export function insertRouteBend(vertices: readonly Point[], point: Point, orthog
   const position = { ...point }
   const axis = horizontalFirst(start, end) ? 'y' : 'x'
   if (Math.abs(position[axis] - start[axis]) < 1) position[axis] = start[axis] - 24
-  return moveRouteSegment(vertices, index, position, true)
+  return moveRouteSegment(vertices, index, position, true, true, along)
 }
 
 export function removeRouteBend(vertices: readonly Point[], index: number, orthogonal: boolean) {

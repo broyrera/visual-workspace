@@ -49,7 +49,7 @@ import {
   rebaseConnectorGeometry,
   routeConnectorSnapshot,
 } from '../geometry/connector.ts'
-import { normalizeRoute, reverseRoute } from '../geometry/editable-route.ts'
+import { normalizeRoute, reverseRoute, sharedRouteTranslation, translateRouteGeometry } from '../geometry/editable-route.ts'
 import { routeFrame } from '../geometry/routing.ts'
 import { remapSemanticReferences } from '../semantic/references.ts'
 import { validateSemanticConnections } from '../semantic/ports.ts'
@@ -314,6 +314,7 @@ function translateEntity(
       id,
       start: translateEndpoint(entity.start, delta, ids, boxes),
       end: translateEndpoint(entity.end, delta, ids, boxes),
+      ...(entity.geometry ? { geometry: translateRouteGeometry(entity.geometry, delta) } : {}),
     }
     if (nextParent) base.parentId = nextParent
     else delete base.parentId
@@ -347,7 +348,9 @@ export function paste(board: Board, copy: Board, at?: Point, nextId: () => strin
     const target = ids.get(edge.target)
     if (!source || !target) return []
     const nextParent = edge.parentId ? ids.get(edge.parentId) : undefined
-    const cloned: Link = { ...edge, id: nextId(), source, target }
+    const cloned: Link = { ...edge, id: nextId(), source, target,
+      ...(edge.geometry ? { geometry: translateRouteGeometry(edge.geometry, delta) } : {}),
+    }
     if (nextParent) cloned.parentId = nextParent
     else delete cloned.parentId
     return [cloned]
@@ -373,6 +376,42 @@ export function paste(board: Board, copy: Board, at?: Point, nextId: () => strin
       ],
     },
   }
+}
+
+function translateMovedRoutes(before: Board, after: Board, affected: string[]): Board {
+  if (!before.connections.some(link => link.geometry?.route) &&
+      !before.entities.some(entity => entity.kind === 'line' && entity.geometry?.route)) return after
+  const original = new Map(before.entities.map(entity => [entity.id, entity]))
+  const moved = new Map<string, Point>()
+  for (const entity of after.entities) {
+    const old = original.get(entity.id)
+    if (!old || old === entity || old.kind === 'line' || entity.kind === 'line') continue
+    moved.set(entity.id, { x: entity.position.x - old.position.x, y: entity.position.y - old.position.y })
+  }
+  const zero = { x: 0, y: 0 }
+  const endpointDelta = (old: ConnectorEndpoint, current: ConnectorEndpoint) =>
+    old.kind === 'free' && current.kind === 'free'
+      ? { x: current.point.x - old.point.x, y: current.point.y - old.point.y }
+      : current.kind === 'entity' ? moved.get(current.entityId) ?? zero : zero
+  const entities = after.entities.map(entity => {
+    if (entity.kind !== 'line' || !entity.geometry?.route) return entity
+    const old = original.get(entity.id)
+    if (old?.kind !== 'line') return entity
+    const delta = sharedRouteTranslation(endpointDelta(old.start, entity.start), endpointDelta(old.end, entity.end))
+    const geometry = translateRouteGeometry(entity.geometry, delta)
+    if (geometry === entity.geometry) return entity
+    if (!affected.includes(entity.id)) affected.push(entity.id)
+    return { ...entity, geometry }
+  })
+  const connections = after.connections.map(link => {
+    if (!link.geometry?.route) return link
+    const delta = sharedRouteTranslation(moved.get(link.source) ?? zero, moved.get(link.target) ?? zero)
+    const geometry = translateRouteGeometry(link.geometry, delta)
+    if (geometry === link.geometry) return link
+    affected.push(link.id)
+    return { ...link, geometry }
+  })
+  return { ...after, connections, entities }
 }
 
 function issue(
@@ -460,6 +499,14 @@ function mergeGeometry(base: Geometry | undefined, patch: ReturnType<typeof geom
     if (value != null) Object.assign(result, { [key]: value })
   }
   return Object.keys(result).length ? result : undefined
+}
+
+function reverseGeometry(geometry: Geometry): Geometry {
+  return {
+    ...geometry,
+    ...(geometry.route ? { route: reverseRoute(geometry.route) } : {}),
+    ...(geometry.waypoints ? { waypoints: [...geometry.waypoints].reverse() } : {}),
+  }
 }
 
 function sameGeometry(a?: Geometry, b?: Geometry) {
@@ -896,7 +943,7 @@ function executeDocumentCommand(
       })
       if (!movedIds.length) return commitState(state, board, undefined, context, [])
       const reconciled = reconcileGroupBounds({ ...board, entities })
-      return commitState(state, reconciled, undefined, context, movedIds)
+      return commitState(state, translateMovedRoutes(board, reconciled, movedIds), undefined, context, movedIds)
     }
 
     case 'resizeEntity': {
@@ -1667,7 +1714,38 @@ function executeDocumentCommand(
     case 'reverseConnection': {
       const index = board.connections.findIndex(edge => edge.id === command.id)
       if (index < 0) {
-        return { ok: false, issues: [issue('missing_entity', 'id', `Connection "${command.id}" does not exist`, command.id)] }
+        const line = board.entities.find((entity): entity is LineEntity => entity.kind === 'line' && entity.id === command.id)
+        if (!line) return { ok: false, issues: [issue('missing_entity', 'id', `Connector "${command.id}" does not exist`, command.id)] }
+        if (isEffectiveLocked(line.id, new Map(board.entities.map(entity => [entity.id, entity])))) {
+          return { ok: false, issues: [issue('locked', 'id', `Connector "${line.id}" is locked`, line.id)] }
+        }
+        const style = command.representationOnly ? { ...line.style, startMarker: line.style.endMarker, endMarker: line.style.startMarker } : line.style
+        const direction = line.semantics?.direction
+        const reversedDirection = direction === 'forward' ? 'reverse' : direction === 'reverse' ? 'forward' : direction
+        const semantics = line.semantics && {
+          ...line.semantics,
+          direction: command.representationOnly ? reversedDirection ?? line.semantics.direction : line.semantics.direction,
+          ...(line.semantics.cardinality ? { cardinality: {
+            source: line.semantics.cardinality.target, target: line.semantics.cardinality.source,
+          } } : {}),
+        }
+        const labels = line.labels?.map(label => ({
+          ...label,
+          role: command.representationOnly
+            ? label.role === 'source' ? 'target' as const : label.role === 'target' ? 'source' as const : label.role
+            : label.role,
+          placement: {
+            t: command.representationOnly ? Number((1 - label.placement.t).toFixed(4)) : label.placement.t,
+            offset: label.placement.offset === 0 ? 0 : -label.placement.offset,
+          },
+        }))
+        const reversed: LineEntity = {
+          ...line, start: line.end, end: line.start, style, semantics, labels,
+          ...(line.geometry ? { geometry: reverseGeometry(line.geometry) } : {}),
+        }
+        if (sameJson(line, reversed)) return commitState(state, board, undefined, context, [])
+        const entities = board.entities.map(entity => entity.id === line.id ? reversed : entity)
+        return commitState(state, { ...board, entities }, undefined, context, [line.id])
       }
       const existing = board.connections[index]
       const entityMap = new Map(board.entities.map(entity => [entity.id, entity]))
@@ -1742,11 +1820,7 @@ function executeDocumentCommand(
         style: nextStyle,
         ...(nextLabels ? { labels: nextLabels } : {}),
         ...(existing.geometry ? {
-          geometry: {
-            ...existing.geometry,
-            ...(existing.geometry.route ? { route: reverseRoute(existing.geometry.route) } : {}),
-            ...(existing.geometry.waypoints ? { waypoints: existing.geometry.waypoints.slice().reverse() } : {}),
-          },
+          geometry: reverseGeometry(existing.geometry),
         } : {}),
       }
       if (existing.targetAnchor === undefined) delete reversedEdge.sourceAnchor
@@ -2389,7 +2463,7 @@ function executeDocumentCommand(
         return { ...entity, position: next }
       })
       if (!movedIds.length) return commitState(state, board, undefined, context, [])
-      return commitState(state, reconcileGroupBounds({ ...board, entities }), undefined, context, movedIds)
+      return commitState(state, translateMovedRoutes(board, reconcileGroupBounds({ ...board, entities }), movedIds), undefined, context, movedIds)
     }
 
     case 'pasteFragment': {

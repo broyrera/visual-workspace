@@ -28,6 +28,7 @@ import {
   defaultVisualConnectorSemantics,
   documentSchema,
   geometrySchema,
+  editableRouteSchema,
   getConnectionPreset,
   getEntityText,
   hexColorSchema,
@@ -69,6 +70,9 @@ import {
 } from '../domain/domain.ts'
 import { partialLinkStyleSchema, type InteractionKind, type PreparedTransaction } from '../commands/command-types.ts'
 import type { DocumentState } from '../domain/domain.ts'
+import { connectionToConnectorSnapshot, isEffectiveHidden, lineToConnectorSnapshot, routeConnectorSnapshot, type ConnectorSnapshot } from '../geometry/connector.ts'
+import { parallelLanes, routeFrame } from '../geometry/routing.ts'
+import { translateRouteGeometry } from '../geometry/editable-route.ts'
 import { getEntityBounds, type Box } from '../geometry/geometry.ts'
 import { measureEntityContent, resolveEntitySize } from '../geometry/text-layout.ts'
 import type { Direction, LayoutPlan, LayoutProvider, LayoutRequest } from '../layout/contracts.ts'
@@ -416,6 +420,7 @@ export const contextEntitySchema = z.object({
   start: connectorEndpointSchema.optional(),
   end: connectorEndpointSchema.optional(),
   geometry: geometrySchema.optional(),
+  resolvedRoute: editableRouteSchema.optional(),
   style: z.record(z.string(), z.unknown()).optional(),
 }).strict()
 
@@ -441,6 +446,7 @@ export const contextExportSchema = z.object({
     labels: z.array(connectionLabelSchema).optional(),
     style: linkStyleSchema.optional(),
     geometry: geometrySchema.optional(),
+    resolvedRoute: editableRouteSchema.optional(),
     ...compositionMemberFields,
   }).strict()),
   hierarchyConnections: z.array(z.object({
@@ -676,7 +682,8 @@ export function exportCompactExchange(
 ): CompactExchangeV3 {
   const graph = hierarchy(board)
   const collapsed = new Set(board.collapsed)
-  const includePositions = !!options.includePositions
+  const includePositions = !!options.includePositions || board.connections.some(edge => edge.geometry?.route) ||
+    board.entities.some(entity => entity.kind === 'line' && entity.geometry?.route)
   return {
     format: 'visual-workspace',
     version: 3,
@@ -717,6 +724,31 @@ export async function exportContext(
   const includeNotes = options.includeNotes ?? true
   const includeGeometry = options.includeGeometry ?? true
   const graph = hierarchy(board)
+  const routeBoxes = new Map<string, Box>()
+  const obstacles = new BoxIndex()
+  const routeLanes = includeGeometry ? parallelLanes(board.connections.filter(edge => edge.kind === 'relation')) : undefined
+  const resolvedConnectorRoute = (connector: ConnectorSnapshot) => {
+    if (!includeGeometry || !['orthogonal', 'manual-orthogonal', 'polyline', 'straight'].includes(connector.routing)) return {}
+    if (connector.start.kind === 'entity' && !included.has(connector.start.entityId) ||
+        connector.end.kind === 'entity' && !included.has(connector.end.entityId)) return {}
+    if (!routeBoxes.size) {
+      for (const entity of board.entities) {
+        if (!isConnectableEntity(entity) && entity.kind !== 'freehand') continue
+        const box = getEntityBounds(entity)
+        routeBoxes.set(entity.id, box)
+        if (entity.kind !== 'container' && !isEffectiveHidden(entity.id, graph.entities) &&
+          graph.representative(entity.id) === entity.id) obstacles.add(box)
+      }
+    }
+    const { result, proxy } = routeConnectorSnapshot(connector, graph.entities, {
+      liveBoxes: routeBoxes, representative: graph.representative,
+      lane: routeLanes?.get(connector.id),
+      obstacleIndex: connector.routing === 'orthogonal' ? obstacles : undefined,
+    })
+    if (proxy || !result.vertices) return {}
+    const parsed = editableRouteSchema.safeParse(routeFrame(result, result.vertices))
+    return parsed.success ? { resolvedRoute: parsed.data } : {}
+  }
   const validFocus = (options.focusIds ?? []).filter(id => graph.entities.has(id))
   const included = new Set<string>()
 
@@ -842,6 +874,7 @@ export async function exportContext(
             start: filterEndpoint(entity.start),
             end: filterEndpoint(entity.end),
             ...(entity.geometry ? { geometry: entity.geometry } : {}),
+            ...resolvedConnectorRoute(lineToConnectorSnapshot(entity)),
             style: entity.style,
           } : {}),
         }
@@ -906,7 +939,10 @@ export async function exportContext(
           ...(edge.targetAnchor ? { targetAnchor: edge.targetAnchor } : {}),
           ...(includeNotes && edge.notes ? { notes: edge.notes } : {}),
           ...(edge.labels?.length ? { labels: edge.labels } : {}),
-          ...(includeGeometry ? { style: edge.style, ...(edge.geometry ? { geometry: edge.geometry } : {}) } : {}),
+          ...(includeGeometry ? {
+            style: edge.style, ...(edge.geometry ? { geometry: edge.geometry } : {}),
+            ...resolvedConnectorRoute(connectionToConnectorSnapshot(edge)),
+          } : {}),
         })
       }
       continue
@@ -2044,6 +2080,7 @@ export async function prepareImport(
         id: nextId,
         start: shiftEndpoint(entity.start),
         end: shiftEndpoint(entity.end),
+        ...(entity.geometry ? { geometry: translateRouteGeometry(entity.geometry, shift) } : {}),
         ...(mappedParent !== undefined ? { parentId: mappedParent } : {}),
       }
     }
@@ -2062,6 +2099,7 @@ export async function prepareImport(
       id: idMap.get(edge.id)!,
       source: idMap.get(edge.source)!,
       target: idMap.get(edge.target)!,
+      ...(edge.geometry ? { geometry: translateRouteGeometry(edge.geometry, shift) } : {}),
       ...(mappedParent !== undefined ? { parentId: mappedParent } : {}),
     }
   })
